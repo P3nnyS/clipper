@@ -169,7 +169,31 @@ pub fn resolve_temp_buffer_dir(app: &AppHandle) -> PathBuf {
     std::env::temp_dir().join("clipper_temp_buffer")
 }
 
-/// Lists `.ts` segment files sorted oldest-first (matching `seg_%06d.ts`).
+/// Parses the numeric index from a `seg_XXXXXX.ts` segment filename.
+pub fn parse_segment_index(path: &Path) -> Option<u64> {
+    let name = path.file_name()?.to_str()?;
+    let digits = name.strip_prefix("seg_")?.strip_suffix(".ts")?;
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse::<u64>().ok()
+}
+
+/// Returns the next FFmpeg `-segment_start_number` so new segments append cleanly
+/// after the highest existing `seg_XXXXXX.ts` index in `dir`.
+pub fn next_segment_start_number(dir: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| parse_segment_index(&entry.path()))
+        .max()
+        .map(|last| last.saturating_add(1))
+        .unwrap_or(0)
+}
+
+/// Lists `.ts` segment files sorted oldest-first by numeric `seg_%06d.ts` index.
 pub fn list_segments_sorted(dir: &Path) -> Vec<(PathBuf, u64)> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
@@ -185,7 +209,10 @@ pub fn list_segments_sorted(dir: &Path) -> Vec<(PathBuf, u64)> {
         segments.push((path, size));
     }
 
-    segments.sort_by(|a, b| a.0.file_name().cmp(&b.0.file_name()));
+    segments.sort_by(|a, b| match (parse_segment_index(&a.0), parse_segment_index(&b.0)) {
+        (Some(ai), Some(bi)) => ai.cmp(&bi),
+        _ => a.0.file_name().cmp(&b.0.file_name()),
+    });
     segments
 }
 
@@ -269,14 +296,17 @@ fn build_audio_filter_and_map(volume_pcts: &[u32]) -> (Vec<String>, Option<Strin
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_ffmpeg_args(
     backend: CaptureBackend,
     output_idx: u32,
+    monitor_resolution: Option<(u32, u32)>,
     encoder_kind: EncoderKind,
     settings: &AppSettings,
     audio_bridges: &[AudioBridge],
     audio_volume_pcts: &[u32],
     output_pattern: &Path,
+    segment_start_number: u64,
 ) -> Vec<String> {
     let fps = settings.fps.clamp(15, 60);
     let mut args = vec![
@@ -372,6 +402,7 @@ fn build_ffmpeg_args(
         fps,
         SEGMENT_DURATION_SECS,
         settings.quality_profile,
+        monitor_resolution,
     ));
 
     if !audio_bridges.is_empty() {
@@ -397,7 +428,7 @@ fn build_ffmpeg_args(
         "-segment_format".to_string(),
         "mpegts".to_string(),
         "-segment_start_number".to_string(),
-        "0".to_string(),
+        segment_start_number.to_string(),
         "-reset_timestamps".to_string(),
         "1".to_string(),
         output_pattern.to_string_lossy().into_owned(),
@@ -406,17 +437,25 @@ fn build_ffmpeg_args(
     args
 }
 
+#[allow(clippy::too_many_arguments)]
 fn spawn_session(
     ffmpeg_path: &Path,
     backend: CaptureBackend,
     output_idx: u32,
+    monitor_resolution: Option<(u32, u32)>,
     encoder_kind: EncoderKind,
     settings: &AppSettings,
     temp_buffer_dir: &Path,
+    clear_existing: bool,
 ) -> Result<RunningSession, String> {
     std::fs::create_dir_all(temp_buffer_dir)
         .map_err(|err| format!("Tampon klasörü oluşturulamadı: {err}"))?;
-    clear_buffer_dir_sync(temp_buffer_dir, false);
+    let segment_start_number = if clear_existing {
+        clear_buffer_dir_sync(temp_buffer_dir, false);
+        0
+    } else {
+        next_segment_start_number(temp_buffer_dir)
+    };
 
     let audio_stop = Arc::new(AtomicBool::new(false));
     let mut audio_bridges = Vec::new();
@@ -443,11 +482,13 @@ fn spawn_session(
     let args = build_ffmpeg_args(
         backend,
         output_idx,
+        monitor_resolution,
         encoder_kind,
         settings,
         &audio_bridges,
         &audio_volume_pcts,
         &output_pattern,
+        segment_start_number,
     );
 
     let mut cmd = Command::new(ffmpeg_path);
@@ -602,13 +643,14 @@ fn spawn_pruner_task(
 }
 
 pub async fn start_recording(app: &AppHandle) -> Result<(), String> {
-    start_recording_internal(app, None, None).await
+    start_recording_internal(app, None, None, false).await
 }
 
 async fn start_recording_internal(
     app: &AppHandle,
     explicit_output_idx: Option<u32>,
     explicit_notice: Option<String>,
+    preserve_buffer: bool,
 ) -> Result<(), String> {
     let recorder = app.state::<RecorderManager>();
     let _op_guard = recorder.op_lock.lock().await;
@@ -620,23 +662,29 @@ async fn start_recording_internal(
 
     let (ffmpeg_path, encoder_kind, settings) = state.capture_launch_params()?;
 
-    // Resolve DXGI output_idx (handling auto_focus and unplugged-monitor fallback to primary).
-    let (target_output_idx, monitor_notice) = if let Some(idx) = explicit_output_idx {
-        (idx, explicit_notice)
-    } else {
-        let mode = settings.monitor_mode.clone();
+    // Resolve DXGI output_idx and its native (width, height) for bitrate scaling.
+    let mode = settings.monitor_mode.clone();
+    let (target_output_idx, monitor_resolution, monitor_notice) =
         tokio::task::spawn_blocking(move || {
             let monitors = monitor::list_monitors();
-            let fg_idx = if matches!(mode, monitor::MonitorMode::AutoFocus) {
-                monitor::foreground_monitor_output_idx(&monitors)
+            let (idx, notice) = if let Some(explicit_idx) = explicit_output_idx {
+                (explicit_idx, explicit_notice)
             } else {
-                None
+                let fg_idx = if matches!(mode, monitor::MonitorMode::AutoFocus) {
+                    monitor::foreground_monitor_output_idx(&monitors)
+                } else {
+                    None
+                };
+                monitor::resolve_target_output_idx(&mode, &monitors, fg_idx)
             };
-            monitor::resolve_target_output_idx(&mode, &monitors, fg_idx)
+            let dims = monitors
+                .iter()
+                .find(|m| m.output_idx == idx)
+                .map(|m| (m.width, m.height));
+            (idx, dims, notice)
         })
         .await
-        .unwrap_or((0, None))
-    };
+        .unwrap_or((0, None, None));
 
     state.set_monitor_notice(monitor_notice);
 
@@ -659,9 +707,11 @@ async fn start_recording_internal(
                 &ffmpeg_path,
                 backend,
                 target_output_idx,
+                monitor_resolution,
                 encoder_kind,
                 &settings,
                 &buffer_dir,
+                !preserve_buffer,
             ) {
                 Ok(mut session) => {
                     thread::sleep(STARTUP_HEALTH_CHECK);
@@ -705,10 +755,19 @@ async fn start_recording_internal(
                 *guard = Some(session);
             }
 
+            let (init_count, init_bytes) = if preserve_buffer {
+                let segments = list_segments_sorted(recorder.temp_buffer_dir());
+                let total_bytes: u64 = segments.iter().map(|(_, sz)| *sz).sum();
+                (segments.len(), total_bytes)
+            } else {
+                (0, 0)
+            };
+            let init_completed = init_count.saturating_sub(1).min(max_completed);
+
             let _ = state.update_recorder_metrics(
-                0,
-                0,
-                0,
+                init_count,
+                init_completed,
+                init_bytes,
                 Some(backend),
                 Some(active_idx),
                 Some(audio_label),
@@ -812,7 +871,16 @@ pub async fn restart_if_running(app: &AppHandle) -> Result<(), String> {
         return Ok(());
     }
     pause_recording(app, true).await;
-    start_recording(app).await
+    start_recording_internal(app, None, None, false).await
+}
+
+pub async fn restart_preserving_buffer(app: &AppHandle) -> Result<(), String> {
+    let was_running = app.state::<RecorderManager>().is_running();
+    if !was_running {
+        return Ok(());
+    }
+    pause_recording(app, false).await;
+    start_recording_internal(app, None, None, true).await
 }
 
 pub async fn restart_for_monitor(
@@ -824,8 +892,8 @@ pub async fn restart_for_monitor(
     if !was_running {
         return Ok(());
     }
-    pause_recording(app, true).await;
-    start_recording_internal(app, Some(target_output_idx), notice).await
+    pause_recording(app, false).await;
+    start_recording_internal(app, Some(target_output_idx), notice, true).await
 }
 
 #[cfg(test)]
@@ -866,19 +934,23 @@ mod tests {
         let args = build_ffmpeg_args(
             CaptureBackend::Ddagrab,
             1,
+            Some((1920, 1080)),
             EncoderKind::Nvenc,
             &settings,
             &[],
             &[],
             &out,
+            0,
         );
         assert!(args.iter().any(|a| a.starts_with("ddagrab=") && a.contains("output_idx=1")));
         assert!(args.contains(&"h264_nvenc".to_string()));
         assert!(args.contains(&"p4".to_string()));
         assert!(args.contains(&"20".to_string()));
+        assert!(args.contains(&"10100k".to_string()));
         assert!(args.contains(&"-spatial-aq".to_string()));
         assert!(args.contains(&"mpegts".to_string()));
         assert!(!args.iter().any(|a| a.contains("hwdownload")));
+        assert!(!args.iter().any(|a| a.contains("scale=")));
     }
 
     #[test]
@@ -904,15 +976,76 @@ mod tests {
         let args = build_ffmpeg_args(
             CaptureBackend::Gdigrab,
             0,
+            Some((1920, 1080)),
             EncoderKind::Libx264,
             &settings,
             &[],
             &[],
             &out,
+            0,
         );
         assert!(args.contains(&"gdigrab".to_string()));
         assert!(args.iter().any(|a| a.contains("scale='min(1920,iw)':-2")));
         assert!(args.contains(&"libx264".to_string()));
         assert!(args.contains(&"superfast".to_string()));
+    }
+
+    #[test]
+    fn continues_segment_numbering_without_clearing_preserved_buffer() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("clipper_continue_test_{nonce}"));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // Empty buffer starts at 0.
+        assert_eq!(next_segment_start_number(&dir), 0);
+
+        for i in [0u64, 1, 2, 14] {
+            std::fs::write(dir.join(format!("seg_{i:06}.ts")), vec![1u8; 64]).unwrap();
+        }
+        // Non-segment files should be ignored.
+        std::fs::write(dir.join("notes.tmp"), vec![0u8; 10]).unwrap();
+        assert_eq!(next_segment_start_number(&dir), 15);
+        assert_eq!(parse_segment_index(Path::new("seg_000042.ts")), Some(42));
+        assert_eq!(parse_segment_index(Path::new("other.ts")), None);
+
+        // Verify numerical sorting handles >6-digit rollover too.
+        std::fs::write(dir.join("seg_1000000.ts"), vec![1u8; 64]).unwrap();
+        let sorted = list_segments_sorted(&dir);
+        assert_eq!(sorted.last().unwrap().0.file_name().unwrap(), "seg_1000000.ts");
+        assert_eq!(next_segment_start_number(&dir), 1_000_001);
+
+        // FFmpeg args include the resumed -segment_start_number.
+        let settings = AppSettings::default();
+        let out = dir.join("seg_%06d.ts");
+        let args = build_ffmpeg_args(
+            CaptureBackend::Ddagrab,
+            1,
+            Some((2560, 1440)),
+            EncoderKind::Nvenc,
+            &settings,
+            &[],
+            &[],
+            &out,
+            15,
+        );
+        let pos = args
+            .iter()
+            .position(|a| a == "-segment_start_number")
+            .expect("missing -segment_start_number");
+        assert_eq!(args[pos + 1], "15");
+
+        // Preserved buffer prunes oldest seamlessly once new segments arrive.
+        let _ = std::fs::remove_file(dir.join("seg_1000000.ts"));
+        std::fs::write(dir.join("seg_000015.ts"), vec![1u8; 64]).unwrap();
+        let (count, _) = prune_segments_sync(&dir, 4);
+        assert_eq!(count, 4);
+        let remaining = list_segments_sorted(&dir);
+        assert_eq!(remaining.first().unwrap().0.file_name().unwrap(), "seg_000001.ts");
+        assert_eq!(remaining.last().unwrap().0.file_name().unwrap(), "seg_000015.ts");
+
+        clear_buffer_dir_sync(&dir, true);
     }
 }

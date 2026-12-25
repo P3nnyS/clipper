@@ -6,8 +6,13 @@ use tauri::{AppHandle, Manager};
 use crate::recorder::{self, RecorderManager};
 use crate::state::AppState;
 
-pub const AUTO_FOCUS_DEBOUNCE: Duration = Duration::from_millis(1500);
-const WATCH_POLL_INTERVAL: Duration = Duration::from_millis(500);
+pub const AUTO_FOCUS_CLICK_DEBOUNCE: Duration = Duration::from_millis(200);
+pub const AUTO_FOCUS_KEYBOARD_DEBOUNCE: Duration = Duration::from_millis(350);
+pub const AUTO_FOCUS_COOLDOWN: Duration = Duration::from_millis(600);
+const AUTO_FOCUS_POLL_INTERVAL: Duration = Duration::from_millis(50);
+const FIXED_POLL_INTERVAL: Duration = Duration::from_millis(500);
+const MONITOR_CACHE_TTL: Duration = Duration::from_secs(3);
+const RECENT_CLICK_WINDOW: Duration = Duration::from_millis(350);
 
 /// Returns true for Windows shell/desktop/taskbar window classes that should not trigger monitor switches.
 pub fn is_shell_window_class(class_name: &str) -> bool {
@@ -57,23 +62,38 @@ pub struct MonitorInfo {
     pub bottom: i32,
 }
 
-/// Pure debounce state machine ensuring `auto_focus` only restarts recording after a
-/// monitor change stays settled for `AUTO_FOCUS_DEBOUNCE` (2.5 seconds).
+/// Debounce + cooldown state machine for `auto_focus`:
+/// - mouse-click transitions (`VK_LBUTTON` / `VK_RBUTTON`): 200 ms
+/// - keyboard transitions (e.g. Alt+Tab): 350 ms
+/// - minimum cooldown between consecutive monitor restarts: 600 ms
 #[derive(Debug, Clone)]
 pub struct MonitorDebounceState {
     active_idx: u32,
     pending_idx: Option<u32>,
     pending_since: Option<Instant>,
-    debounce: Duration,
+    pending_by_click: bool,
+    last_switch_at: Option<Instant>,
+    click_debounce: Duration,
+    keyboard_debounce: Duration,
+    cooldown: Duration,
 }
 
 impl MonitorDebounceState {
-    pub fn new(initial_idx: u32, debounce: Duration) -> Self {
+    pub fn new(
+        initial_idx: u32,
+        click_debounce: Duration,
+        keyboard_debounce: Duration,
+        cooldown: Duration,
+    ) -> Self {
         Self {
             active_idx: initial_idx,
             pending_idx: None,
             pending_since: None,
-            debounce,
+            pending_by_click: false,
+            last_switch_at: None,
+            click_debounce,
+            keyboard_debounce,
+            cooldown,
         }
     }
 
@@ -85,21 +105,44 @@ impl MonitorDebounceState {
         self.active_idx = idx;
         self.pending_idx = None;
         self.pending_since = None;
+        self.pending_by_click = false;
     }
 
-    pub fn observe(&mut self, observed_idx: u32, now: Instant) -> Option<u32> {
+    pub fn mark_switched(&mut self, at: Instant) {
+        self.last_switch_at = Some(at);
+    }
+
+    pub fn observe_with_trigger(
+        &mut self,
+        observed_idx: u32,
+        triggered_by_click: bool,
+        now: Instant,
+    ) -> Option<u32> {
         if observed_idx == self.active_idx {
             self.pending_idx = None;
             self.pending_since = None;
+            self.pending_by_click = false;
             return None;
         }
 
         match (self.pending_idx, self.pending_since) {
             (Some(pending), Some(since)) if pending == observed_idx => {
-                if now.duration_since(since) >= self.debounce {
+                self.pending_by_click |= triggered_by_click;
+                let required = if self.pending_by_click {
+                    self.click_debounce
+                } else {
+                    self.keyboard_debounce
+                };
+                let cooled_down = self
+                    .last_switch_at
+                    .map_or(true, |last| now.duration_since(last) >= self.cooldown);
+
+                if now.duration_since(since) >= required && cooled_down {
                     self.active_idx = observed_idx;
                     self.pending_idx = None;
                     self.pending_since = None;
+                    self.pending_by_click = false;
+                    self.last_switch_at = Some(now);
                     Some(observed_idx)
                 } else {
                     None
@@ -108,6 +151,7 @@ impl MonitorDebounceState {
             _ => {
                 self.pending_idx = Some(observed_idx);
                 self.pending_since = Some(now);
+                self.pending_by_click = triggered_by_click;
                 None
             }
         }
@@ -165,6 +209,7 @@ mod imp {
         MonitorFromWindow, DEVMODEW, DISPLAY_DEVICEW, ENUM_CURRENT_SETTINGS, MONITORINFOEXW,
         MONITOR_DEFAULTTONEAREST,
     };
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
     use windows::Win32::UI::WindowsAndMessaging::{
         GetClassNameW, GetForegroundWindow, GetWindowRect, MONITORINFOF_PRIMARY,
     };
@@ -361,6 +406,18 @@ mod imp {
 
         None
     }
+
+    pub fn poll_mouse_click() -> bool {
+        unsafe {
+            let left = GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16;
+            let right = GetAsyncKeyState(VK_RBUTTON.0 as i32) as u16;
+            (left & 0x8001) != 0 || (right & 0x8001) != 0
+        }
+    }
+
+    pub fn prime_mouse_click_state() {
+        let _ = poll_mouse_click();
+    }
 }
 
 #[cfg(not(windows))]
@@ -374,6 +431,12 @@ mod imp {
     pub fn foreground_monitor_output_idx(_monitors: &[MonitorInfo]) -> Option<u32> {
         None
     }
+
+    pub fn poll_mouse_click() -> bool {
+        false
+    }
+
+    pub fn prime_mouse_click_state() {}
 }
 
 pub fn list_monitors() -> Vec<MonitorInfo> {
@@ -384,18 +447,29 @@ pub fn foreground_monitor_output_idx(monitors: &[MonitorInfo]) -> Option<u32> {
     imp::foreground_monitor_output_idx(monitors)
 }
 
-/// Spawns a lightweight monitor watcher handling `auto_focus` (1.5s debounce) and
-/// unplugged-monitor recovery back to primary (`output_idx = 0`).
+/// Spawns a lightweight monitor watcher handling `auto_focus` (200 ms click / 350 ms keyboard /
+/// 600 ms cooldown) and unplugged-monitor recovery back to primary (`output_idx = 0`).
 pub fn spawn_monitor_watcher(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
-        let mut ticker = tokio::time::interval(WATCH_POLL_INTERVAL);
-        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-
-        let mut debounce = MonitorDebounceState::new(0, AUTO_FOCUS_DEBOUNCE);
+        let mut debounce = MonitorDebounceState::new(
+            0,
+            AUTO_FOCUS_CLICK_DEBOUNCE,
+            AUTO_FOCUS_KEYBOARD_DEBOUNCE,
+            AUTO_FOCUS_COOLDOWN,
+        );
+        let mut cached_monitors: Vec<MonitorInfo> = Vec::new();
+        let mut last_monitor_refresh: Option<Instant> = None;
         let mut last_unplug_check = Instant::now();
+        let mut last_click_at: Option<Instant> = None;
+        let mut was_auto_focus = false;
 
         loop {
-            ticker.tick().await;
+            let poll_delay = if was_auto_focus {
+                AUTO_FOCUS_POLL_INTERVAL
+            } else {
+                FIXED_POLL_INTERVAL
+            };
+            tokio::time::sleep(poll_delay).await;
 
             let state = app.state::<AppState>();
             if state.is_quitting() {
@@ -404,10 +478,11 @@ pub fn spawn_monitor_watcher(app: AppHandle) {
 
             let recorder = app.state::<RecorderManager>();
             if !recorder.is_running() {
+                was_auto_focus = false;
                 continue;
             }
 
-            // Read settings live every tick so switching Fixed -> AutoFocus takes effect immediately.
+            // Read settings live so switching Fixed -> AutoFocus takes effect immediately.
             let settings = state.current_settings();
             let current_active = state.active_output_idx();
             // Only resync debounce when the actual active monitor changed externally (never wipe pending timers!).
@@ -417,31 +492,50 @@ pub fn spawn_monitor_watcher(app: AppHandle) {
 
             match settings.monitor_mode {
                 MonitorMode::AutoFocus => {
-                    let monitors = tokio::task::spawn_blocking(list_monitors)
-                        .await
-                        .unwrap_or_default();
-                    let fg_idx = tokio::task::spawn_blocking({
-                        let list = monitors.clone();
-                        move || foreground_monitor_output_idx(&list)
-                    })
-                    .await
-                    .ok()
-                    .flatten();
+                    if !was_auto_focus {
+                        was_auto_focus = true;
+                        last_click_at = None;
+                        imp::prime_mouse_click_state();
+                        last_monitor_refresh = None;
+                    }
 
+                    let now = Instant::now();
+                    if imp::poll_mouse_click() {
+                        last_click_at = Some(now);
+                    }
+                    let triggered_by_click = last_click_at
+                        .is_some_and(|t| now.duration_since(t) <= RECENT_CLICK_WINDOW);
+
+                    let should_refresh = cached_monitors.is_empty()
+                        || last_monitor_refresh
+                            .map_or(true, |t| now.duration_since(t) >= MONITOR_CACHE_TTL);
+                    if should_refresh {
+                        cached_monitors = tokio::task::spawn_blocking(list_monitors)
+                            .await
+                            .unwrap_or_default();
+                        last_monitor_refresh = Some(now);
+                    }
+
+                    let fg_idx = foreground_monitor_output_idx(&cached_monitors);
                     // Ignore shell/desktop/taskbar focus changes (keep current active monitor untouched).
                     let Some(observed) = fg_idx else {
                         continue;
                     };
 
-                    if let Some(switch_to) = debounce.observe(observed, Instant::now()) {
+                    if let Some(switch_to) =
+                        debounce.observe_with_trigger(observed, triggered_by_click, now)
+                    {
                         let _ = recorder::restart_for_monitor(&app, switch_to, None).await;
+                        debounce.mark_switched(Instant::now());
                     }
                 }
                 MonitorMode::Fixed { output_idx } => {
+                    was_auto_focus = false;
+                    last_click_at = None;
                     if output_idx == 0 && current_active == 0 {
                         continue;
                     }
-                    if last_unplug_check.elapsed() < AUTO_FOCUS_DEBOUNCE {
+                    if last_unplug_check.elapsed() < Duration::from_millis(1500) {
                         continue;
                     }
                     last_unplug_check = Instant::now();
@@ -454,6 +548,7 @@ pub fn spawn_monitor_watcher(app: AppHandle) {
                     if target != current_active {
                         debounce.sync_active(target);
                         let _ = recorder::restart_for_monitor(&app, target, notice).await;
+                        debounce.mark_switched(Instant::now());
                     }
                 }
             }
@@ -497,19 +592,38 @@ mod tests {
     }
 
     #[test]
-    fn debounces_auto_focus_switches_until_settled_for_1_5s() {
+    fn switches_in_200ms_on_click_350ms_on_keyboard_with_600ms_cooldown() {
         let t0 = Instant::now();
-        let mut sm = MonitorDebounceState::new(0, AUTO_FOCUS_DEBOUNCE);
+        let mut sm = MonitorDebounceState::new(
+            0,
+            AUTO_FOCUS_CLICK_DEBOUNCE,
+            AUTO_FOCUS_KEYBOARD_DEBOUNCE,
+            AUTO_FOCUS_COOLDOWN,
+        );
 
-        // First observation of monitor 1 arms pending timer without switching.
-        assert_eq!(sm.observe(1, t0), None);
-        // Fluctuation back to monitor 0 cancels pending switch.
-        assert_eq!(sm.observe(0, t0 + Duration::from_millis(800)), None);
-        // Switching again restarts the 1.5s timer.
-        assert_eq!(sm.observe(1, t0 + Duration::from_millis(1000)), None);
-        assert_eq!(sm.observe(1, t0 + Duration::from_millis(2400)), None);
-        // At >= 1.5s elapsed (1000 + 1500 = 2500), switch commits.
-        assert_eq!(sm.observe(1, t0 + Duration::from_millis(2550)), Some(1));
+        // Mouse click on monitor 1 commits at 200 ms.
+        assert_eq!(sm.observe_with_trigger(1, true, t0), None);
+        assert_eq!(sm.observe_with_trigger(1, false, t0 + Duration::from_millis(150)), None);
+        assert_eq!(sm.observe_with_trigger(1, false, t0 + Duration::from_millis(200)), Some(1));
+
+        // Cooldown (600 ms) blocks rapid back-to-back click switch back to monitor 0.
+        let t_switch = t0 + Duration::from_millis(200);
+        assert_eq!(sm.observe_with_trigger(0, true, t_switch + Duration::from_millis(100)), None);
+        assert_eq!(sm.observe_with_trigger(0, false, t_switch + Duration::from_millis(400)), None);
+        // Once 600 ms cooldown elapses from t_switch, the pending click switch commits.
+        assert_eq!(sm.observe_with_trigger(0, false, t_switch + Duration::from_millis(600)), Some(0));
+
+        // Keyboard (Alt+Tab) switch waits 350 ms.
+        let t_kb = t_switch + Duration::from_millis(1500);
+        assert_eq!(sm.observe_with_trigger(1, false, t_kb), None);
+        assert_eq!(sm.observe_with_trigger(1, false, t_kb + Duration::from_millis(250)), None);
+        assert_eq!(sm.observe_with_trigger(1, false, t_kb + Duration::from_millis(350)), Some(1));
+
+        // Keyboard pending upgraded by a click commits at 200 ms instead of 350 ms.
+        let t_up = t_kb + Duration::from_millis(1500);
+        assert_eq!(sm.observe_with_trigger(0, false, t_up), None);
+        assert_eq!(sm.observe_with_trigger(0, true, t_up + Duration::from_millis(100)), None);
+        assert_eq!(sm.observe_with_trigger(0, false, t_up + Duration::from_millis(210)), Some(0));
     }
 
     #[test]

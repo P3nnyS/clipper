@@ -94,7 +94,7 @@ fn parse_duration_secs(text: &str) -> Option<f64> {
     Some(hours * 3600.0 + mins * 60.0 + secs)
 }
 
-fn parse_video_stream_info(text: &str) -> (Option<u32>, Option<u32>, Option<f32>) {
+pub(crate) fn parse_video_stream_info(text: &str) -> (Option<u32>, Option<u32>, Option<f32>) {
     for line in text.lines() {
         if !line.contains("Video:") {
             continue;

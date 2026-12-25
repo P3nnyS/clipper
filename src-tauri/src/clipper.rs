@@ -6,13 +6,22 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_notification::NotificationExt;
 
+use crate::encoder::EncoderKind;
 use crate::ffmpeg::configure_background_command;
 use crate::library::{self, ClipItem, CLIPS_CHANGED_EVENT};
 use crate::overlay;
 use crate::recorder::{self, RecorderManager};
-use crate::settings::SEGMENT_DURATION_SECS;
+use crate::settings::{QualityProfile, SEGMENT_DURATION_SECS};
 use crate::sound;
 use crate::state::AppState;
+
+const PROBE_BATCH_SIZE: usize = 25;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct SegmentStreamInfo {
+    dims: Option<(u32, u32)>,
+    has_audio: bool,
+}
 
 pub const CLIP_SAVED_EVENT: &str = "clip-saved";
 
@@ -207,6 +216,285 @@ pub fn generate_unique_clip_path(clips_dir: &Path, app_prefix: &str) -> PathBuf 
     clips_dir.join(format!("{prefix}_{stamp}_extra.mp4"))
 }
 
+/// Parses a batched `ffmpeg -hide_banner -i s0.ts -i s1.ts ...` stderr dump into per-input
+/// `(width, height)` and audio-presence entries.
+fn parse_batch_input_streams(stderr: &str, count: usize) -> Vec<SegmentStreamInfo> {
+    let mut infos = vec![SegmentStreamInfo::default(); count];
+    let mut current_idx: Option<usize> = None;
+
+    for line in stderr.lines() {
+        let trimmed = line.trim_start();
+        if let Some(rest) = trimmed.strip_prefix("Input #") {
+            let idx = rest
+                .split(',')
+                .next()
+                .and_then(|num| num.trim().parse::<usize>().ok());
+            current_idx = idx.filter(|&i| i < count);
+            continue;
+        }
+        let Some(idx) = current_idx else {
+            continue;
+        };
+        if trimmed.starts_with("Stream #") {
+            if trimmed.contains("Video:") && infos[idx].dims.is_none() {
+                let (w, h, _) = library::parse_video_stream_info(trimmed);
+                if let (Some(width), Some(height)) = (w, h) {
+                    infos[idx].dims = Some((width, height));
+                }
+            } else if trimmed.contains("Audio:") {
+                infos[idx].has_audio = true;
+            }
+        }
+    }
+
+    infos
+}
+
+fn probe_segments_info(ffmpeg_path: &Path, segments: &[PathBuf]) -> Vec<SegmentStreamInfo> {
+    let mut results = Vec::with_capacity(segments.len());
+
+    for chunk in segments.chunks(PROBE_BATCH_SIZE) {
+        let mut cmd = Command::new(ffmpeg_path);
+        cmd.arg("-hide_banner");
+        for seg in chunk {
+            cmd.arg("-i").arg(seg);
+        }
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped());
+        configure_background_command(&mut cmd);
+
+        match cmd.output() {
+            Ok(output) => {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                results.extend(parse_batch_input_streams(&stderr, chunk.len()));
+            }
+            Err(_) => {
+                results.resize(results.len() + chunk.len(), SegmentStreamInfo::default());
+            }
+        }
+    }
+
+    results
+}
+
+/// Returns `None` when all known segments share the same resolution (safe for `-c copy`).
+/// When 2+ distinct resolutions exist, returns the newest (last) segment's resolution rounded
+/// to even H.264-compatible dimensions.
+pub fn detect_target_resolution(dims: &[Option<(u32, u32)>]) -> Option<(u32, u32)> {
+    let mut first: Option<(u32, u32)> = None;
+    let mut last: Option<(u32, u32)> = None;
+    let mut has_mismatch = false;
+
+    for dim in dims.iter().copied().flatten() {
+        match first {
+            None => first = Some(dim),
+            Some(prev) if prev != dim => has_mismatch = true,
+            Some(_) => {}
+        }
+        last = Some(dim);
+    }
+
+    if !has_mismatch {
+        return None;
+    }
+
+    let (w, h) = last?;
+    Some(((w & !1).max(2), (h & !1).max(2)))
+}
+
+fn group_contiguous_resolution_runs(
+    segments: &[PathBuf],
+    infos: &[SegmentStreamInfo],
+) -> Vec<(bool, Vec<PathBuf>)> {
+    let mut runs: Vec<(SegmentStreamInfo, Vec<PathBuf>)> = Vec::new();
+    for (seg, info) in segments.iter().zip(infos.iter()) {
+        if let Some((last_info, list)) = runs.last_mut() {
+            if last_info == info {
+                list.push(seg.clone());
+                continue;
+            }
+        }
+        runs.push((*info, vec![seg.clone()]));
+    }
+    runs.into_iter()
+        .map(|(info, list)| (info.has_audio, list))
+        .collect()
+}
+
+fn build_scale_pad_filter(
+    target_w: u32,
+    target_h: u32,
+    encoder_kind: EncoderKind,
+    fps: u32,
+) -> String {
+    let pix_fmt = if matches!(encoder_kind, EncoderKind::Libx264) {
+        "yuv420p"
+    } else {
+        "nv12"
+    };
+    format!(
+        "scale={target_w}:{target_h}:force_original_aspect_ratio=decrease,pad={target_w}:{target_h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fps},format={pix_fmt}"
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn normalize_run_to_ts(
+    ffmpeg_path: &Path,
+    run_idx: usize,
+    run_segments: &[PathBuf],
+    run_has_audio: bool,
+    any_audio: bool,
+    target_w: u32,
+    target_h: u32,
+    encoder_kind: EncoderKind,
+    fps: u32,
+    profile: QualityProfile,
+    temp_dir: &Path,
+    output_ts: &Path,
+) -> Result<(), String> {
+    let list_path = temp_dir.join(format!("norm_run_{run_idx}.txt"));
+    std::fs::write(&list_path, build_concat_list_content(run_segments))
+        .map_err(|err| format!("Geçici segment listesi yazılamadı: {err}"))?;
+
+    let vf = build_scale_pad_filter(target_w, target_h, encoder_kind, fps);
+    let mut cmd = Command::new(ffmpeg_path);
+    cmd.args([
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-f",
+        "concat",
+        "-safe",
+        "0",
+        "-i",
+    ])
+    .arg(&list_path);
+
+    if any_audio && !run_has_audio {
+        cmd.args(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]);
+    }
+
+    cmd.args(["-vf", &vf, "-fps_mode", "cfr"]);
+    if any_audio {
+        cmd.args(["-map", "0:v:0"]);
+        if run_has_audio {
+            cmd.args(["-map", "0:a:0"]);
+        } else {
+            cmd.args(["-map", "1:a:0", "-shortest"]);
+        }
+    } else {
+        cmd.args(["-map", "0:v:0"]);
+    }
+
+    cmd.args(crate::encoder::build_encoder_args(
+        encoder_kind,
+        fps,
+        SEGMENT_DURATION_SECS,
+        profile,
+        Some((target_w, target_h)),
+    ));
+
+    if any_audio {
+        cmd.args([
+            "-c:a",
+            "aac",
+            "-b:a",
+            profile.audio_bitrate(),
+            "-ar",
+            "48000",
+            "-ac",
+            "2",
+        ]);
+    } else {
+        cmd.arg("-an");
+    }
+
+    cmd.args(["-f", "mpegts"])
+        .arg(output_ts)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    configure_background_command(&mut cmd);
+
+    let output = cmd.output();
+    let _ = std::fs::remove_file(&list_path);
+
+    let output = output.map_err(|err| format!("FFmpeg ölçekleme başlatılamadı: {err}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let detail = stderr.trim();
+        return Err(if detail.is_empty() {
+            format!("FFmpeg ölçekleme hatası: {}", output.status)
+        } else {
+            format!("FFmpeg ölçekleme hatası: {detail}")
+        });
+    }
+
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_mixed_resolution_concat_ffmpeg(
+    ffmpeg_path: &Path,
+    segments: &[PathBuf],
+    infos: &[SegmentStreamInfo],
+    target_w: u32,
+    target_h: u32,
+    preferred_encoder: EncoderKind,
+    fps: u32,
+    profile: QualityProfile,
+    temp_dir: &Path,
+    final_output: &Path,
+) -> Result<(), String> {
+    let any_audio = infos.iter().any(|info| info.has_audio);
+    let runs = group_contiguous_resolution_runs(segments, infos);
+    let mut attempts = vec![preferred_encoder];
+    if preferred_encoder != EncoderKind::Libx264 {
+        attempts.push(EncoderKind::Libx264);
+    }
+
+    let mut normalized_paths = Vec::with_capacity(runs.len());
+    let mut last_err = String::new();
+
+    for enc in attempts {
+        for old in normalized_paths.drain(..) {
+            let _ = std::fs::remove_file(old);
+        }
+
+        let mut failed = false;
+        for (run_idx, (run_has_audio, run_segments)) in runs.iter().enumerate() {
+            let out_ts = temp_dir.join(format!("norm_{run_idx:04}.ts"));
+            if let Err(err) = normalize_run_to_ts(
+                ffmpeg_path,
+                run_idx,
+                run_segments,
+                *run_has_audio,
+                any_audio,
+                target_w,
+                target_h,
+                enc,
+                fps.clamp(15, 60),
+                profile,
+                temp_dir,
+                &out_ts,
+            ) {
+                last_err = err;
+                failed = true;
+                break;
+            }
+            normalized_paths.push(out_ts);
+        }
+
+        if !failed {
+            return run_concat_ffmpeg(ffmpeg_path, &normalized_paths, temp_dir, final_output);
+        }
+    }
+
+    Err(last_err)
+}
+
 fn run_concat_ffmpeg(
     ffmpeg_path: &Path,
     segments: &[PathBuf],
@@ -319,7 +607,13 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
     let ffmpeg_path = state
         .ffmpeg_binary_path()
         .ok_or_else(|| "Gömülü FFmpeg sidecar bulunamadı.".to_string())?;
+    let active_encoder = state
+        .capture_launch_params()
+        .map(|(_, kind, _)| kind)
+        .unwrap_or(EncoderKind::Libx264);
     let settings = state.current_settings();
+    let fps = settings.fps;
+    let quality_profile = settings.quality_profile;
     let clips_dir = PathBuf::from(&settings.clips_dir);
     let buffer_dir = app.state::<RecorderManager>().temp_buffer_dir().to_path_buf();
     let is_recording = app.state::<RecorderManager>().is_running();
@@ -357,7 +651,24 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
                 .map_err(|err| format!("Klip klasörü oluşturulamadı: {err}"))?;
 
             let output_path = generate_unique_clip_path(&clips_dir, &app_prefix);
-            run_concat_ffmpeg(&ffmpeg_path, &frozen_segments, &snap_dir, &output_path)?;
+            let stream_infos = probe_segments_info(&ffmpeg_path, &frozen_segments);
+            let dims: Vec<Option<(u32, u32)>> = stream_infos.iter().map(|i| i.dims).collect();
+            if let Some((target_w, target_h)) = detect_target_resolution(&dims) {
+                run_mixed_resolution_concat_ffmpeg(
+                    &ffmpeg_path,
+                    &frozen_segments,
+                    &stream_infos,
+                    target_w,
+                    target_h,
+                    active_encoder,
+                    fps,
+                    quality_profile,
+                    &snap_dir,
+                    &output_path,
+                )?;
+            } else {
+                run_concat_ffmpeg(&ffmpeg_path, &frozen_segments, &snap_dir, &output_path)?;
+            }
 
             let item = library::build_clip_item(&ffmpeg_path, &clips_dir, &output_path, true)?;
             let pruned =
@@ -505,6 +816,155 @@ mod tests {
         let trimmed = library::trim_clip(&ffmpeg_path, &dir, &out_mp4, 0.0, 1.0, false).unwrap();
         assert!(PathBuf::from(&trimmed.path).is_file());
         assert!(trimmed.duration_secs >= 0.7 && trimmed.duration_secs <= 1.6);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn detects_mixed_resolutions_and_picks_newest_segment_target() {
+        assert_eq!(detect_target_resolution(&[]), None);
+        assert_eq!(
+            detect_target_resolution(&[Some((1920, 1080)), Some((1920, 1080))]),
+            None
+        );
+        assert_eq!(
+            detect_target_resolution(&[Some((2560, 1440)), None, Some((2560, 1440))]),
+            None
+        );
+        assert_eq!(
+            detect_target_resolution(&[
+                Some((2560, 1440)),
+                Some((2560, 1440)),
+                Some((1920, 1080)),
+            ]),
+            Some((1920, 1080))
+        );
+        assert_eq!(
+            detect_target_resolution(&[Some((1920, 1080)), Some((2559, 1439))]),
+            Some((2558, 1438))
+        );
+    }
+
+    #[test]
+    fn parses_batch_input_streams_and_groups_contiguous_runs() {
+        let sample = concat!(
+            "Input #0, mpegts, from 'seg_000000.ts':\n",
+            "  Stream #0:0[0x100]: Video: h264 (High), yuv420p, 2560x1440, 60 fps\n",
+            "  Stream #0:1[0x101]: Audio: aac, 48000 Hz, stereo\n",
+            "Input #1, mpegts, from 'seg_000001.ts':\n",
+            "  Stream #1:0[0x100]: Video: h264 (High), yuv420p, 2560x1440, 60 fps\n",
+            "  Stream #1:1[0x101]: Audio: aac, 48000 Hz, stereo\n",
+            "Input #2, mpegts, from 'seg_000002.ts':\n",
+            "  Stream #2:0[0x100]: Video: h264 (High), yuv420p, 1920x1080, 60 fps\n",
+        );
+        let parsed = parse_batch_input_streams(sample, 3);
+        assert_eq!(parsed[0].dims, Some((2560, 1440)));
+        assert!(parsed[0].has_audio);
+        assert_eq!(parsed[1].dims, Some((2560, 1440)));
+        assert!(parsed[1].has_audio);
+        assert_eq!(parsed[2].dims, Some((1920, 1080)));
+        assert!(!parsed[2].has_audio);
+
+        let segs = vec![
+            PathBuf::from("a.ts"),
+            PathBuf::from("b.ts"),
+            PathBuf::from("c.ts"),
+        ];
+        let runs = group_contiguous_resolution_runs(&segs, &parsed);
+        assert_eq!(runs.len(), 2);
+        assert_eq!(runs[0].1.len(), 2);
+        assert!(runs[0].0);
+        assert_eq!(runs[1].1.len(), 1);
+        assert!(!runs[1].0);
+
+        let vf = build_scale_pad_filter(1920, 1080, EncoderKind::Nvenc, 60);
+        assert!(vf.contains("scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1"));
+        assert!(vf.contains("format=nv12"));
+    }
+
+    #[test]
+    fn merges_mixed_resolution_ts_segments_smoothly_with_target_resolution() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("clipper_mixed_res_test_{nonce}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ffmpeg_path = crate::ffmpeg::verify_ffmpeg()
+            .binary_path()
+            .expect("sidecar FFmpeg required");
+
+        // Segment 0: 640x360, Segment 1: 320x240 (4:3, newest -> target 320x240 with pad)
+        let specs = [("seg_000000.ts", "640x360", "crimson"), ("seg_000001.ts", "320x240", "teal")];
+        let mut segs = Vec::new();
+        for (name, size, color) in specs {
+            let seg = dir.join(name);
+            let status = Command::new(&ffmpeg_path)
+                .args([
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-y",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    &format!("color=c={color}:s={size}:r=30:d=1"),
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "anullsrc=r=48000:cl=stereo",
+                    "-t",
+                    "1",
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "ultrafast",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-c:a",
+                    "aac",
+                    "-f",
+                    "mpegts",
+                ])
+                .arg(&seg)
+                .status()
+                .unwrap();
+            assert!(status.success());
+            segs.push(seg);
+        }
+
+        let infos = probe_segments_info(&ffmpeg_path, &segs);
+        assert_eq!(infos[0].dims, Some((640, 360)));
+        assert_eq!(infos[1].dims, Some((320, 240)));
+        assert!(infos[0].has_audio && infos[1].has_audio);
+
+        let dims: Vec<Option<(u32, u32)>> = infos.iter().map(|i| i.dims).collect();
+        let target = detect_target_resolution(&dims).expect("should detect mismatch");
+        assert_eq!(target, (320, 240));
+
+        let encoder_kind = crate::encoder::detect_best_encoder(&ffmpeg_path)
+            .active_kind()
+            .unwrap_or(EncoderKind::Libx264);
+
+        let out_mp4 = dir.join("Mixed_Clip.mp4");
+        run_mixed_resolution_concat_ffmpeg(
+            &ffmpeg_path,
+            &segs,
+            &infos,
+            target.0,
+            target.1,
+            encoder_kind,
+            30,
+            QualityProfile::High,
+            &dir,
+            &out_mp4,
+        )
+        .unwrap();
+
+        let item = library::build_clip_item(&ffmpeg_path, &dir, &out_mp4, false).unwrap();
+        assert_eq!(item.width, Some(320));
+        assert_eq!(item.height, Some(240));
+        assert!(item.duration_secs >= 1.7 && item.duration_secs <= 2.4);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

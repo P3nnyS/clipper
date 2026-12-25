@@ -4,11 +4,12 @@
 
 ---
 
-## Öne Çıkan Özellikler (v0.2.1)
+## Öne Çıkan Özellikler (v0.2.2)
 
 - **Her Yerde Klip Alma:** Tam ekran oyunlar, kenarlıksız pencereler ve masaüstünde arka planda kesintisiz çalışır.
-- **Çoklu Monitör (`ddagrab` DXGI) ve `auto_focus`:** Bağlı tüm monitörleri DXGI `output_idx` sırasıyla (ad, çözünürlük, Hz, birincil ekran) listeler. Sabit monitör seçebilir veya ön plandaki pencereyi **1.5 sn gecikmeyle** takip eden `auto_focus` modunu kullanabilirsiniz. Seçili monitör çıkarılırsa çökmeden otomatik birincil monitöre (`output_idx=0`) döner.
-- **Zero-Copy Donanım Hızlandırma & Kalite Profilleri:** `ddagrab` + `h264_nvenc` zero-copy hattında **Dengeli (`CQ 24`), Yüksek (`CQ 20`, varsayılan) ve Ultra (`CQ 17`)** VBR + Spatial AQ kalite profilleri (`h264_amf`, `h264_qsv` ve `libx264` karşılıklarıyla birlikte).
+- **Çoklu Monitör (`ddagrab` DXGI) ve Kesintisiz `auto_focus`:** Bağlı tüm monitörleri DXGI `output_idx` sırasıyla (ad, çözünürlük, Hz, birincil ekran) listeler. Sabit monitör seçebilir veya fare tıklamasıyla **200 ms** / Alt+Tab ile **350 ms** içinde (**600 ms** soğuma süreli) ön plandaki pencereyi takip eden `auto_focus` modunu kullanabilirsiniz. Monitör geçişlerinde `temp_buffer` sıfırlanmaz; yeni FFmpeg süreci `-segment_start_number` ile mevcut kuyruğun ucuna eklenir. Seçili monitör çıkarılırsa çökmeden otomatik birincil monitöre (`output_idx=0`) döner.
+- **Karışık Çözünürlüklü Klip Koruması:** Snapshot içindeki tüm segmentler aynı çözünürlükteyse kayıpsız `-c copy` yolu korunur. Birden fazla çözünürlük (ör. `2560x1440` ve `1920x1080`) tespit edilirse en yeni segmentin çözünürlüğü hedef alınıp aktif GPU kodlayıcısıyla (`scale`/`pad`/`setsar=1`) sorunsuz birleştirilir.
+- **Zero-Copy Donanım Hızlandırma, Kalite Profilleri ve Otomatik Bitrate Ölçekleme:** `ddagrab` + `h264_nvenc` zero-copy hattında **Dengeli (`CQ 24`), Yüksek (`CQ 20`, varsayılan) ve Ultra (`CQ 17`)** VBR + Spatial AQ kalite profilleri (`h264_amf`, `h264_qsv` ve `libx264` karşılıklarıyla birlikte). Referans 2560×1440 bitrate değerleri aktif monitörün piksel oranına göre (`[0.45, 2.25]`, 100 kbps katına yuvarlanmış) yazılım `scale` filtresi eklemeden otomatik ölçeklenir.
 - **Yüksek Kaliteli WASAPI Ses ve Ayrı Kazanç Kontrolü:** Sanal sürücü gerekmeden sistem sesi (Loopback) ve mikrofonu **48 kHz stereo AAC 192 kbps** (Ultra profilde **256 kbps**) olarak kaydeder. Her kanal için **%0–%200** kazanç kaydırıcısı vardır; `%100` değerinde ekstra FFmpeg filtresi eklenmez.
 - **Oyun / Uygulama Adına Göre Dosya Adlandırma:** Klip alındığı anda ön plandaki pencerenin yürütülebilir adını temizleyerek dosya adına ekler (ör. `VALORANT-Win64-Shipping_2026-12-25_20-50-00.mp4`, masaüstündeyse `Desktop_...`).
 - **Otomatik Depolama Sınırı:** Klip klasörü için **Kapalı / 10 GB / 25 GB / 50 GB** sınırı tanımlanabilir; sınır aşıldığında en eski klipler ve `.thumbs` karşılıkları otomatik temizlenir.
@@ -19,7 +20,7 @@
   - Sürekli çalışan FFmpeg süreci `BELOW_NORMAL_PRIORITY_CLASS` önceliğinde çalışır; oyun kare sürelerini etkilemez.
   - Pencere açıkken sürekli CSS animasyonları ve ağır `backdrop-blur` efektleri yoktur; `recorder-metrics` yalnızca segment sayısı veya durum değiştiğinde gönderilir.
   - Pencere sistem tepsisinde gizliyken telemetri olayları durdurulur, **WebView2 `ICoreWebView2_3::TrySuspend`** ile arayüz uyutulur ve **Windows Verimlilik Modu (`EcoQoS` / `ProcessPowerThrottling`)** etkinleştirilir.
-- **Anlık Kayıpsız Birleştirme, Galeri ve Kırpma:** Varsayılan **`Ctrl+Shift+F10`** kısayoluyla tamamlanmış 2 sn `.ts` segmentler (aktif son segment atlanarak) `-f concat -c copy -movflags +faststart` ile milisaniyeler içinde MP4'e dönüştürülür. Gizli `.thumbs/` küçük resimleri, yerel oynatıcı ve `-c copy` kırpma ekranı dahildir.
+- **Anlık Kayıpsız Birleştirme, Galeri ve Kırpma:** Varsayılan **`Ctrl+Shift+F10`** kısayoluyla tamamlanmış 1 sn `.ts` segmentler (aktif son segment atlanarak) `-f concat -c copy -movflags +faststart` ile milisaniyeler içinde MP4'e dönüştürülür. Gizli `.thumbs/` küçük resimleri, yerel oynatıcı ve `-c copy` kırpma ekranı dahildir.
 - **Windows Başlangıcında Sessiz Çalışma:** `tauri-plugin-autostart` ile bilgisayar açıldığında `--minimized` argümanıyla doğrudan sistem tepsisinde başlar.
 
 ---
@@ -37,10 +38,10 @@
 
 ---
 
-## Kurulum ve Dağıtım (v0.2.1)
+## Kurulum ve Dağıtım (v0.2.2)
 
-1. **Kurulum paketi:** `Clipper_0.2.1_x64-setup.exe` (NSIS, Türkçe/İngilizce dil seçimi, `currentUser`, masaüstü ve Başlat Menüsü kısayolu, gömülü `ffmpeg.exe`).
-2. **Taşınabilir paket:** `Clipper_0.2.1_x64-portable.zip` (kurulumsuz `clipper.exe` + `ffmpeg.exe` aynı klasörde).
+1. **Kurulum paketi:** `Clipper_0.2.2_x64-setup.exe` (NSIS, Türkçe/İngilizce dil seçimi, `currentUser`, masaüstü ve Başlat Menüsü kısayolu, gömülü `ffmpeg.exe`).
+2. **Taşınabilir paket:** `Clipper_0.2.2_x64-portable.zip` (kurulumsuz `clipper.exe` + `ffmpeg.exe` aynı klasörde).
 
 ---
 
