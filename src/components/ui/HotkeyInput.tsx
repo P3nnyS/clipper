@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Keyboard, X } from "lucide-react";
+import { useI18n } from "../../i18n";
 import { resumeHotkey, suspendHotkey } from "../../lib/ipc";
 import { cn } from "../../lib/utils";
 
@@ -58,6 +59,7 @@ function normalizeKeyToken(event: KeyboardEvent): string | null {
 }
 
 export function HotkeyInput({ value, disabled = false, onSave }: HotkeyInputProps) {
+  const { t } = useI18n();
   const [recording, setRecording] = useState(false);
   const [preview, setPreview] = useState<string | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -82,7 +84,7 @@ export function HotkeyInput({ value, disabled = false, onSave }: HotkeyInputProp
       const combo = normalizeKeyToken(event);
       if (!combo) {
         if (!MODIFIER_KEYS.has(event.key)) {
-          setLocalError("Ctrl/Alt/Shift + tuş veya F1–F12 kullanın.");
+          setLocalError(t("hotkey.invalid"));
         }
         return;
       }
@@ -136,14 +138,14 @@ export function HotkeyInput({ value, disabled = false, onSave }: HotkeyInputProp
           )}
         >
           <Keyboard className="h-3.5 w-3.5 shrink-0" />
-          <span>{recording ? "Tuşa basın…" : preview ?? value}</span>
+          <span>{recording ? t("hotkey.press") : preview ?? value}</span>
         </button>
 
         {recording && (
           <button
             type="button"
             onClick={cancelCapture}
-            title="İptal (Esc)"
+            title={t("hotkey.hint")}
             className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-line-strong bg-elevated text-ink-muted hover:text-ink"
           >
             <X className="h-3.5 w-3.5" />
@@ -153,7 +155,7 @@ export function HotkeyInput({ value, disabled = false, onSave }: HotkeyInputProp
 
       {localError && <p className="text-[11px] text-[#ff8a96]">{localError}</p>}
       {recording && !localError && (
-        <p className="text-[10px] text-ink-subtle">Esc ile iptal et</p>
+        <p className="text-[10px] text-ink-subtle">{t("hotkey.hint")}</p>
       )}
     </div>
   );

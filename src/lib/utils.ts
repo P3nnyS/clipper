@@ -29,17 +29,26 @@ export function formatTimePrecise(totalSecs: number): string {
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}.${String(centis).padStart(2, "0")}`;
 }
 
-export function formatClipDate(unixSecs: number): string {
+export function formatClipDate(unixSecs: number, lang = "en"): string {
   if (!unixSecs) {
     return "—";
   }
   const date = new Date(unixSecs * 1000);
-  return new Intl.DateTimeFormat("tr-TR", {
-    day: "2-digit",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(date);
+  try {
+    return new Intl.DateTimeFormat(lang, {
+      day: "2-digit",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(date);
+  } catch {
+    return new Intl.DateTimeFormat("en", {
+      day: "2-digit",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(date);
+  }
 }
 
 export function getShortPath(fullPath: string): string {

@@ -11,6 +11,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { useI18n } from "../i18n";
 import { deleteClip, openClipsFolder, revealClipInFolder, toAssetUrl } from "../lib/ipc";
 import { cn, formatBytes, formatClipDate } from "../lib/utils";
 import type { AppSnapshot, ClipItem } from "../types/app";
@@ -40,6 +41,7 @@ export function ScreenshotsPage({
   onRefresh,
   onDeleted,
 }: ScreenshotsPageProps) {
+  const { t, lang } = useI18n();
   const [query, setQuery] = useState("");
   const [sortMode, setSortMode] = useState<SortMode>("newest");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -60,9 +62,9 @@ export function ScreenshotsPage({
   }, [previewScreenshot, onSetPreviewScreenshot]);
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLocaleLowerCase("tr-TR");
+    const q = query.trim().toLocaleLowerCase(lang);
     const list = q
-      ? screenshots.filter((item) => item.fileName.toLocaleLowerCase("tr-TR").includes(q))
+      ? screenshots.filter((item) => item.fileName.toLocaleLowerCase(lang).includes(q))
       : [...screenshots];
 
     if (sortMode === "largest") {
@@ -74,7 +76,7 @@ export function ScreenshotsPage({
       );
     }
     return list;
-  }, [screenshots, query, sortMode]);
+  }, [screenshots, query, sortMode, lang]);
 
   const totalSizeBytes = useMemo(
     () => screenshots.reduce((sum, item) => sum + item.sizeBytes, 0),
@@ -109,14 +111,17 @@ export function ScreenshotsPage({
 
   return (
     <div className="flex h-full flex-col gap-5 overflow-y-auto p-6">
-      {/* Header Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-bold tracking-tight text-ink">Ekran Görüntüleri</h1>
+          <h1 className="text-xl font-bold tracking-tight text-ink">{t("title.screenshots")}</h1>
           <p className="mt-1 text-xs text-ink-muted">
             {screenshots.length > 0
-              ? `${screenshots.length} ekran görüntüsü · toplam ${formatBytes(totalSizeBytes)} · kısayol: ${screenshotHotkey}`
-              : `Aktif monitörden ${screenshotHotkey} kısayoluyla kayıpsız PNG ekran görüntüsü al.`}
+              ? t("screenshots.summary", {
+                  count: screenshots.length,
+                  bytes: formatBytes(totalSizeBytes),
+                  hotkey: screenshotHotkey,
+                })
+              : t("screenshots.emptyHint", { hotkey: screenshotHotkey })}
           </p>
         </div>
 
@@ -124,18 +129,18 @@ export function ScreenshotsPage({
           <button
             type="button"
             onClick={() => void openClipsFolder()}
-            title="Klasörü Gezgin'de aç"
+            title={t("common.revealInFolder")}
             className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line-strong bg-elevated px-3 text-xs font-medium text-ink transition-colors hover:bg-interactive"
           >
             <FolderOpen className="h-3.5 w-3.5" />
-            Klasör
+            {t("common.folder")}
           </button>
 
           <button
             type="button"
             disabled={loading}
             onClick={onRefresh}
-            title="Listeyi yenile"
+            title={t("common.refresh")}
             className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-line-strong bg-elevated text-ink-muted transition-colors hover:bg-interactive hover:text-ink disabled:opacity-50"
           >
             <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
@@ -152,7 +157,9 @@ export function ScreenshotsPage({
             ) : (
               <Camera className="h-3.5 w-3.5" />
             )}
-            <span>{isTakingScreenshot ? "Alınıyor…" : "Ekran Görüntüsü Al"}</span>
+            <span>
+              {isTakingScreenshot ? t("screenshots.taking") : t("screenshots.takeNow")}
+            </span>
             <span className="rounded bg-[#141008]/15 px-1.5 py-0.5 font-mono text-[10px]">
               {screenshotHotkey}
             </span>
@@ -160,24 +167,23 @@ export function ScreenshotsPage({
         </div>
       </div>
 
-      {/* Search & Sort Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="relative min-w-[200px] max-w-sm flex-1">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-subtle" />
+          <Search className="pointer-events-none absolute start-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-subtle" />
           <input
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Ekran görüntüsü adına göre ara…"
-            className="h-9 w-full rounded-lg border border-line bg-surface pl-9 pr-3 text-xs text-ink placeholder:text-ink-subtle/75 focus:border-accent/60 focus:outline-none"
+            placeholder={t("screenshots.searchPlaceholder")}
+            className="h-9 w-full rounded-lg border border-line bg-surface ps-9 pe-3 text-xs text-ink placeholder:text-ink-subtle/75 focus:border-accent/60 focus:outline-none"
           />
         </div>
 
         <div className="flex items-center gap-1 rounded-lg border border-line bg-surface p-1">
           {(
             [
-              { id: "newest", label: "En Yeni" },
-              { id: "largest", label: "En Büyük" },
+              { id: "newest", label: t("common.sortNewest") },
+              { id: "largest", label: t("common.sortLargest") },
             ] as const
           ).map((opt) => (
             <button
@@ -186,9 +192,7 @@ export function ScreenshotsPage({
               onClick={() => setSortMode(opt.id)}
               className={cn(
                 "rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors",
-                sortMode === opt.id
-                  ? "bg-interactive text-ink"
-                  : "text-ink-muted hover:text-ink",
+                sortMode === opt.id ? "bg-interactive text-ink" : "text-ink-muted hover:text-ink",
               )}
             >
               {opt.label}
@@ -203,28 +207,18 @@ export function ScreenshotsPage({
         </div>
       )}
 
-      {/* Grid or Empty State */}
       {filtered.length === 0 ? (
         <section className="relative flex min-h-[300px] flex-1 flex-col items-center justify-center overflow-hidden rounded-2xl border border-line bg-[radial-gradient(ellipse_at_top,rgba(245,166,35,0.08),transparent_58%),#101319] px-6 py-12 text-center">
           <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl border border-accent/25 bg-accent-soft text-accent-bright">
             <ImageIcon className="h-7 w-7" />
           </div>
           <h2 className="text-lg font-semibold tracking-tight text-ink">
-            {query ? "Aramanla eşleşen ekran görüntüsü yok" : "Henüz ekran görüntüsü alınmadı"}
+            {query ? t("screenshots.noMatch") : t("screenshots.emptyTitle")}
           </h2>
           <p className="mt-2 max-w-md text-xs leading-relaxed text-ink-muted">
-            {query ? (
-              "Farklı bir arama terimi dene veya arama kutusunu temizle."
-            ) : (
-              <>
-                İstediğin monitörde{" "}
-                <span className="rounded border border-line-strong bg-elevated px-1.5 py-0.5 font-mono text-ink">
-                  {screenshotHotkey}
-                </span>{" "}
-                tuş kombinasyonuna bas veya yukarıdaki{" "}
-                <span className="font-medium text-ink">Ekran Görüntüsü Al</span> butonunu kullan.
-              </>
-            )}
+            {query
+              ? t("screenshots.noMatchDesc")
+              : t("screenshots.emptyDesc", { hotkey: screenshotHotkey })}
           </p>
           {!query && (
             <button
@@ -234,7 +228,7 @@ export function ScreenshotsPage({
               className="mt-5 inline-flex h-9 items-center gap-1.5 rounded-lg bg-accent px-4 text-xs font-semibold text-[#141008] transition-colors hover:bg-accent-bright disabled:opacity-45"
             >
               <Camera className="h-3.5 w-3.5" />
-              İlk Ekran Görüntüsünü Al
+              {t("screenshots.takeFirst")}
             </button>
           )}
         </section>
@@ -255,7 +249,7 @@ export function ScreenshotsPage({
                 <button
                   type="button"
                   onClick={() => onSetPreviewScreenshot(item)}
-                  className="relative aspect-video w-full overflow-hidden bg-[#0a0c10] text-left"
+                  className="relative aspect-video w-full overflow-hidden bg-[#0a0c10] text-start"
                 >
                   <img
                     src={imgUrl}
@@ -272,26 +266,23 @@ export function ScreenshotsPage({
                     </div>
                   </div>
 
-                  <span className="absolute left-2.5 top-2.5 inline-flex items-center gap-1 rounded bg-accent/90 px-1.5 py-0.5 text-[10px] font-semibold text-[#141008]">
+                  <span className="absolute start-2.5 top-2.5 inline-flex items-center gap-1 rounded bg-accent/90 px-1.5 py-0.5 text-[10px] font-semibold text-[#141008]">
                     <ImageIcon className="h-2.5 w-2.5" />
-                    Ekran Görüntüsü
+                    {t("screenshots.badge")}
                   </span>
 
-                  <span className="absolute bottom-2.5 right-2.5 rounded bg-black/80 px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-white">
+                  <span className="absolute bottom-2.5 end-2.5 rounded bg-black/80 px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-white">
                     {resolutionBadge}
                   </span>
                 </button>
 
                 <div className="flex flex-1 flex-col gap-2.5 p-3">
                   <div className="min-w-0">
-                    <p
-                      className="truncate text-xs font-semibold text-ink"
-                      title={item.fileName}
-                    >
+                    <p className="truncate text-xs font-semibold text-ink" title={item.fileName}>
                       {item.fileName.replace(/\.png$/i, "")}
                     </p>
                     <p className="mt-0.5 flex items-center gap-2 text-[11px] tabular-nums text-ink-subtle">
-                      <span>{formatClipDate(item.createdAtUnixSecs)}</span>
+                      <span>{formatClipDate(item.createdAtUnixSecs, lang)}</span>
                       <span>·</span>
                       <span className="font-mono">{formatBytes(item.sizeBytes)}</span>
                     </p>
@@ -304,14 +295,14 @@ export function ScreenshotsPage({
                       className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-line-strong bg-interactive px-2.5 py-1.5 text-[11px] font-semibold text-ink transition-colors hover:border-accent/45 hover:text-accent-bright"
                     >
                       <Maximize2 className="h-3 w-3" />
-                      Önizle
+                      {t("common.preview")}
                     </button>
 
                     <button
                       type="button"
                       onClick={() => void handleReveal(item)}
-                      title="Klasörde göster"
-                      aria-label="Klasörde göster"
+                      title={t("common.revealInFolder")}
+                      aria-label={t("common.revealInFolder")}
                       className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-canvas text-ink-muted transition-colors hover:bg-interactive hover:text-ink"
                     >
                       <FolderOpen className="h-3.5 w-3.5" />
@@ -323,7 +314,7 @@ export function ScreenshotsPage({
                           type="button"
                           disabled={isDeleting}
                           onClick={() => void handleDelete(item)}
-                          title="Silmeyi onayla"
+                          title={t("common.confirmDelete")}
                           className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-rec text-white hover:bg-[#ff5e6e] disabled:opacity-50"
                         >
                           {isDeleting ? (
@@ -335,7 +326,7 @@ export function ScreenshotsPage({
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteId(null)}
-                          title="Vazgeç"
+                          title={t("common.cancel")}
                           className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-canvas text-ink-muted hover:text-ink"
                         >
                           <X className="h-3.5 w-3.5" />
@@ -345,8 +336,8 @@ export function ScreenshotsPage({
                       <button
                         type="button"
                         onClick={() => setConfirmDeleteId(item.id)}
-                        title="Ekran görüntüsünü sil"
-                        aria-label="Ekran görüntüsünü sil"
+                        title={t("common.delete")}
+                        aria-label={t("common.delete")}
                         className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-canvas text-ink-muted transition-colors hover:border-[#ff4557]/40 hover:bg-rec-soft hover:text-[#ff8a96]"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -360,7 +351,6 @@ export function ScreenshotsPage({
         </div>
       )}
 
-      {/* Fullscreen Preview Modal */}
       {previewScreenshot && (
         <div
           role="dialog"
@@ -381,7 +371,7 @@ export function ScreenshotsPage({
                   ? `${previewScreenshot.width}×${previewScreenshot.height} · `
                   : ""}
                 {formatBytes(previewScreenshot.sizeBytes)} ·{" "}
-                {formatClipDate(previewScreenshot.createdAtUnixSecs)}
+                {formatClipDate(previewScreenshot.createdAtUnixSecs, lang)}
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -391,7 +381,7 @@ export function ScreenshotsPage({
                 className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line-strong bg-elevated px-3 text-xs font-medium text-ink hover:bg-interactive"
               >
                 <FolderOpen className="h-3.5 w-3.5" />
-                Klasörde Göster
+                {t("common.revealInFolder")}
               </button>
               <button
                 type="button"
@@ -400,12 +390,12 @@ export function ScreenshotsPage({
                 className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#ff4557]/35 bg-rec-soft px-3 text-xs font-medium text-[#ff8a96] hover:bg-[#ff4557]/25 disabled:opacity-50"
               >
                 <Trash2 className="h-3.5 w-3.5" />
-                Sil
+                {t("common.delete")}
               </button>
               <button
                 type="button"
                 onClick={() => onSetPreviewScreenshot(null)}
-                aria-label="Kapat"
+                aria-label={t("common.close")}
                 className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line-strong bg-elevated text-ink-muted hover:text-ink"
               >
                 <X className="h-4 w-4" />

@@ -12,6 +12,7 @@ use crate::audio::AudioAvailability;
 use crate::encoder::{EncoderKind, EncoderReport};
 use crate::error::AppError;
 use crate::ffmpeg::{self, FfmpegStatus};
+use crate::i18n;
 use crate::recorder::{self, CaptureBackend, RecorderSnapshot};
 use crate::settings::{self, AppSettings, SettingsPatch, SEGMENT_DURATION_SECS};
 
@@ -29,19 +30,21 @@ pub enum RecordingStatus {
 }
 
 impl RecordingStatus {
-    pub fn tray_menu_label(self) -> &'static str {
+    pub fn tray_menu_label(self, lang: &str) -> &'static str {
+        let s = i18n::strings(lang);
         match self {
-            Self::Active | Self::Starting => "Kaydı Duraklat",
-            Self::Paused | Self::Error => "Kayda Devam Et",
+            Self::Active | Self::Starting => s.pause_recording,
+            Self::Paused | Self::Error => s.resume_recording,
         }
     }
 
-    pub fn tooltip(self) -> &'static str {
+    pub fn tooltip(self, lang: &str) -> &'static str {
+        let s = i18n::strings(lang);
         match self {
-            Self::Starting => "Clipper — Kayıt motoru başlatılıyor…",
-            Self::Active => "Clipper — Döngüsel kayıt aktif (Tampon çalışıyor)",
-            Self::Paused => "Clipper — Kayıt duraklatıldı (0% kaynak)",
-            Self::Error => "Clipper — Kayıt motoru hatası (Arayüzü kontrol et)",
+            Self::Starting => s.tooltip_starting,
+            Self::Active => s.tooltip_active,
+            Self::Paused => s.tooltip_paused,
+            Self::Error => s.tooltip_error,
         }
     }
 }
@@ -304,6 +307,9 @@ impl AppState {
         let mut guard = self.inner.lock().map_err(|_| AppError::StatePoisoned)?;
         let mut next = guard.settings.clone();
 
+        if let Some(language) = patch.language {
+            next.language = language;
+        }
         if let Some(value) = patch.minimize_to_tray {
             next.minimize_to_tray = value;
         }
@@ -429,11 +435,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn recording_status_updates_turkish_tray_labels() {
-        assert_eq!(RecordingStatus::Active.tray_menu_label(), "Kaydı Duraklat");
-        assert_eq!(RecordingStatus::Starting.tray_menu_label(), "Kaydı Duraklat");
-        assert_eq!(RecordingStatus::Paused.tray_menu_label(), "Kayda Devam Et");
-        assert_eq!(RecordingStatus::Error.tray_menu_label(), "Kayda Devam Et");
+    fn recording_status_updates_localized_tray_labels() {
+        assert_eq!(RecordingStatus::Active.tray_menu_label("en"), "Pause Recording");
+        assert_eq!(RecordingStatus::Paused.tray_menu_label("en"), "Resume Recording");
+        assert_eq!(RecordingStatus::Active.tray_menu_label("tr"), "Kaydı Duraklat");
+        assert_eq!(RecordingStatus::Starting.tray_menu_label("tr"), "Kaydı Duraklat");
+        assert_eq!(RecordingStatus::Paused.tray_menu_label("tr"), "Kayda Devam Et");
+        assert_eq!(RecordingStatus::Error.tray_menu_label("tr"), "Kayda Devam Et");
     }
 
     #[test]

@@ -3,6 +3,7 @@ import { AlertCircle, CheckCircle2, Maximize2, Scissors, X } from "lucide-react"
 import { Titlebar } from "./components/layout/Titlebar";
 import { Sidebar } from "./components/layout/Sidebar";
 import { useAppState } from "./hooks/useAppState";
+import { I18nProvider, useI18n } from "./i18n";
 import { ClipsPage } from "./pages/ClipsPage";
 import { ScreenshotsPage } from "./pages/ScreenshotsPage";
 import { CapturePage } from "./pages/CapturePage";
@@ -10,7 +11,10 @@ import { EditorPage } from "./pages/EditorPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import type { ClipItem, NavPage } from "./types/app";
 
-export function App() {
+type AppController = ReturnType<typeof useAppState>;
+
+function AppShell({ ctrl }: { ctrl: AppController }) {
+  const { t } = useI18n();
   const [activePage, setActivePage] = useState<NavPage>("clips");
   const [editingClip, setEditingClip] = useState<ClipItem | null>(null);
   const [previewScreenshot, setPreviewScreenshot] = useState<ClipItem | null>(null);
@@ -36,7 +40,7 @@ export function App() {
     clearError,
     minimizeToTrayNow,
     exitApp,
-  } = useAppState();
+  } = ctrl;
 
   const videoClips = useMemo(
     () => clips.filter((item) => item.mediaKind !== "screenshot"),
@@ -160,19 +164,20 @@ export function App() {
             />
           )}
 
-          {/* In-app clip saved toast */}
           {lastSavedToast && (
-            <div className="fixed bottom-5 right-5 z-50 flex max-w-sm items-center gap-3 rounded-xl border border-accent/45 bg-[#151a23] px-4 py-3 shadow-2xl">
+            <div className="fixed bottom-5 end-5 z-50 flex max-w-sm items-center gap-3 rounded-xl border border-accent/45 bg-[#151a23] px-4 py-3 shadow-2xl">
               <CheckCircle2 className="h-5 w-5 shrink-0 text-ok" />
               <div className="min-w-0 flex-1">
                 <p className="text-xs font-semibold text-ink">
                   {lastSavedToast.clip.mediaKind === "screenshot"
-                    ? "Ekran görüntüsü kaydedildi"
-                    : "Klip kaydedildi"}
+                    ? t("toast.screenshotSaved")
+                    : t("toast.clipSaved")}
                 </p>
                 <p className="truncate font-mono text-[11px] text-ink-muted">
                   {lastSavedToast.clip.fileName} · {lastSavedToast.elapsedMs} ms
-                  {lastSavedToast.prunedCount > 0 ? ` · ${lastSavedToast.prunedCount} eski silindi` : ""}
+                  {lastSavedToast.prunedCount > 0
+                    ? ` · ${t("toast.pruned", { count: lastSavedToast.prunedCount })}`
+                    : ""}
                 </p>
               </div>
               <button
@@ -191,12 +196,12 @@ export function App() {
                 {lastSavedToast.clip.mediaKind === "screenshot" ? (
                   <>
                     <Maximize2 className="h-3 w-3" />
-                    Önizle
+                    {t("common.preview")}
                   </>
                 ) : (
                   <>
                     <Scissors className="h-3 w-3" />
-                    Düzenle
+                    {t("common.edit")}
                   </>
                 )}
               </button>
@@ -212,6 +217,17 @@ export function App() {
         </main>
       </div>
     </div>
+  );
+}
+
+export function App() {
+  const ctrl = useAppState();
+  const language = ctrl.snapshot?.settings.language ?? "en";
+
+  return (
+    <I18nProvider language={language}>
+      <AppShell ctrl={ctrl} />
+    </I18nProvider>
   );
 }
 

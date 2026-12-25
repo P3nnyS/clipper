@@ -7,6 +7,7 @@ import {
   subscribeWindowResized,
   toggleMaximizeWindow,
 } from "../../lib/ipc";
+import { useI18n } from "../../i18n";
 import { cn } from "../../lib/utils";
 import type { NavPage, RecordingStatus } from "../../types/app";
 
@@ -16,22 +17,8 @@ interface TitlebarProps {
   minimizeToTray: boolean;
 }
 
-const PAGE_TITLES: Record<NavPage, string> = {
-  clips: "Kliplerim",
-  screenshots: "Ekran Görüntüleri",
-  capture: "Kayıt Stüdyosu",
-  editor: "Video Düzenleyici",
-  settings: "Ayarlar",
-};
-
-const STATUS_LABELS: Record<RecordingStatus, string> = {
-  starting: "Motor başlatılıyor",
-  active: "Kayıt tamponu aktif",
-  paused: "Duraklatıldı",
-  error: "Motor hatası",
-};
-
 export function Titlebar({ activePage, recordingStatus, minimizeToTray }: TitlebarProps) {
+  const { t } = useI18n();
   const [maximized, setMaximized] = useState(false);
 
   useEffect(() => {
@@ -57,6 +44,21 @@ export function Titlebar({ activePage, recordingStatus, minimizeToTray }: Titleb
     setMaximized(next);
   };
 
+  const pageTitles: Record<NavPage, string> = {
+    clips: t("title.clips"),
+    screenshots: t("title.screenshots"),
+    capture: t("title.capture"),
+    editor: t("title.editor"),
+    settings: t("title.settings"),
+  };
+
+  const statusLabels: Record<RecordingStatus, string> = {
+    starting: t("status.starting"),
+    active: t("status.active"),
+    paused: t("status.paused"),
+    error: t("status.error"),
+  };
+
   const isActive = recordingStatus === "active";
 
   return (
@@ -73,11 +75,11 @@ export function Titlebar({ activePage, recordingStatus, minimizeToTray }: Titleb
         </span>
         <span data-tauri-drag-region className="h-3 w-px bg-line-strong" />
         <span data-tauri-drag-region className="text-xs font-medium text-ink">
-          {PAGE_TITLES[activePage]}
+          {pageTitles[activePage]}
         </span>
         <span
           data-tauri-drag-region
-          className="ml-2 inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-2 py-0.5 text-[10px] font-medium text-ink-muted"
+          className="ms-2 inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-2 py-0.5 text-[10px] font-medium text-ink-muted"
         >
           <span
             className={cn(
@@ -88,7 +90,7 @@ export function Titlebar({ activePage, recordingStatus, minimizeToTray }: Titleb
               recordingStatus === "error" && "bg-rec",
             )}
           />
-          {STATUS_LABELS[recordingStatus]}
+          {statusLabels[recordingStatus]}
         </span>
       </div>
 
@@ -96,8 +98,8 @@ export function Titlebar({ activePage, recordingStatus, minimizeToTray }: Titleb
         <button
           type="button"
           onClick={() => void minimizeWindow()}
-          title="Görev çubuğuna küçült"
-          aria-label="Küçült"
+          title={t("window.minimize")}
+          aria-label={t("window.minimize")}
           className="flex h-full w-11 items-center justify-center text-ink-muted transition-colors hover:bg-interactive hover:text-ink"
         >
           <Minus className="h-3.5 w-3.5" />
@@ -106,8 +108,8 @@ export function Titlebar({ activePage, recordingStatus, minimizeToTray }: Titleb
         <button
           type="button"
           onClick={() => void handleToggleMaximize()}
-          title={maximized ? "Önceki boyuta döndür" : "Ekranı kapla"}
-          aria-label={maximized ? "Geri yükle" : "Büyüt"}
+          title={maximized ? t("window.restore") : t("window.maximize")}
+          aria-label={maximized ? t("window.restore") : t("window.maximize")}
           className="flex h-full w-11 items-center justify-center text-ink-muted transition-colors hover:bg-interactive hover:text-ink"
         >
           {maximized ? (
@@ -120,8 +122,8 @@ export function Titlebar({ activePage, recordingStatus, minimizeToTray }: Titleb
         <button
           type="button"
           onClick={() => void closeWindow()}
-          title={minimizeToTray ? "Sistem tepsisine küçült" : "Uygulamadan çık"}
-          aria-label={minimizeToTray ? "Tepsiye küçült" : "Kapat"}
+          title={minimizeToTray ? t("window.closeToTray") : t("window.closeQuit")}
+          aria-label={minimizeToTray ? t("window.closeToTray") : t("window.closeQuit")}
           className="flex h-full w-12 items-center justify-center text-ink-muted transition-colors hover:bg-rec hover:text-white"
         >
           <X className="h-4 w-4" />

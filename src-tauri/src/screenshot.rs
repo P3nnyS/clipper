@@ -353,10 +353,11 @@ pub async fn capture_screenshot(app: &AppHandle) -> Result<ClipSavePayload, Stri
     }
     if settings.overlay_enabled {
         let subtitle = format!("{width}×{height} · {label_prefix}");
+        let title = crate::i18n::strings(&settings.language).screenshot_saved_title;
         overlay::show_overlay_badge(
             target_idx,
             settings.overlay_corner,
-            "Ekran Görüntüsü Alındı".to_string(),
+            title.to_string(),
             subtitle,
         );
     }

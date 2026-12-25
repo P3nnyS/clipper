@@ -1,10 +1,13 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
+  ChevronDown,
   Cpu,
   Folder,
   FolderOpen,
+  Globe,
   HardDrive,
   Info,
   Keyboard,
@@ -12,12 +15,14 @@ import {
   PanelBottomClose,
   Power,
   RefreshCw,
+  Search,
   Terminal,
   Volume2,
 } from "lucide-react";
 import { HotkeyInput } from "../components/ui/HotkeyInput";
 import { StatusBadge } from "../components/ui/StatusBadge";
 import { ToggleSwitch } from "../components/ui/ToggleSwitch";
+import { SUPPORTED_LANGUAGES, useI18n } from "../i18n";
 import {
   listMonitors,
   openClipsFolder,
@@ -47,55 +52,7 @@ interface SettingsPageProps {
 
 const CLIP_DURATIONS = [15, 30, 60];
 const FPS_OPTIONS = [30, 60];
-const STORAGE_LIMITS: Array<{ gb: number; label: string }> = [
-  { gb: 0, label: "Kapalı" },
-  { gb: 10, label: "10 GB" },
-  { gb: 25, label: "25 GB" },
-  { gb: 50, label: "50 GB" },
-];
-const QUALITY_PROFILES: Array<{ id: QualityProfile; label: string; desc: string }> = [
-  { id: "balanced", label: "Dengeli", desc: "CQ 24 · 192 kbps AAC" },
-  { id: "high", label: "Yüksek", desc: "CQ 20 · 192 kbps AAC" },
-  { id: "ultra", label: "Ultra", desc: "CQ 17 · 256 kbps AAC" },
-];
-
-function getFfmpegDisplay(status: FfmpegStatus | undefined): {
-  badgeTone: "ok" | "amber" | "rec" | "neutral";
-  badgeLabel: string;
-  description: string;
-  path?: string;
-} {
-  if (!status) {
-    return {
-      badgeTone: "neutral",
-      badgeLabel: "Doğrulanıyor…",
-      description: "Gömülü FFmpeg sidecar ikilisi kontrol ediliyor.",
-    };
-  }
-  if (status.kind === "sidecar_ready") {
-    return {
-      badgeTone: "ok",
-      badgeLabel: `Sidecar Hazır · v${status.version}`,
-      description:
-        "Uygulama içine gömülü FFmpeg sidecar doğrulandı. Kullanıcı ayrıca FFmpeg kurmaz.",
-      path: status.path,
-    };
-  }
-  if (status.kind === "system_detected") {
-    return {
-      badgeTone: "amber",
-      badgeLabel: `Sistem FFmpeg · v${status.version}`,
-      description:
-        "Gömülü sidecar bulunamadı; geçici olarak sistem PATH’indeki FFmpeg kullanılıyor.",
-      path: status.path,
-    };
-  }
-  return {
-    badgeTone: "rec",
-    badgeLabel: "Eksik",
-    description: status.reason,
-  };
-}
+const STORAGE_LIMITS = [0, 10, 25, 50];
 
 export function SettingsPage({
   snapshot,
@@ -106,7 +63,7 @@ export function SettingsPage({
   onHideToTray,
   onQuitApp,
 }: SettingsPageProps) {
-  const ffmpeg = getFfmpegDisplay(snapshot?.ffmpegStatus);
+  const { t, lang, fmtPct } = useI18n();
   const encoder = snapshot?.encoderReport;
   const activeEncoder = encoder?.active;
   const recorder = snapshot?.recorder;
@@ -120,6 +77,11 @@ export function SettingsPage({
   const [draftSoundVol, setDraftSoundVol] = useState(settings?.soundVolumePct ?? 100);
   const [soundActionError, setSoundActionError] = useState<string | null>(null);
 
+  // Searchable Language Picker state
+  const [langOpen, setLangOpen] = useState(false);
+  const [langQuery, setLangQuery] = useState("");
+  const langPickerRef = useRef<HTMLDivElement | null>(null);
+
   useEffect(() => {
     setDraftSysVol(settings?.systemAudioVolumePct ?? 100);
   }, [settings?.systemAudioVolumePct]);
@@ -131,6 +93,81 @@ export function SettingsPage({
   useEffect(() => {
     setDraftSoundVol(settings?.soundVolumePct ?? 100);
   }, [settings?.soundVolumePct]);
+
+  useEffect(() => {
+    if (!langOpen) return;
+    const onOutside = (event: MouseEvent) => {
+      if (langPickerRef.current && !langPickerRef.current.contains(event.target as Node)) {
+        setLangOpen(false);
+      }
+    };
+    const onEsc = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setLangOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onOutside);
+    window.addEventListener("keydown", onEsc);
+    return () => {
+      document.removeEventListener("mousedown", onOutside);
+      window.removeEventListener("keydown", onEsc);
+    };
+  }, [langOpen]);
+
+  const activeLangOption = useMemo(
+    () => SUPPORTED_LANGUAGES.find((item) => item.code === lang) ?? SUPPORTED_LANGUAGES[0],
+    [lang],
+  );
+
+  const filteredLanguages = useMemo(() => {
+    const q = langQuery.trim().toLowerCase();
+    if (!q) return SUPPORTED_LANGUAGES;
+    return SUPPORTED_LANGUAGES.filter(
+      (item) =>
+        item.endonym.toLowerCase().includes(q) || item.code.toLowerCase().includes(q),
+    );
+  }, [langQuery]);
+
+  const qualityProfiles: Array<{ id: QualityProfile; label: string; desc: string }> = [
+    { id: "balanced", label: t("quality.balanced"), desc: t("quality.balancedDesc") },
+    { id: "high", label: t("quality.high"), desc: t("quality.highDesc") },
+    { id: "ultra", label: t("quality.ultra"), desc: t("quality.ultraDesc") },
+  ];
+
+  const getFfmpegDisplay = (status: FfmpegStatus | undefined) => {
+    if (!status) {
+      return {
+        badgeTone: "neutral" as const,
+        badgeLabel: t("settings.ffmpegChecking"),
+        description: t("settings.ffmpegCheckingDesc"),
+        path: undefined as string | undefined,
+      };
+    }
+    if (status.kind === "sidecar_ready") {
+      return {
+        badgeTone: "ok" as const,
+        badgeLabel: t("settings.ffmpegReady", { version: status.version }),
+        description: t("settings.ffmpegReadyDesc"),
+        path: status.path,
+      };
+    }
+    if (status.kind === "system_detected") {
+      return {
+        badgeTone: "amber" as const,
+        badgeLabel: t("settings.ffmpegSystem", { version: status.version }),
+        description: t("settings.ffmpegSystemDesc"),
+        path: status.path,
+      };
+    }
+    return {
+      badgeTone: "rec" as const,
+      badgeLabel: t("settings.ffmpegMissing"),
+      description: status.reason,
+      path: undefined as string | undefined,
+    };
+  };
+
+  const ffmpeg = getFfmpegDisplay(snapshot?.ffmpegStatus);
 
   const handlePickSound = async () => {
     setSoundActionError(null);
@@ -177,37 +214,127 @@ export function SettingsPage({
     <div className="flex h-full flex-col gap-5 overflow-y-auto p-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold tracking-tight text-ink">Ayarlar</h1>
-          <p className="mt-1 text-xs text-ink-muted">
-            Yapılan her değişiklik otomatik olarak <span className="font-mono text-ink">settings.json</span> dosyasına kaydedilir.
-          </p>
+          <h1 className="text-xl font-bold tracking-tight text-ink">{t("title.settings")}</h1>
+          <p className="mt-1 text-xs text-ink-muted">{t("settings.subtitle")}</p>
         </div>
-        <StatusBadge tone="ok" label="Otomatik Kayıt Aktif" />
+        <StatusBadge tone="ok" label={t("settings.autoSave")} />
       </div>
 
-      {/* Hotkey & Clip Settings */}
+      {/* Language Selector */}
+      <section className="rounded-2xl border border-line bg-surface">
+        <header className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+          <div className="flex items-start gap-3">
+            <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-accent/30 bg-accent-soft text-accent-bright">
+              <Globe className="h-4 w-4" />
+            </div>
+            <div>
+              <h2 className="text-sm font-semibold text-ink">{t("settings.languageTitle")}</h2>
+              <p className="mt-0.5 text-xs text-ink-muted">{t("settings.languageDesc")}</p>
+            </div>
+          </div>
+
+          <div ref={langPickerRef} className="relative w-full max-w-[260px]">
+            <button
+              type="button"
+              disabled={isBusy || !snapshot}
+              onClick={() => {
+                setLangOpen((open) => !open);
+                setLangQuery("");
+              }}
+              className="flex h-9 w-full items-center justify-between gap-2 rounded-lg border border-line-strong bg-canvas px-3 text-xs font-medium text-ink transition-colors hover:border-accent/55 disabled:opacity-50"
+            >
+              <span className="truncate">
+                {activeLangOption.endonym}{" "}
+                <span className="font-mono text-[10px] text-ink-subtle">
+                  ({activeLangOption.code})
+                </span>
+              </span>
+              <ChevronDown
+                className={cn(
+                  "h-3.5 w-3.5 shrink-0 text-ink-subtle transition-transform",
+                  langOpen && "rotate-180",
+                )}
+              />
+            </button>
+
+            {langOpen && (
+              <div className="absolute end-0 top-11 z-40 w-full overflow-hidden rounded-xl border border-line-strong bg-[#151921] shadow-2xl">
+                <div className="relative border-b border-line p-2">
+                  <Search className="pointer-events-none absolute start-4 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-subtle" />
+                  <input
+                    type="text"
+                    autoFocus
+                    value={langQuery}
+                    onChange={(e) => setLangQuery(e.target.value)}
+                    placeholder={t("settings.languageSearch")}
+                    className="h-8 w-full rounded-lg border border-line bg-canvas ps-8 pe-2.5 text-xs text-ink placeholder:text-ink-subtle/75 focus:border-accent/60 focus:outline-none"
+                  />
+                </div>
+                <div className="max-h-64 overflow-y-auto p-1">
+                  {filteredLanguages.length === 0 ? (
+                    <p className="px-3 py-2 text-xs text-ink-subtle">
+                      {t("settings.languageNoMatch")}
+                    </p>
+                  ) : (
+                    filteredLanguages.map((item) => {
+                      const selected = item.code === lang;
+                      return (
+                        <button
+                          key={item.code}
+                          type="button"
+                          onClick={() => {
+                            setLangOpen(false);
+                            setLangQuery("");
+                            if (item.code !== lang) {
+                              void onPatchSettings({ language: item.code });
+                            }
+                          }}
+                          className={cn(
+                            "flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-start text-xs transition-colors",
+                            selected
+                              ? "bg-accent-soft text-accent-bright"
+                              : "text-ink hover:bg-interactive",
+                          )}
+                        >
+                          <span className="truncate font-medium">{item.endonym}</span>
+                          <span className="flex items-center gap-1.5 shrink-0 font-mono text-[10px] text-ink-subtle">
+                            {item.code}
+                            {selected && <Check className="h-3.5 w-3.5 text-accent-bright" />}
+                          </span>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        </header>
+      </section>
+
+      {/* Hotkeys & Clip Settings */}
       <section className="rounded-2xl border border-line bg-surface">
         <header className="flex items-center justify-between border-b border-line px-5 py-3.5">
           <div className="flex items-center gap-2">
             <Keyboard className="h-4 w-4 text-accent" />
-            <h2 className="text-sm font-semibold text-ink">Global Kısayol ve Klip Tercihleri</h2>
+            <h2 className="text-sm font-semibold text-ink">{t("settings.hotkeysTitle")}</h2>
           </div>
           <StatusBadge
             tone={snapshot?.hotkeyRegistered ? "ok" : "amber"}
-            label={snapshot?.hotkeyRegistered ? "Kısayol Dinlemede" : "Kayıtsız"}
+            label={
+              snapshot?.hotkeyRegistered ? t("settings.registered") : t("settings.unregistered")
+            }
           />
         </header>
 
         <div className="divide-y divide-line">
           <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
             <div className="min-w-0">
-              <p className="text-sm font-medium text-ink">Klip Alma Kısayolu</p>
-              <p className="mt-0.5 text-xs text-ink-muted">
-                Tam ekran oyunlar dahil sistem genelinde çalışır. Değiştirmek için tıklayıp yeni tuş kombinasyonuna basın.
-              </p>
+              <p className="text-sm font-medium text-ink">{t("settings.clipHotkey")}</p>
+              <p className="mt-0.5 text-xs text-ink-muted">{t("settings.clipHotkeyDesc")}</p>
               {snapshot && !snapshot.hotkeyRegistered && (
                 <p className="mt-1 text-[11px] text-accent-bright">
-                  Bu kısayol başka bir uygulama (ör. NVIDIA Overlay veya sürücü yazılımı) tarafından kullanılıyor olabilir; boş bir kombinasyon seçin.
+                  {t("settings.hotkeyConflict")}
                 </p>
               )}
             </div>
@@ -221,18 +348,22 @@ export function SettingsPage({
           <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <p className="text-sm font-medium text-ink">Ekran Görüntüsü Kısayolu</p>
+                <p className="text-sm font-medium text-ink">{t("settings.screenshotHotkey")}</p>
                 <StatusBadge
                   tone={snapshot?.screenshotHotkeyRegistered ? "ok" : "amber"}
-                  label={snapshot?.screenshotHotkeyRegistered ? "Dinlemede" : "Kayıtsız"}
+                  label={
+                    snapshot?.screenshotHotkeyRegistered
+                      ? t("settings.registered")
+                      : t("settings.unregistered")
+                  }
                 />
               </div>
               <p className="mt-0.5 text-xs text-ink-muted">
-                Aktif monitörü FFmpeg başlatmadan doğrudan Win32 GDI ile kayıpsız PNG olarak kaydeder.
+                {t("settings.screenshotHotkeyDesc")}
               </p>
               {snapshot && !snapshot.screenshotHotkeyRegistered && (
                 <p className="mt-1 text-[11px] text-accent-bright">
-                  Bu kısayol başka bir uygulama tarafından kullanılıyor olabilir; boş bir kombinasyon seçin.
+                  {t("settings.hotkeyConflict")}
                 </p>
               )}
             </div>
@@ -245,15 +376,11 @@ export function SettingsPage({
 
           <div className="flex items-center justify-between gap-6 px-5 py-4">
             <div className="min-w-0">
-              <p className="text-sm font-medium text-ink">
-                Ekran Görüntüsünü Panoya Kopyala
-              </p>
-              <p className="mt-0.5 text-xs text-ink-muted">
-                Alınan ekran görüntüsünü Discord veya diğer uygulamalarda doğrudan Ctrl+V ile yapıştırabilmeniz için panoya kopyalar.
-              </p>
+              <p className="text-sm font-medium text-ink">{t("settings.copyClipboard")}</p>
+              <p className="mt-0.5 text-xs text-ink-muted">{t("settings.copyClipboardDesc")}</p>
             </div>
             <ToggleSwitch
-              label="Ekran Görüntüsünü Panoya Kopyala"
+              label={t("settings.copyClipboard")}
               checked={settings?.copyScreenshotToClipboard ?? true}
               disabled={isBusy || !snapshot}
               onChange={(next) =>
@@ -264,10 +391,8 @@ export function SettingsPage({
 
           <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
             <div>
-              <p className="text-sm font-medium text-ink">Varsayılan Klip Süresi</p>
-              <p className="mt-0.5 text-xs text-ink-muted">
-                Değiştirildiğinde aktif kayıt tamponu otomatik olarak yeniden boyutlanır.
-              </p>
+              <p className="text-sm font-medium text-ink">{t("settings.defaultDuration")}</p>
+              <p className="mt-0.5 text-xs text-ink-muted">{t("settings.defaultDurationDesc")}</p>
             </div>
             <div className="flex items-center gap-1.5 rounded-lg border border-line bg-canvas p-1">
               {CLIP_DURATIONS.map((secs) => {
@@ -285,7 +410,7 @@ export function SettingsPage({
                         : "text-ink-muted hover:bg-elevated hover:text-ink",
                     )}
                   >
-                    {secs} sn
+                    {t("common.sec", { n: secs })}
                   </button>
                 );
               })}
@@ -294,10 +419,8 @@ export function SettingsPage({
 
           <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
             <div>
-              <p className="text-sm font-medium text-ink">Kare Hızı (FPS)</p>
-              <p className="mt-0.5 text-xs text-ink-muted">
-                Değiştirildiğinde kayıt motoru yeni FPS ile otomatik yeniden başlatılır.
-              </p>
+              <p className="text-sm font-medium text-ink">{t("capture.frameRate")}</p>
+              <p className="mt-0.5 text-xs text-ink-muted">{t("settings.fpsDesc")}</p>
             </div>
             <div className="flex items-center gap-1.5 rounded-lg border border-line bg-canvas p-1">
               {FPS_OPTIONS.map((fps) => {
@@ -315,7 +438,7 @@ export function SettingsPage({
                         : "text-ink-muted hover:bg-elevated hover:text-ink",
                     )}
                   >
-                    {fps} FPS
+                    {t("common.fps", { n: fps })}
                   </button>
                 );
               })}
@@ -324,13 +447,11 @@ export function SettingsPage({
 
           <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
             <div>
-              <p className="text-sm font-medium text-ink">Video ve Ses Kalite Profili</p>
-              <p className="mt-0.5 text-xs text-ink-muted">
-                VBR CQ + Spatial AQ (NVENC) veya eşdeğeri AMF/QSV/x264 ayarlarını uygular.
-              </p>
+              <p className="text-sm font-medium text-ink">{t("settings.qualityTitle")}</p>
+              <p className="mt-0.5 text-xs text-ink-muted">{t("settings.qualityDesc")}</p>
             </div>
             <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-line bg-canvas p-1">
-              {QUALITY_PROFILES.map((prof) => {
+              {qualityProfiles.map((prof) => {
                 const selected = (settings?.qualityProfile ?? "high") === prof.id;
                 return (
                   <button
@@ -356,20 +477,20 @@ export function SettingsPage({
           <div className="space-y-3 px-5 py-4">
             <div className="flex items-center justify-between gap-6">
               <div>
-                <p className="text-sm font-medium text-ink">Sistem Sesi (WASAPI Loopback)</p>
+                <p className="text-sm font-medium text-ink">{t("capture.sysAudio")}</p>
                 <p className="mt-0.5 text-xs text-ink-muted">
-                  Oyun ve masaüstü ses çıkışını kaydeder (%100 değerinde ekstra filtre eklenmez).
+                  {t("settings.sysAudioDesc", { pct: fmtPct(100) })}
                 </p>
               </div>
               <ToggleSwitch
-                label="Sistem Sesi"
+                label={t("capture.sysAudio")}
                 checked={settings?.systemAudioEnabled ?? true}
                 disabled={isBusy || !snapshot}
                 onChange={(next) => void onPatchSettings({ systemAudioEnabled: next })}
               />
             </div>
             <div className="flex items-center gap-3">
-              <span className="w-20 text-[11px] text-ink-subtle">Kazanç</span>
+              <span className="w-20 text-[11px] text-ink-subtle">{t("settings.gain")}</span>
               <input
                 type="range"
                 min={0}
@@ -390,8 +511,8 @@ export function SettingsPage({
                 }}
                 className="flex-1 accent-amber-500 disabled:opacity-40"
               />
-              <span className="w-12 text-right font-mono text-xs tabular-nums text-ink">
-                %{draftSysVol}
+              <span className="w-14 text-end font-mono text-xs tabular-nums text-ink">
+                {fmtPct(draftSysVol)}
               </span>
             </div>
           </div>
@@ -399,20 +520,20 @@ export function SettingsPage({
           <div className="space-y-3 px-5 py-4">
             <div className="flex items-center justify-between gap-6">
               <div>
-                <p className="text-sm font-medium text-ink">Mikrofon Kaydı</p>
+                <p className="text-sm font-medium text-ink">{t("capture.mic")}</p>
                 <p className="mt-0.5 text-xs text-ink-muted">
-                  Varsayılan mikrofonu klibe ekler (%100 değerinde ekstra filtre eklenmez).
+                  {t("settings.micDesc", { pct: fmtPct(100) })}
                 </p>
               </div>
               <ToggleSwitch
-                label="Mikrofon Kaydı"
+                label={t("capture.mic")}
                 checked={settings?.micEnabled ?? true}
                 disabled={isBusy || !snapshot}
                 onChange={(next) => void onPatchSettings({ micEnabled: next })}
               />
             </div>
             <div className="flex items-center gap-3">
-              <span className="w-20 text-[11px] text-ink-subtle">Kazanç</span>
+              <span className="w-20 text-[11px] text-ink-subtle">{t("settings.gain")}</span>
               <input
                 type="range"
                 min={0}
@@ -433,8 +554,8 @@ export function SettingsPage({
                 }}
                 className="flex-1 accent-amber-500 disabled:opacity-40"
               />
-              <span className="w-12 text-right font-mono text-xs tabular-nums text-ink">
-                %{draftMicVol}
+              <span className="w-14 text-end font-mono text-xs tabular-nums text-ink">
+                {fmtPct(draftMicVol)}
               </span>
             </div>
           </div>
@@ -444,14 +565,12 @@ export function SettingsPage({
               <div className="flex items-center gap-2.5">
                 <Volume2 className="h-4 w-4 text-ink-subtle" />
                 <div>
-                  <p className="text-sm font-medium text-ink">Klip Kaydedildi Sesi</p>
-                  <p className="mt-0.5 text-xs text-ink-muted">
-                    Tampon anlık görüntüsü alındığı anda çalar (yerleşik 2 notalı ses veya özel .wav).
-                  </p>
+                  <p className="text-sm font-medium text-ink">{t("settings.soundTitle")}</p>
+                  <p className="mt-0.5 text-xs text-ink-muted">{t("settings.soundDesc")}</p>
                 </div>
               </div>
               <ToggleSwitch
-                label="Klip Kaydedildi Sesi"
+                label={t("settings.soundTitle")}
                 checked={settings?.soundEnabled ?? true}
                 disabled={isBusy || !snapshot}
                 onChange={(next) => void onPatchSettings({ soundEnabled: next })}
@@ -459,7 +578,7 @@ export function SettingsPage({
             </div>
 
             <div className="flex items-center gap-3">
-              <span className="w-20 text-[11px] text-ink-subtle">Ses Seviyesi</span>
+              <span className="w-20 text-[11px] text-ink-subtle">{t("settings.soundVolume")}</span>
               <input
                 type="range"
                 min={0}
@@ -480,17 +599,14 @@ export function SettingsPage({
                 }}
                 className="flex-1 accent-amber-500 disabled:opacity-40"
               />
-              <span className="w-12 text-right font-mono text-xs tabular-nums text-ink">
-                %{draftSoundVol}
+              <span className="w-14 text-end font-mono text-xs tabular-nums text-ink">
+                {fmtPct(draftSoundVol)}
               </span>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-canvas/60 px-3 py-2">
-              <span
-                className="min-w-0 flex-1 truncate font-mono text-[11px] text-ink-muted"
-                title={settings?.customSoundPath || "Yerleşik 2 notalı onay sesi"}
-              >
-                {settings?.customSoundPath ? settings.customSoundPath : "Yerleşik onay sesi (2 notalı chime)"}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-canvas/70 px-3 py-2">
+              <span className="truncate font-mono text-[11px] text-ink-muted">
+                {settings?.customSoundPath ? settings.customSoundPath : t("settings.soundDefault")}
               </span>
               <div className="flex flex-wrap items-center gap-1.5">
                 <button
@@ -499,7 +615,7 @@ export function SettingsPage({
                   onClick={() => void handlePickSound()}
                   className="rounded-md border border-line-strong bg-elevated px-2.5 py-1 text-[11px] font-medium text-ink hover:bg-interactive disabled:opacity-50"
                 >
-                  .wav Seç
+                  {t("settings.pickWav")}
                 </button>
                 {settings?.customSoundPath && (
                   <button
@@ -508,7 +624,7 @@ export function SettingsPage({
                     onClick={() => void onPatchSettings({ customSoundPath: "" })}
                     className="rounded-md border border-line-strong bg-elevated px-2.5 py-1 text-[11px] font-medium text-ink-muted hover:bg-interactive hover:text-ink disabled:opacity-50"
                   >
-                    Varsayılana Sıfırla
+                    {t("settings.resetDefault")}
                   </button>
                 )}
                 <button
@@ -517,25 +633,21 @@ export function SettingsPage({
                   onClick={() => void handlePreviewSound()}
                   className="rounded-md border border-accent/40 bg-accent-soft px-2.5 py-1 text-[11px] font-semibold text-accent-bright hover:bg-accent/25 disabled:opacity-50"
                 >
-                  Sesi Dene
+                  {t("settings.testSound")}
                 </button>
               </div>
             </div>
-            {soundActionError && (
-              <p className="text-[11px] text-[#ff8a96]">{soundActionError}</p>
-            )}
+            {soundActionError && <p className="text-[11px] text-[#ff8a96]">{soundActionError}</p>}
           </div>
 
           <div className="space-y-3 px-5 py-4">
             <div className="flex items-center justify-between gap-6">
               <div>
-                <p className="text-sm font-medium text-ink">Köşe Bildirimi (Win32 Overlay)</p>
-                <p className="mt-0.5 text-xs text-ink-muted">
-                  Oyun odağını çalmaz ve <span className="font-mono text-ink">WDA_EXCLUDEFROMCAPTURE</span> ile kayıtlara asla sızmaz.
-                </p>
+                <p className="text-sm font-medium text-ink">{t("settings.overlayTitle")}</p>
+                <p className="mt-0.5 text-xs text-ink-muted">{t("settings.overlayDesc")}</p>
               </div>
               <ToggleSwitch
-                label="Köşe Bildirimi"
+                label={t("settings.overlayTitle")}
                 checked={settings?.overlayEnabled ?? true}
                 disabled={isBusy || !snapshot}
                 onChange={(next) => void onPatchSettings({ overlayEnabled: next })}
@@ -555,7 +667,7 @@ export function SettingsPage({
                       : "text-ink-muted hover:bg-elevated hover:text-ink",
                   )}
                 >
-                  Sağ Üst
+                  {t("settings.cornerTopRight")}
                 </button>
                 <button
                   type="button"
@@ -568,7 +680,7 @@ export function SettingsPage({
                       : "text-ink-muted hover:bg-elevated hover:text-ink",
                   )}
                 >
-                  Sol Üst
+                  {t("settings.cornerTopLeft")}
                 </button>
               </div>
 
@@ -578,27 +690,29 @@ export function SettingsPage({
                 onClick={() => void previewOverlay()}
                 className="rounded-md border border-accent/40 bg-accent-soft px-3 py-1.5 text-[11px] font-semibold text-accent-bright hover:bg-accent/25 disabled:opacity-45"
               >
-                Bildirimi Dene
+                {t("settings.testOverlay")}
               </button>
             </div>
           </div>
         </div>
       </section>
 
-      {/* Multi-Monitor (DXGI ddagrab) Selector */}
+      {/* Multi-Monitor (DXGI ddagrab) */}
       <section className="rounded-2xl border border-line bg-surface">
         <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3.5">
           <div className="flex items-center gap-2">
             <Monitor className="h-4 w-4 text-accent" />
-            <h2 className="text-sm font-semibold text-ink">Kayıt Monitörü (DXGI)</h2>
+            <h2 className="text-sm font-semibold text-ink">{t("settings.monitorTitle")}</h2>
           </div>
           <div className="flex items-center gap-2">
             <StatusBadge
               tone="ok"
               label={
                 monitorMode.kind === "auto_focus"
-                  ? `Aktif Pencere · Ekran ${recorder?.activeOutputIdx ?? 0}`
-                  : `Sabit · output_idx=${recorder?.activeOutputIdx ?? monitorMode.outputIdx}`
+                  ? t("settings.monitorAutoBadge", { idx: recorder?.activeOutputIdx ?? 0 })
+                  : t("settings.monitorFixedBadge", {
+                      idx: recorder?.activeOutputIdx ?? monitorMode.outputIdx,
+                    })
               }
             />
             <button
@@ -608,7 +722,7 @@ export function SettingsPage({
               className="inline-flex h-7 items-center gap-1 rounded-md border border-line-strong bg-elevated px-2 text-[11px] font-medium text-ink-muted hover:bg-interactive hover:text-ink disabled:opacity-50"
             >
               <RefreshCw className={cn("h-3 w-3", monitorsLoading && "animate-spin")} />
-              Yenile
+              {t("common.refresh")}
             </button>
           </div>
         </header>
@@ -621,14 +735,10 @@ export function SettingsPage({
             </div>
           )}
 
-          {/* Mode switch */}
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
-              <p className="text-sm font-medium text-ink">Monitör Seçim Modu</p>
-              <p className="mt-0.5 text-xs text-ink-muted">
-                Otomatik odak modunda fare tıklamasıyla 200 ms, Alt+Tab geçişlerinde 350 ms içinde
-                aktif monitöre geçer (600 ms soğuma süresi).
-              </p>
+              <p className="text-sm font-medium text-ink">{t("settings.monitorMode")}</p>
+              <p className="mt-0.5 text-xs text-ink-muted">{t("settings.monitorModeDesc")}</p>
             </div>
             <div className="flex items-center gap-1.5 rounded-lg border border-line bg-canvas p-1">
               <button
@@ -649,7 +759,7 @@ export function SettingsPage({
                     : "text-ink-muted hover:bg-elevated hover:text-ink",
                 )}
               >
-                Sabit Monitör
+                {t("settings.monitorFixed")}
               </button>
               <button
                 type="button"
@@ -662,18 +772,15 @@ export function SettingsPage({
                     : "text-ink-muted hover:bg-elevated hover:text-ink",
                 )}
               >
-                Otomatik Odak
+                {t("settings.monitorAuto")}
               </button>
             </div>
           </div>
 
-          {/* Connected monitors grid */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {monitors.length === 0 ? (
               <p className="col-span-full text-xs text-ink-subtle">
-                {monitorsLoading
-                  ? "Bağlı monitörler taranıyor…"
-                  : "Bağlı monitör bilgisi alınamadı."}
+                {monitorsLoading ? t("settings.monitorsLoading") : t("settings.monitorsEmpty")}
               </p>
             ) : (
               monitors.map((mon) => {
@@ -691,7 +798,7 @@ export function SettingsPage({
                       })
                     }
                     className={cn(
-                      "flex flex-col items-start rounded-xl border p-3.5 text-left transition-colors disabled:opacity-50",
+                      "flex flex-col items-start rounded-xl border p-3.5 text-start transition-colors disabled:opacity-50",
                       isSelected
                         ? "border-accent/60 bg-accent/[0.07]"
                         : isActivelyRecording
@@ -706,7 +813,7 @@ export function SettingsPage({
                       <div className="flex items-center gap-1.5 shrink-0">
                         {mon.isPrimary && (
                           <span className="rounded bg-elevated px-1.5 py-0.5 text-[10px] font-medium text-ink-muted">
-                            Birincil
+                            {t("common.primary")}
                           </span>
                         )}
                         <span className="rounded bg-canvas px-1.5 py-0.5 font-mono text-[10px] font-semibold text-accent-bright">
@@ -719,7 +826,7 @@ export function SettingsPage({
                     </p>
                     <p className="mt-0.5 font-mono text-[10px] text-ink-subtle">
                       {mon.deviceName}
-                      {isActivelyRecording && " · Aktif kayıt"}
+                      {isActivelyRecording && ` · ${t("settings.activeCapture")}`}
                     </p>
                   </button>
                 );
@@ -727,10 +834,7 @@ export function SettingsPage({
             )}
           </div>
 
-          <p className="text-[11px] text-ink-subtle">
-            Not: Amazon Prime, Netflix gibi DRM korumalı içerikler siyah görünürse tarayıcıdaki
-            “Grafik hızlandırmayı kullan” ayarını kapatın.
-          </p>
+          <p className="text-[11px] text-ink-subtle">{t("capture.drmNote")}</p>
         </div>
       </section>
 
@@ -738,15 +842,15 @@ export function SettingsPage({
       <section className="rounded-2xl border border-line bg-surface">
         <header className="flex items-center gap-2 border-b border-line px-5 py-3.5">
           <Folder className="h-4 w-4 text-accent" />
-          <h2 className="text-sm font-semibold text-ink">Depolama ve Dosyalar</h2>
+          <h2 className="text-sm font-semibold text-ink">{t("settings.storageTitle")}</h2>
         </header>
 
         <div className="space-y-3 px-5 py-4">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-canvas/70 px-3.5 py-3">
             <div className="min-w-0 flex-1">
-              <p className="text-xs font-medium text-ink">Klip Kayıt Klasörü</p>
+              <p className="text-xs font-medium text-ink">{t("settings.clipsDir")}</p>
               <p className="mt-0.5 break-all font-mono text-[11px] text-ink-muted">
-                {settings?.clipsDir ?? "Yükleniyor…"}
+                {settings?.clipsDir ?? t("sidebar.loading")}
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -757,7 +861,7 @@ export function SettingsPage({
                 className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line-strong bg-elevated px-3 text-xs font-medium text-ink hover:bg-interactive disabled:opacity-50"
               >
                 <Folder className="h-3.5 w-3.5" />
-                Klasör Seç
+                {t("settings.chooseFolder")}
               </button>
               <button
                 type="button"
@@ -765,27 +869,25 @@ export function SettingsPage({
                 className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line-strong bg-elevated px-3 text-xs font-medium text-ink hover:bg-interactive"
               >
                 <FolderOpen className="h-3.5 w-3.5" />
-                Aç
+                {t("common.open")}
               </button>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-line bg-canvas/70 px-3.5 py-3">
             <div>
-              <p className="text-xs font-medium text-ink">Otomatik Depolama Sınırı</p>
-              <p className="mt-0.5 text-[11px] text-ink-muted">
-                Yeni klip kaydedildiğinde sınır aşılırsa en eski klipler ve küçük resimleri silinir.
-              </p>
+              <p className="text-xs font-medium text-ink">{t("settings.storageCap")}</p>
+              <p className="mt-0.5 text-[11px] text-ink-muted">{t("settings.storageCapDesc")}</p>
             </div>
             <div className="flex items-center gap-1.5 rounded-lg border border-line bg-canvas p-1">
-              {STORAGE_LIMITS.map((opt) => {
-                const selected = (settings?.maxStorageGb ?? 0) === opt.gb;
+              {STORAGE_LIMITS.map((gb) => {
+                const selected = (settings?.maxStorageGb ?? 0) === gb;
                 return (
                   <button
-                    key={opt.gb}
+                    key={gb}
                     type="button"
                     disabled={isBusy || !snapshot}
-                    onClick={() => void onPatchSettings({ maxStorageGb: opt.gb })}
+                    onClick={() => void onPatchSettings({ maxStorageGb: gb })}
                     className={cn(
                       "rounded-md px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-50",
                       selected
@@ -793,7 +895,7 @@ export function SettingsPage({
                         : "text-ink-muted hover:bg-elevated hover:text-ink",
                     )}
                   >
-                    {opt.label}
+                    {gb === 0 ? t("common.disabled") : `${gb} GB`}
                   </button>
                 );
               })}
@@ -805,13 +907,15 @@ export function SettingsPage({
               <HardDrive className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ink-subtle" />
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
-                  <span className="text-xs font-medium text-ink">Geçici Tampon (temp_buffer)</span>
+                  <span className="text-xs font-medium text-ink">{t("settings.tempBuffer")}</span>
                   <span className="font-mono text-[10px] text-ink-subtle">
-                    {recorder ? `${recorder.completedSegmentCount}/${recorder.maxSegments} · ${formatBytes(recorder.bufferBytes)}` : ""}
+                    {recorder
+                      ? `${recorder.completedSegmentCount}/${recorder.maxSegments} · ${formatBytes(recorder.bufferBytes)}`
+                      : ""}
                   </span>
                 </div>
                 <p className="mt-0.5 break-all font-mono text-[11px] text-ink-muted">
-                  {recorder?.tempBufferDir ?? "Yükleniyor…"}
+                  {recorder?.tempBufferDir ?? t("sidebar.loading")}
                 </p>
               </div>
             </div>
@@ -819,9 +923,9 @@ export function SettingsPage({
             <div className="flex items-start gap-2.5 rounded-lg border border-line bg-canvas/70 px-3 py-2.5">
               <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ink-subtle" />
               <div className="min-w-0 flex-1">
-                <span className="text-xs font-medium text-ink">Kalıcı Ayar Dosyası</span>
+                <span className="text-xs font-medium text-ink">{t("settings.configFile")}</span>
                 <p className="mt-0.5 break-all font-mono text-[11px] text-ink-muted">
-                  {snapshot?.settingsFile ?? "Yükleniyor…"}
+                  {snapshot?.settingsFile ?? t("sidebar.loading")}
                 </p>
               </div>
             </div>
@@ -834,16 +938,16 @@ export function SettingsPage({
         <header className="flex items-center justify-between border-b border-line px-5 py-3.5">
           <div className="flex items-center gap-2">
             <PanelBottomClose className="h-4 w-4 text-accent" />
-            <h2 className="text-sm font-semibold text-ink">Sistem Tepsisi ve Pencere</h2>
+            <h2 className="text-sm font-semibold text-ink">{t("settings.trayTitle")}</h2>
           </div>
           <StatusBadge
             tone={snapshot?.trayActive ? "ok" : "amber"}
             label={
               snapshot?.trayActive
-                ? "Tepsi Aktif"
+                ? t("settings.trayActive")
                 : isDesktop
-                  ? "Başlatılıyor"
-                  : "Tarayıcı Önizleme"
+                  ? t("status.startingEllipsis")
+                  : t("settings.browserPreview")
             }
           />
         </header>
@@ -851,15 +955,11 @@ export function SettingsPage({
         <div className="divide-y divide-line">
           <div className="flex items-center justify-between gap-6 px-5 py-4">
             <div className="min-w-0">
-              <p className="text-sm font-medium text-ink">
-                Windows başlangıcında arka planda (sistem tepsisinde) otomatik başlat
-              </p>
-              <p className="mt-0.5 text-xs text-ink-muted">
-                Açıkken bilgisayar açıldığında Clipper pencere açmadan doğrudan sistem tepsisinde başlar.
-              </p>
+              <p className="text-sm font-medium text-ink">{t("settings.autostart")}</p>
+              <p className="mt-0.5 text-xs text-ink-muted">{t("settings.autostartDesc")}</p>
             </div>
             <ToggleSwitch
-              label="Windows başlangıcında arka planda otomatik başlat"
+              label={t("settings.autostart")}
               checked={settings?.autostartEnabled ?? false}
               disabled={isBusy || !snapshot}
               onChange={(next) => void onPatchSettings({ autostartEnabled: next })}
@@ -868,15 +968,11 @@ export function SettingsPage({
 
           <div className="flex items-center justify-between gap-6 px-5 py-4">
             <div className="min-w-0">
-              <p className="text-sm font-medium text-ink">
-                Pencere kapatıldığında tepsiye küçült
-              </p>
-              <p className="mt-0.5 text-xs text-ink-muted">
-                Açıkken <span className="font-mono text-ink">×</span> düğmesi veya Alt+F4 uygulamayı sistem tepsisine gizler.
-              </p>
+              <p className="text-sm font-medium text-ink">{t("settings.minimizeToTray")}</p>
+              <p className="mt-0.5 text-xs text-ink-muted">{t("settings.minimizeToTrayDesc")}</p>
             </div>
             <ToggleSwitch
-              label="Pencere kapatıldığında tepsiye küçült"
+              label={t("settings.minimizeToTray")}
               checked={settings?.minimizeToTray ?? true}
               disabled={isBusy || !snapshot}
               onChange={(next) => void onPatchSettings({ minimizeToTray: next })}
@@ -885,15 +981,11 @@ export function SettingsPage({
 
           <div className="flex items-center justify-between gap-6 px-5 py-4">
             <div className="min-w-0">
-              <p className="text-sm font-medium text-ink">
-                Tepsi ikonunda canlı durum rozeti göster
-              </p>
-              <p className="mt-0.5 text-xs text-ink-muted">
-                Aktif kayıtta kırmızı nokta, duraklatıldığında sarı rozet gösterir.
-              </p>
+              <p className="text-sm font-medium text-ink">{t("settings.trayBadge")}</p>
+              <p className="mt-0.5 text-xs text-ink-muted">{t("settings.trayBadgeDesc")}</p>
             </div>
             <ToggleSwitch
-              label="Tepsi ikonunda canlı durum rozeti göster"
+              label={t("settings.trayBadge")}
               checked={settings?.showTrayStatusBadge ?? true}
               disabled={isBusy || !snapshot}
               onChange={(next) => void onPatchSettings({ showTrayStatusBadge: next })}
@@ -901,12 +993,7 @@ export function SettingsPage({
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
-            <div className="text-xs text-ink-muted">
-              Tepsiye gizlendiğinde WebView2 (<span className="font-mono text-ink">TrySuspend</span>)
-              ve Windows Verimlilik Modu (<span className="font-mono text-ink">EcoQoS</span>)
-              otomatik devreye girer; arka plandaki FFmpeg kaydı kesintisiz sürer. Çıkışta{" "}
-              <span className="font-mono text-ink">temp_buffer</span> silinir.
-            </div>
+            <div className="text-xs text-ink-muted">{t("settings.efficiencyNote")}</div>
             <div className="flex items-center gap-2">
               <button
                 type="button"
@@ -914,7 +1001,7 @@ export function SettingsPage({
                 className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line-strong bg-elevated px-3 text-xs font-medium text-ink transition-colors hover:bg-interactive"
               >
                 <PanelBottomClose className="h-3.5 w-3.5" />
-                Tepsiye Gizle
+                {t("sidebar.hideToTray")}
               </button>
               <button
                 type="button"
@@ -922,19 +1009,19 @@ export function SettingsPage({
                 className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#ff4557]/35 bg-rec-soft px-3 text-xs font-semibold text-[#ff8a96] transition-colors hover:bg-[#ff4557]/25"
               >
                 <Power className="h-3.5 w-3.5" />
-                Tamamen Çık
+                {t("settings.quitFull")}
               </button>
             </div>
           </div>
         </div>
       </section>
 
-      {/* Recording Engine Info */}
+      {/* Engine Info */}
       <section className="rounded-2xl border border-line bg-surface">
         <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3.5">
           <div className="flex items-center gap-2">
             <Terminal className="h-4 w-4 text-accent" />
-            <h2 className="text-sm font-semibold text-ink">Kayıt Motoru ve Sistem Bilgisi</h2>
+            <h2 className="text-sm font-semibold text-ink">{t("settings.engineTitle")}</h2>
           </div>
           <div className="flex items-center gap-2">
             <StatusBadge tone={ffmpeg.badgeTone} label={ffmpeg.badgeLabel} />
@@ -945,7 +1032,7 @@ export function SettingsPage({
               className="inline-flex h-7 items-center gap-1 rounded-md border border-line-strong bg-elevated px-2 text-[11px] font-medium text-ink-muted hover:bg-interactive hover:text-ink disabled:opacity-50"
             >
               <RefreshCw className={cn("h-3 w-3", isBusy && "animate-spin")} />
-              Tara
+              {t("capture.rescan")}
             </button>
           </div>
         </header>
@@ -960,17 +1047,17 @@ export function SettingsPage({
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <InfoRow
-              label="Sürüm"
+              label={t("settings.version")}
               value={`Clipper v${snapshot?.appVersion ?? "0.2.6"}`}
             />
             <InfoRow
-              label="Aktif Kodlayıcı"
-              value={activeEncoder?.displayName ?? "Taranıyor…"}
+              label={t("settings.activeEncoder")}
+              value={activeEncoder?.displayName ?? t("sidebar.loading")}
               icon={Cpu}
             />
             <InfoRow
-              label="Aşama"
-              value="v0.2.6 · Yayın Sürümü"
+              label={t("settings.stage")}
+              value={t("settings.releaseLabel")}
               icon={CheckCircle2}
             />
           </div>
