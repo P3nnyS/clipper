@@ -14,14 +14,14 @@ use crate::state::AppState;
 /// Converts a top-down 32-bit BGRA pixel buffer into a valid 24-bit RGB PNG payload.
 pub(crate) fn encode_bgra_to_png(bgra: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
     if width == 0 || height == 0 {
-        return Err("Geçersiz ekran görüntüsü boyutu.".to_string());
+        return Err("Invalid screenshot dimensions.".to_string());
     }
     let expected = (width as usize)
         .checked_mul(height as usize)
         .and_then(|n| n.checked_mul(4))
-        .ok_or_else(|| "Ekran görüntüsü boyutu taşma oluşturdu.".to_string())?;
+        .ok_or_else(|| "Screenshot dimensions overflowed.".to_string())?;
     if bgra.len() < expected {
-        return Err("Piksel tamponu beklenenden kısa.".to_string());
+        return Err("Pixel buffer shorter than expected.".to_string());
     }
 
     let pixel_count = (width as usize) * (height as usize);
@@ -41,10 +41,10 @@ pub(crate) fn encode_bgra_to_png(bgra: &[u8], width: u32, height: u32) -> Result
         encoder.set_compression(png::Compression::Fast);
         let mut png_writer = encoder
             .write_header()
-            .map_err(|err| format!("PNG başlığı yazılamadı: {err}"))?;
+            .map_err(|err| format!("Failed to write PNG header: {err}"))?;
         png_writer
             .write_image_data(&rgb)
-            .map_err(|err| format!("PNG verisi sıkıştırılamadı: {err}"))?;
+            .map_err(|err| format!("Failed to compress PNG data: {err}"))?;
     }
     Ok(out)
 }
@@ -53,16 +53,16 @@ pub(crate) fn encode_bgra_to_png(bgra: &[u8], width: u32, height: u32) -> Result
 /// from a top-down BGRA pixel buffer so Discord/Slack/browsers paste directly via Ctrl+V.
 pub(crate) fn build_cf_dib_bytes(bgra: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
     if width == 0 || height == 0 {
-        return Err("Geçersiz pano görüntü boyutu.".to_string());
+        return Err("Invalid clipboard image dimensions.".to_string());
     }
     let row_bytes = (width as usize)
         .checked_mul(4)
-        .ok_or_else(|| "Pano satır boyutu taşma oluşturdu.".to_string())?;
+        .ok_or_else(|| "Clipboard row size overflowed.".to_string())?;
     let pixel_bytes = row_bytes
         .checked_mul(height as usize)
-        .ok_or_else(|| "Pano görüntü boyutu taşma oluşturdu.".to_string())?;
+        .ok_or_else(|| "Clipboard image size overflowed.".to_string())?;
     if bgra.len() < pixel_bytes {
-        return Err("Piksel tamponu pano için beklenenden kısa.".to_string());
+        return Err("Pixel buffer shorter than expected for clipboard.".to_string());
     }
 
     let mut out = Vec::with_capacity(40 + pixel_bytes);
@@ -95,10 +95,10 @@ pub(crate) fn build_cf_dib_bytes(bgra: &[u8], width: u32, height: u32) -> Result
 fn write_png_atomic(path: &Path, png_bytes: &[u8]) -> Result<(), String> {
     let part = path.with_extension("part.png");
     std::fs::write(&part, png_bytes)
-        .map_err(|err| format!("Ekran görüntüsü dosyası yazılamadı: {err}"))?;
+        .map_err(|err| format!("Failed to write screenshot file: {err}"))?;
     if let Err(err) = std::fs::rename(&part, path) {
         let _ = std::fs::remove_file(&part);
-        return Err(format!("Ekran görüntüsü son konuma taşınamadı: {err}"));
+        return Err(format!("Failed to move screenshot to final location: {err}"));
     }
     Ok(())
 }
@@ -135,14 +135,14 @@ mod imp {
                 std::thread::sleep(std::time::Duration::from_millis(15));
             }
             if !opened {
-                return Err("Windows panosu açılamadı.".to_string());
+                return Err("Failed to open Windows clipboard.".to_string());
             }
 
             let hmem = match GlobalAlloc(GMEM_MOVEABLE, dib.len()) {
                 Ok(mem) => mem,
                 Err(err) => {
                     let _ = CloseClipboard();
-                    return Err(format!("Pano belleği ayrılamadı: {err}"));
+                    return Err(format!("Failed to allocate clipboard memory: {err}"));
                 }
             };
 
@@ -150,7 +150,7 @@ mod imp {
             if dst.is_null() {
                 let _ = GlobalFree(Some(hmem));
                 let _ = CloseClipboard();
-                return Err("Pano belleği kilitlenemedi.".to_string());
+                return Err("Failed to lock clipboard memory.".to_string());
             }
 
             core::ptr::copy_nonoverlapping(dib.as_ptr(), dst.cast::<u8>(), dib.len());
@@ -162,7 +162,7 @@ mod imp {
 
             if set_res.is_err() {
                 let _ = GlobalFree(Some(hmem));
-                return Err("Ekran görüntüsü panoya yazılamadı.".to_string());
+                return Err("Failed to write screenshot to clipboard.".to_string());
             }
             Ok(())
         }
@@ -186,26 +186,26 @@ mod imp {
         height: i32,
     ) -> Result<Vec<u8>, String> {
         if width <= 0 || height <= 0 {
-            return Err("Geçersiz monitör koordinatları.".to_string());
+            return Err("Invalid monitor coordinates.".to_string());
         }
 
         unsafe {
             let screen_dc = GetDC(None);
             if screen_dc.0.is_null() {
-                return Err("Ekran aygıt bağlamı (DC) alınamadı.".to_string());
+                return Err("Failed to acquire screen DC.".to_string());
             }
 
             let mem_dc = CreateCompatibleDC(Some(screen_dc));
             if mem_dc.0.is_null() {
                 ReleaseDC(None, screen_dc);
-                return Err("Uyumlu bellek DC oluşturulamadı.".to_string());
+                return Err("Failed to create compatible memory DC.".to_string());
             }
 
             let hbmp = CreateCompatibleBitmap(screen_dc, width, height);
             if hbmp.0.is_null() {
                 let _ = DeleteDC(mem_dc);
                 ReleaseDC(None, screen_dc);
-                return Err("Uyumlu bitmap oluşturulamadı.".to_string());
+                return Err("Failed to create compatible bitmap.".to_string());
             }
 
             let old_obj = SelectObject(mem_dc, hbmp.into());
@@ -226,7 +226,7 @@ mod imp {
                 let _ = DeleteObject(hbmp.into());
                 let _ = DeleteDC(mem_dc);
                 ReleaseDC(None, screen_dc);
-                return Err(format!("BitBlt yakalama hatası: {err}"));
+                return Err(format!("BitBlt capture error: {err}"));
             }
 
             let mut bmi = BITMAPINFO {
@@ -260,7 +260,7 @@ mod imp {
             ReleaseDC(None, screen_dc);
 
             if copied_lines == 0 {
-                return Err("GetDIBits piksel verisini okuyamadı.".to_string());
+                return Err("GetDIBits failed to read pixel data.".to_string());
             }
 
             Ok(buffer)
@@ -282,7 +282,7 @@ mod imp {
         _width: i32,
         _height: i32,
     ) -> Result<Vec<u8>, String> {
-        Err("Ekran görüntüsü yakalama yalnızca Windows üzerinde desteklenir.".to_string())
+        Err("Screenshot capture is only supported on Windows.".to_string())
     }
 
     pub fn copy_dib_to_clipboard(_dib: &[u8]) -> Result<(), String> {
@@ -310,7 +310,7 @@ fn select_target_monitor(mode: &MonitorMode, monitors: &[MonitorInfo]) -> Option
 
 /// Captures the active monitor directly via Win32 GDI `BitBlt` (no FFmpeg spawn),
 /// saves `{App}_{YYYY-MM-DD}_{HH-MM-SS}.png` into `clipsDir`, fires sound + capture-excluded
-/// Win32 badge (`Ekran Görüntüsü Alındı`), and emits `clip-saved` so the gallery updates immediately.
+/// Win32 badge (`Screenshot Saved`), and emits `clip-saved` so the gallery updates immediately.
 pub async fn capture_screenshot(app: &AppHandle) -> Result<ClipSavePayload, String> {
     let state = app.state::<AppState>();
     let settings = state.current_settings();
@@ -324,7 +324,7 @@ pub async fn capture_screenshot(app: &AppHandle) -> Result<ClipSavePayload, Stri
         tokio::task::spawn_blocking(move || -> Result<(u32, u32, u32, PathBuf), String> {
             let monitors = monitor::list_monitors();
             let mon = select_target_monitor(&monitor_mode, &monitors)
-                .ok_or_else(|| "Aktif monitör bulunamadı.".to_string())?;
+                .ok_or_else(|| "No active monitor found.".to_string())?;
             let w = (mon.right - mon.left).max(1);
             let h = (mon.bottom - mon.top).max(1);
 
@@ -337,14 +337,14 @@ pub async fn capture_screenshot(app: &AppHandle) -> Result<ClipSavePayload, Stri
             let png_bytes = encode_bgra_to_png(&bgra, w as u32, h as u32)?;
 
             std::fs::create_dir_all(&clips_dir)
-                .map_err(|err| format!("Klip klasörü oluşturulamadı: {err}"))?;
+                .map_err(|err| format!("Failed to create clips folder: {err}"))?;
             let output_path = clipper::generate_unique_media_path(&clips_dir, &app_prefix, "png");
             write_png_atomic(&output_path, &png_bytes)?;
 
             Ok((mon.output_idx, w as u32, h as u32, output_path))
         })
         .await
-        .map_err(|err| format!("Ekran görüntüsü görevi hatası: {err}"))??;
+        .map_err(|err| format!("Screenshot task error: {err}"))??;
 
     // Trigger instant audio + capture-excluded corner badge (`WDA_EXCLUDEFROMCAPTURE` prevents leaks).
     let label_prefix = clipper::foreground_app_prefix();

@@ -160,11 +160,21 @@ impl MonitorDebounceState {
 
 /// Resolves the desired DXGI `output_idx` against connected monitors.
 /// If a fixed monitor was disconnected, safely falls back to primary (`output_idx = 0`)
-/// and returns a Turkish notice string for the UI.
+/// and returns a localized notice string for the UI.
+#[cfg(test)]
 pub fn resolve_target_output_idx(
     mode: &MonitorMode,
     monitors: &[MonitorInfo],
     foreground_idx: Option<u32>,
+) -> (u32, Option<String>) {
+    resolve_target_output_idx_localized(mode, monitors, foreground_idx, crate::i18n::DEFAULT_LANGUAGE)
+}
+
+pub fn resolve_target_output_idx_localized(
+    mode: &MonitorMode,
+    monitors: &[MonitorInfo],
+    foreground_idx: Option<u32>,
+    lang: &str,
 ) -> (u32, Option<String>) {
     match mode {
         MonitorMode::Fixed { output_idx } => {
@@ -179,9 +189,7 @@ pub fn resolve_target_output_idx(
                     .find(|m| m.is_primary)
                     .map(|m| m.output_idx)
                     .unwrap_or(0);
-                let notice = format!(
-                    "Seçili monitör (output_idx={output_idx}) bağlantısı kesildi; otomatik olarak birincil monitöre (output_idx={fallback}) geçildi."
-                );
+                let notice = crate::i18n::format_monitor_disconnected(lang, *output_idx, fallback);
                 (fallback, Some(notice))
             }
         }
@@ -279,7 +287,7 @@ mod imp {
                     if friendly_name.is_empty() {
                         let adapter_str = utf16_null_to_string(&adapter_dd.DeviceString);
                         if !adapter_str.trim().is_empty() {
-                            friendly_name = format!("Ekran {}", fallback_idx + 1);
+                            friendly_name = format!("Display {}", fallback_idx + 1);
                         }
                     }
                     break;
@@ -289,7 +297,7 @@ mod imp {
         }
 
         if friendly_name.is_empty() {
-            friendly_name = format!("Ekran {}", fallback_idx + 1);
+            friendly_name = format!("Display {}", fallback_idx + 1);
         }
 
         (friendly_name, refresh_hz.max(1), is_primary)
@@ -543,8 +551,12 @@ pub fn spawn_monitor_watcher(app: AppHandle) {
                     let monitors = tokio::task::spawn_blocking(list_monitors)
                         .await
                         .unwrap_or_default();
-                    let (target, notice) =
-                        resolve_target_output_idx(&settings.monitor_mode, &monitors, None);
+                    let (target, notice) = resolve_target_output_idx_localized(
+                        &settings.monitor_mode,
+                        &monitors,
+                        None,
+                        &settings.language,
+                    );
                     if target != current_active {
                         debounce.sync_active(target);
                         let _ = recorder::restart_for_monitor(&app, target, notice).await;

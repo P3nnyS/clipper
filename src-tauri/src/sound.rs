@@ -60,7 +60,7 @@ pub fn build_default_chime_wav() -> Vec<u8> {
 /// with clamping protection to prevent wrap-around distortion.
 pub fn scale_wav_volume(raw_wav: &[u8], volume_pct: u32) -> Result<Vec<u8>, String> {
     if raw_wav.len() < 44 || &raw_wav[0..4] != b"RIFF" || &raw_wav[8..12] != b"WAVE" {
-        return Err("Geçersiz WAV dosyası (RIFF/WAVE başlığı bulunamadı).".to_string());
+        return Err("Invalid WAV file (missing RIFF/WAVE header).".to_string());
     }
 
     let mut out = raw_wav.to_vec();
@@ -102,7 +102,7 @@ pub fn scale_wav_volume(raw_wav: &[u8], volume_pct: u32) -> Result<Vec<u8>, Stri
     }
 
     let (start, end) =
-        data_range.ok_or_else(|| "WAV dosyasında ses verisi ('data') bulunamadı.".to_string())?;
+        data_range.ok_or_else(|| "WAV file missing 'data' chunk.".to_string())?;
 
     if volume_pct == 100 {
         return Ok(out);
@@ -140,7 +140,7 @@ pub fn scale_wav_volume(raw_wav: &[u8], volume_pct: u32) -> Result<Vec<u8>, Stri
             }
         }
         _ => {
-            return Err("Desteklenmeyen WAV formatı (16-bit PCM veya 32-bit float kullanın).".to_string());
+            return Err("Unsupported WAV format (use 16-bit PCM or 32-bit float).".to_string());
         }
     }
 
@@ -156,14 +156,14 @@ fn load_wav_bytes(custom_path: &str) -> Result<Vec<u8>, String> {
 
     let path = Path::new(trimmed);
     if !path.is_file() {
-        return Err(format!("Özel ses dosyası bulunamadı: {trimmed}"));
+        return Err(format!("Custom sound file not found: {trimmed}"));
     }
     let meta = std::fs::metadata(path)
-        .map_err(|err| format!("Ses dosyası okunamadı: {err}"))?;
+        .map_err(|err| format!("Failed to read sound file metadata: {err}"))?;
     if meta.len() > 10 * 1024 * 1024 {
-        return Err("Özel WAV dosyası çok büyük (en fazla 10 MB).".to_string());
+        return Err("Custom WAV file is too large (max 10 MB).".to_string());
     }
-    std::fs::read(path).map_err(|err| format!("Ses dosyası yüklenemedi: {err}"))
+    std::fs::read(path).map_err(|err| format!("Failed to load sound file: {err}"))
 }
 
 /// Plays the built-in chime or custom `.wav` asynchronously scaled by `volume_pct`.

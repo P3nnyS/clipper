@@ -247,7 +247,7 @@ export function Sidebar({
             {t("sidebar.localMode")}
           </span>
           <span className="font-mono text-[10px] text-ink-subtle">
-            {t("sidebar.phase", { phase: snapshot?.phase ?? 3 })}
+            {t("sidebar.localOnly")}
           </span>
         </div>
       </div>

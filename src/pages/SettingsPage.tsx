@@ -243,12 +243,7 @@ export function SettingsPage({
               }}
               className="flex h-9 w-full items-center justify-between gap-2 rounded-lg border border-line-strong bg-canvas px-3 text-xs font-medium text-ink transition-colors hover:border-accent/55 disabled:opacity-50"
             >
-              <span className="truncate">
-                {activeLangOption.endonym}{" "}
-                <span className="font-mono text-[10px] text-ink-subtle">
-                  ({activeLangOption.code})
-                </span>
-              </span>
+              <span className="truncate">{activeLangOption.endonym}</span>
               <ChevronDown
                 className={cn(
                   "h-3.5 w-3.5 shrink-0 text-ink-subtle transition-transform",
@@ -297,10 +292,9 @@ export function SettingsPage({
                           )}
                         >
                           <span className="truncate font-medium">{item.endonym}</span>
-                          <span className="flex items-center gap-1.5 shrink-0 font-mono text-[10px] text-ink-subtle">
-                            {item.code}
-                            {selected && <Check className="h-3.5 w-3.5 text-accent-bright" />}
-                          </span>
+                          {selected && (
+                            <Check className="h-3.5 w-3.5 shrink-0 text-accent-bright" />
+                          )}
                         </button>
                       );
                     })
@@ -808,7 +802,10 @@ export function SettingsPage({
                   >
                     <div className="flex w-full items-center justify-between gap-2">
                       <span className="truncate text-xs font-semibold text-ink">
-                        {mon.displayName}
+                        {(() => {
+                          const m = /^Display (\d+)$/.exec(mon.displayName);
+                          return m ? t("common.display", { index: m[1] }) : mon.displayName;
+                        })()}
                       </span>
                       <div className="flex items-center gap-1.5 shrink-0">
                         {mon.isPrimary && (

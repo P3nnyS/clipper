@@ -2,22 +2,22 @@ use serde::Serialize;
 
 #[derive(Debug, thiserror::Error)]
 pub enum AppError {
-    #[error("Uygulama durumu kilitlenemedi.")]
+    #[error("Failed to lock application state.")]
     StatePoisoned,
 
-    #[error("Kayıt motoru hatası: {0}")]
+    #[error("Capture engine error: {0}")]
     Recorder(String),
 
-    #[error("Ayar hatası: {0}")]
+    #[error("Settings error: {0}")]
     Settings(String),
 
-    #[error("Kısayol hatası: {0}")]
+    #[error("Hotkey error: {0}")]
     Hotkey(String),
 
-    #[error("Klip hatası: {0}")]
+    #[error("Clip error: {0}")]
     Clip(String),
 
-    #[error("Tauri hatası: {0}")]
+    #[error("Tauri error: {0}")]
     Tauri(#[from] tauri::Error),
 }
 

@@ -451,7 +451,7 @@ fn normalize_run_to_ts(
 ) -> Result<(), String> {
     let list_path = temp_dir.join(format!("norm_run_{run_idx}.txt"));
     std::fs::write(&list_path, build_concat_list_content(run_segments))
-        .map_err(|err| format!("Geçici segment listesi yazılamadı: {err}"))?;
+        .map_err(|err| format!("Failed to write temporary segment list: {err}"))?;
 
     let vf = build_scale_pad_filter(target_w, target_h, encoder_kind, fps);
     let mut cmd = Command::new(ffmpeg_path);
@@ -528,14 +528,14 @@ fn normalize_run_to_ts(
     let output = cmd.output();
     let _ = std::fs::remove_file(&list_path);
 
-    let output = output.map_err(|err| format!("FFmpeg ölçekleme başlatılamadı: {err}"))?;
+    let output = output.map_err(|err| format!("Failed to launch FFmpeg scaling: {err}"))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let detail = stderr.trim();
         return Err(if detail.is_empty() {
-            format!("FFmpeg ölçekleme hatası: {}", output.status)
+            format!("FFmpeg scaling error: {}", output.status)
         } else {
-            format!("FFmpeg ölçekleme hatası: {detail}")
+            format!("FFmpeg scaling error: {detail}")
         });
     }
 
@@ -632,7 +632,7 @@ fn run_concat_ffmpeg(
     let list_path = temp_dir.join(format!("concat_{}.txt", std::process::id()));
     let list_content = build_concat_list_content(segments);
     std::fs::write(&list_path, list_content)
-        .map_err(|err| format!("Concat listesi yazılamadı: {err}"))?;
+        .map_err(|err| format!("Failed to write concat list: {err}"))?;
 
     let part_output = final_output.with_extension("part.mp4");
     let mut cmd = Command::new(ffmpeg_path);
@@ -669,7 +669,7 @@ fn run_concat_ffmpeg(
 
     let output = output.map_err(|err| {
         let _ = std::fs::remove_file(&part_output);
-        format!("FFmpeg birleştirme çalıştırılamadı: {err}")
+        format!("Failed to run FFmpeg concat: {err}")
     })?;
 
     if !output.status.success() {
@@ -677,15 +677,15 @@ fn run_concat_ffmpeg(
         let stderr = String::from_utf8_lossy(&output.stderr);
         let detail = stderr.trim();
         return Err(if detail.is_empty() {
-            format!("FFmpeg birleştirme hatası: {}", output.status)
+            format!("FFmpeg concat error: {}", output.status)
         } else {
-            format!("FFmpeg birleştirme hatası: {detail}")
+            format!("FFmpeg concat error: {detail}")
         });
     }
 
     std::fs::rename(&part_output, final_output).map_err(|err| {
         let _ = std::fs::remove_file(&part_output);
-        format!("Klip dosyası son konuma taşınamadı: {err}")
+        format!("Failed to move clip to final location: {err}")
     })?;
 
     Ok(())
@@ -703,7 +703,7 @@ fn freeze_segment_snapshot(
         .unwrap_or(0);
     let snap_dir = buffer_dir.join(format!(".snap_{nonce}"));
     std::fs::create_dir_all(&snap_dir)
-        .map_err(|err| format!("Anlık görüntü klasörü oluşturulamadı: {err}"))?;
+        .map_err(|err| format!("Failed to create snapshot directory: {err}"))?;
 
     let mut frozen = Vec::with_capacity(selected.len());
     for (idx, src) in selected.iter().enumerate() {
@@ -716,7 +716,7 @@ fn freeze_segment_snapshot(
         if linked.is_err() {
             if let Err(err) = std::fs::copy(src, &dest) {
                 let _ = std::fs::remove_dir_all(&snap_dir);
-                return Err(format!("Segment dondurulamadı: {err}"));
+                return Err(format!("Failed to freeze segment: {err}"));
             }
         }
         frozen.push(dest);
@@ -736,7 +736,7 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
         .is_err()
     {
-        return Err("Şu anda başka bir klip kaydediliyor, lütfen kısa süre bekleyin.".to_string());
+        return Err("Another clip is currently saving, please wait a moment.".to_string());
     }
 
     let clear_saving_flag = |handle: &AppHandle| {
@@ -747,7 +747,7 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
 
     let Some(ffmpeg_path) = state.ffmpeg_binary_path() else {
         clear_saving_flag(app);
-        return Err("Gömülü FFmpeg sidecar bulunamadı.".to_string());
+        return Err("Bundled FFmpeg sidecar not found.".to_string());
     };
     let active_encoder = state
         .capture_launch_params()
@@ -772,7 +772,7 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
     if selected.is_empty() {
         clear_saving_flag(app);
         return Err(
-            "Henüz tamamlanmış kayıt segmenti yok. Birkaç saniye bekleyip tekrar deneyin."
+            "No completed recording segments yet. Wait a few seconds and try again."
                 .to_string(),
         );
     }
@@ -788,7 +788,7 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
     if let Err(err) = std::fs::create_dir_all(&clips_dir) {
         let _ = std::fs::remove_dir_all(&snap_dir);
         clear_saving_flag(app);
-        return Err(format!("Klip klasörü oluşturulamadı: {err}"));
+        return Err(format!("Failed to create clips folder: {err}"));
     }
     let output_path = generate_unique_clip_path(&clips_dir, &app_prefix);
     let file_name = output_path
@@ -857,7 +857,7 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
                     }
                 }
                 if valid_segments.is_empty() {
-                    return Err("Geçerli video segmenti bulunamadı (bozuk veya boş tampon).".to_string());
+                    return Err("No valid video segments found (corrupted or empty buffer).".to_string());
                 }
 
                 let durations: Vec<f64> = valid_infos.iter().map(|i| i.duration_secs).collect();
@@ -986,7 +986,7 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
                     CLIP_FAILED_EVENT,
                     ClipFailedPayload {
                         id: placeholder_id,
-                        error: format!("Klip kayıt görevi hatası: {join_err}"),
+                        error: format!("Clip save task failed: {join_err}"),
                     },
                 );
             }
