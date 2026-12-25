@@ -456,6 +456,23 @@ pub fn build_encoder_args(
         }
     }
 
+    // Signal standard BT.709 TV-range metadata for consistent playback colors without breaking
+    // zero-copy D3D11 NVENC or hardware NV12 surfaces.
+    args.extend(
+        [
+            "-color_range",
+            "tv",
+            "-colorspace",
+            "bt709",
+            "-color_primaries",
+            "bt709",
+            "-color_trc",
+            "bt709",
+        ]
+        .into_iter()
+        .map(str::to_string),
+    );
+
     args
 }
 
@@ -547,6 +564,27 @@ mod tests {
         );
         assert_eq!(arg_value(&x264_1080, "-maxrate"), "6800k");
         assert_eq!(arg_value(&x264_1080, "-bufsize"), "10100k");
+    }
+
+    #[test]
+    fn includes_short_gop_and_bt709_color_tags_for_all_encoders() {
+        for kind in EncoderKind::PRIORITY_ORDER {
+            let args = build_encoder_args(kind, 60, 1, QualityProfile::High, Some((1920, 1080)));
+            assert!(
+                args.windows(2).any(|w| w == ["-g", "60"]),
+                "expected 1s GOP (-g 60) for {kind:?}"
+            );
+            assert!(args.windows(2).any(|w| w == ["-color_range", "tv"]));
+            assert!(args.windows(2).any(|w| w == ["-colorspace", "bt709"]));
+            assert!(args.windows(2).any(|w| w == ["-color_primaries", "bt709"]));
+            assert!(args.windows(2).any(|w| w == ["-color_trc", "bt709"]));
+            if matches!(kind, EncoderKind::Libx264) {
+                assert!(args.windows(2).any(|w| w == ["-pix_fmt", "yuv420p"]));
+            } else {
+                // Zero-copy D3D11 NVENC / hardware encoders must not force yuv420p in recorder args.
+                assert!(!args.windows(2).any(|w| w == ["-pix_fmt", "yuv420p"]));
+            }
+        }
     }
 
     #[test]
