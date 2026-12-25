@@ -1,0 +1,790 @@
+use std::collections::VecDeque;
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, Manager};
+use tokio::sync::watch;
+
+use crate::audio::{self, AudioAvailability, AudioBridge};
+use crate::encoder::{self, EncoderKind};
+use crate::ffmpeg::configure_background_command;
+use crate::settings::{AppSettings, SEGMENT_DURATION_SECS};
+use crate::state::{AppState, RecordingStatus, APP_STATE_CHANGED_EVENT};
+use crate::tray;
+
+pub const RECORDER_METRICS_EVENT: &str = "recorder-metrics";
+
+const PRUNE_INTERVAL: Duration = Duration::from_millis(500);
+const GRACEFUL_STOP_TIMEOUT: Duration = Duration::from_millis(2500);
+const STARTUP_HEALTH_CHECK: Duration = Duration::from_millis(650);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CaptureBackend {
+    Ddagrab,
+    Gdigrab,
+}
+
+impl CaptureBackend {
+    pub fn display_label(self) -> &'static str {
+        match self {
+            Self::Ddagrab => "ddagrab (DXGI)",
+            Self::Gdigrab => "gdigrab (Yedek)",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecorderSnapshot {
+    pub capture_backend: Option<CaptureBackend>,
+    pub capture_backend_label: Option<String>,
+    pub audio_mode_label: String,
+    pub temp_buffer_dir: String,
+    pub segment_duration_secs: u32,
+    pub max_segments: u32,
+    pub segment_count: usize,
+    pub completed_segment_count: usize,
+    pub buffer_bytes: u64,
+    pub is_ffmpeg_running: bool,
+    pub ffmpeg_pid: Option<u32>,
+    pub last_error: Option<String>,
+    pub audio_availability: AudioAvailability,
+}
+
+struct RunningSession {
+    child: Child,
+    backend: CaptureBackend,
+    audio_mode_label: String,
+    audio_stop: Arc<AtomicBool>,
+    audio_bridges: Vec<AudioBridge>,
+    pruner_stop_tx: watch::Sender<bool>,
+    stderr_tail: Arc<Mutex<VecDeque<String>>>,
+    stderr_thread: Option<thread::JoinHandle<()>>,
+    pid: u32,
+}
+
+impl RunningSession {
+    fn terminate_gracefully(mut self) {
+        let _ = self.pruner_stop_tx.send(true);
+        self.audio_stop.store(true, Ordering::SeqCst);
+
+        if let Some(mut stdin) = self.child.stdin.take() {
+            let _ = stdin.write_all(b"q\n");
+            let _ = stdin.flush();
+            drop(stdin);
+        }
+
+        let deadline = Instant::now() + GRACEFUL_STOP_TIMEOUT;
+        let exited = loop {
+            match self.child.try_wait() {
+                Ok(Some(_)) => break true,
+                Ok(None) if Instant::now() < deadline => {
+                    thread::sleep(Duration::from_millis(50));
+                }
+                _ => break false,
+            }
+        };
+
+        if !exited {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+
+        for bridge in &mut self.audio_bridges {
+            bridge.stop();
+        }
+
+        if let Some(handle) = self.stderr_thread.take() {
+            let _ = handle.join();
+        }
+    }
+
+    fn format_stderr_tail(&self) -> Option<String> {
+        let guard = self.stderr_tail.lock().ok()?;
+        if guard.is_empty() {
+            return None;
+        }
+        Some(guard.iter().cloned().collect::<Vec<_>>().join(" | "))
+    }
+}
+
+pub struct RecorderManager {
+    session: Mutex<Option<RunningSession>>,
+    temp_buffer_dir: PathBuf,
+    op_lock: tokio::sync::Mutex<()>,
+}
+
+impl RecorderManager {
+    pub fn new(temp_buffer_dir: PathBuf) -> Self {
+        Self {
+            session: Mutex::new(None),
+            temp_buffer_dir,
+            op_lock: tokio::sync::Mutex::new(()),
+        }
+    }
+
+    pub fn temp_buffer_dir(&self) -> &Path {
+        &self.temp_buffer_dir
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.session
+            .lock()
+            .map(|guard| guard.is_some())
+            .unwrap_or(false)
+    }
+
+    pub fn shutdown_blocking(&self, cleanup_buffer_dir: bool) {
+        let maybe_session = self.session.lock().ok().and_then(|mut guard| guard.take());
+        if let Some(session) = maybe_session {
+            session.terminate_gracefully();
+        }
+        if cleanup_buffer_dir {
+            clear_buffer_dir_sync(&self.temp_buffer_dir, true);
+        }
+    }
+}
+
+/// Number of completed segments needed to cover `clip_duration_secs`.
+pub fn max_completed_segments_for(clip_duration_secs: u32) -> u32 {
+    (clip_duration_secs / SEGMENT_DURATION_SECS).max(1)
+}
+
+pub fn resolve_temp_buffer_dir(app: &AppHandle) -> PathBuf {
+    if let Ok(local_data) = app.path().app_local_data_dir() {
+        return local_data.join("temp_buffer");
+    }
+    std::env::temp_dir().join("clipper_temp_buffer")
+}
+
+/// Lists `.ts` segment files sorted oldest-first (matching `seg_%06d.ts`).
+pub fn list_segments_sorted(dir: &Path) -> Vec<(PathBuf, u64)> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+
+    let mut segments = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("ts") {
+            continue;
+        }
+        let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+        segments.push((path, size));
+    }
+
+    segments.sort_by(|a, b| a.0.file_name().cmp(&b.0.file_name()));
+    segments
+}
+
+/// Deletes oldest segments until at most `max_segments_on_disk` remain.
+pub fn prune_segments_sync(dir: &Path, max_segments_on_disk: usize) -> (usize, u64) {
+    let mut segments = list_segments_sorted(dir);
+    let keep = max_segments_on_disk.max(1);
+
+    if segments.len() > keep {
+        let remove_count = segments.len() - keep;
+        for (old_path, _) in segments.drain(0..remove_count) {
+            let _ = std::fs::remove_file(old_path);
+        }
+    }
+
+    let total_bytes: u64 = segments.iter().map(|(_, size)| *size).sum();
+    (segments.len(), total_bytes)
+}
+
+pub fn clear_buffer_dir_sync(dir: &Path, remove_dir: bool) {
+    if !dir.exists() {
+        return;
+    }
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_file() {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+    if remove_dir {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+fn format_audio_mode_label(has_system: bool, has_mic: bool) -> String {
+    match (has_system, has_mic) {
+        (true, true) => "Sistem + Mikrofon (WASAPI)".to_string(),
+        (true, false) => "Sadece Sistem Sesi (WASAPI)".to_string(),
+        (false, true) => "Sadece Mikrofon (WASAPI)".to_string(),
+        (false, false) => "Ses Kapalı".to_string(),
+    }
+}
+
+fn build_ffmpeg_args(
+    backend: CaptureBackend,
+    encoder_kind: EncoderKind,
+    settings: &AppSettings,
+    audio_bridges: &[AudioBridge],
+    output_pattern: &Path,
+) -> Vec<String> {
+    let fps = settings.fps.clamp(15, 60);
+    let mut args = vec![
+        "-hide_banner".to_string(),
+        "-loglevel".to_string(),
+        "warning".to_string(),
+        "-y".to_string(),
+    ];
+
+    match backend {
+        CaptureBackend::Ddagrab => {
+            let dda_spec =
+                format!("ddagrab=framerate={fps}:draw_mouse=1:dup_frames=1:output_idx=0");
+            args.extend([
+                "-f".to_string(),
+                "lavfi".to_string(),
+                "-i".to_string(),
+                dda_spec,
+            ]);
+        }
+        CaptureBackend::Gdigrab => {
+            args.extend([
+                "-f".to_string(),
+                "gdigrab".to_string(),
+                "-framerate".to_string(),
+                fps.to_string(),
+                "-draw_mouse".to_string(),
+                "1".to_string(),
+                "-i".to_string(),
+                "desktop".to_string(),
+            ]);
+        }
+    }
+
+    for bridge in audio_bridges {
+        let fmt = bridge.format();
+        args.extend([
+            "-f".to_string(),
+            fmt.ffmpeg_sample_fmt().to_string(),
+            "-ar".to_string(),
+            fmt.sample_rate.to_string(),
+            "-ac".to_string(),
+            fmt.channels.to_string(),
+            "-i".to_string(),
+            bridge.url().to_string(),
+        ]);
+    }
+
+    let zero_copy_d3d11 =
+        matches!(backend, CaptureBackend::Ddagrab) && matches!(encoder_kind, EncoderKind::Nvenc);
+
+    let mut filter_chains = Vec::new();
+    let video_map = if zero_copy_d3d11 {
+        "0:v".to_string()
+    } else {
+        let target_pix = if matches!(encoder_kind, EncoderKind::Libx264) {
+            "yuv420p"
+        } else {
+            "nv12"
+        };
+        let vf = match backend {
+            CaptureBackend::Ddagrab => {
+                format!("[0:v]hwdownload,format=bgra,fps={fps},format={target_pix}[vout]")
+            }
+            CaptureBackend::Gdigrab => {
+                format!("[0:v]scale='min(1920,iw)':-2,fps={fps},format={target_pix}[vout]")
+            }
+        };
+        filter_chains.push(vf);
+        "[vout]".to_string()
+    };
+
+    let audio_map = match audio_bridges.len() {
+        0 => None,
+        1 => {
+            filter_chains.push("[1:a]aresample=async=1:first_pts=0[aout]".to_string());
+            Some("[aout]".to_string())
+        }
+        count => {
+            let inputs = (1..=count)
+                .map(|idx| format!("[{idx}:a]"))
+                .collect::<String>();
+            filter_chains.push(format!(
+                "{inputs}amix=inputs={count}:duration=longest:dropout_transition=0:normalize=0,alimiter=limit=0.95,aresample=async=1:first_pts=0[aout]"
+            ));
+            Some("[aout]".to_string())
+        }
+    };
+
+    if !filter_chains.is_empty() {
+        args.push("-filter_complex".to_string());
+        args.push(filter_chains.join(";"));
+    }
+
+    args.extend(["-map".to_string(), video_map]);
+    if let Some(a_map) = audio_map {
+        args.extend(["-map".to_string(), a_map]);
+    }
+
+    if !zero_copy_d3d11 {
+        args.extend(["-fps_mode".to_string(), "cfr".to_string()]);
+    }
+
+    args.extend(encoder::build_encoder_args(
+        encoder_kind,
+        fps,
+        SEGMENT_DURATION_SECS,
+    ));
+
+    if !audio_bridges.is_empty() {
+        args.extend([
+            "-c:a".to_string(),
+            "aac".to_string(),
+            "-b:a".to_string(),
+            "160k".to_string(),
+            "-ar".to_string(),
+            "48000".to_string(),
+            "-ac".to_string(),
+            "2".to_string(),
+        ]);
+    } else {
+        args.push("-an".to_string());
+    }
+
+    args.extend([
+        "-f".to_string(),
+        "segment".to_string(),
+        "-segment_time".to_string(),
+        SEGMENT_DURATION_SECS.to_string(),
+        "-segment_format".to_string(),
+        "mpegts".to_string(),
+        "-segment_start_number".to_string(),
+        "0".to_string(),
+        "-reset_timestamps".to_string(),
+        "1".to_string(),
+        output_pattern.to_string_lossy().into_owned(),
+    ]);
+
+    args
+}
+
+fn spawn_session(
+    ffmpeg_path: &Path,
+    backend: CaptureBackend,
+    encoder_kind: EncoderKind,
+    settings: &AppSettings,
+    temp_buffer_dir: &Path,
+) -> Result<RunningSession, String> {
+    std::fs::create_dir_all(temp_buffer_dir)
+        .map_err(|err| format!("Tampon klasörü oluşturulamadı: {err}"))?;
+    clear_buffer_dir_sync(temp_buffer_dir, false);
+
+    let audio_stop = Arc::new(AtomicBool::new(false));
+    let mut audio_bridges = Vec::new();
+    let mut has_system = false;
+    let mut has_mic = false;
+
+    if settings.system_audio_enabled {
+        if let Ok(bridge) = audio::start_system_audio_bridge(Arc::clone(&audio_stop)) {
+            audio_bridges.push(bridge);
+            has_system = true;
+        }
+    }
+    if settings.mic_enabled {
+        if let Ok(bridge) = audio::start_mic_audio_bridge(Arc::clone(&audio_stop)) {
+            audio_bridges.push(bridge);
+            has_mic = true;
+        }
+    }
+
+    let output_pattern = temp_buffer_dir.join("seg_%06d.ts");
+    let args = build_ffmpeg_args(
+        backend,
+        encoder_kind,
+        settings,
+        &audio_bridges,
+        &output_pattern,
+    );
+
+    let mut cmd = Command::new(ffmpeg_path);
+    cmd.args(&args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    configure_background_command(&mut cmd);
+
+    let mut child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(err) => {
+            audio_stop.store(true, Ordering::SeqCst);
+            for bridge in &mut audio_bridges {
+                bridge.stop();
+            }
+            return Err(format!("FFmpeg başlatılamadı: {err}"));
+        }
+    };
+
+    let pid = child.id();
+    let stderr_tail = Arc::new(Mutex::new(VecDeque::with_capacity(12)));
+    let stderr_thread = child.stderr.take().and_then(|stderr| {
+        let tail = Arc::clone(&stderr_tail);
+        thread::Builder::new()
+            .name("clipper-ffmpeg-stderr".to_string())
+            .spawn(move || {
+                let reader = BufReader::new(stderr);
+                for line in reader.lines().map_while(Result::ok) {
+                    let trimmed = line.trim();
+                    if trimmed.is_empty() {
+                        continue;
+                    }
+                    if let Ok(mut guard) = tail.lock() {
+                        if guard.len() >= 10 {
+                            guard.pop_front();
+                        }
+                        guard.push_back(trimmed.to_string());
+                    }
+                }
+            })
+            .ok()
+    });
+
+    let (pruner_stop_tx, _rx) = watch::channel(false);
+
+    Ok(RunningSession {
+        child,
+        backend,
+        audio_mode_label: format_audio_mode_label(has_system, has_mic),
+        audio_stop,
+        audio_bridges,
+        pruner_stop_tx,
+        stderr_tail,
+        stderr_thread,
+        pid,
+    })
+}
+
+fn spawn_pruner_task(
+    app: AppHandle,
+    buffer_dir: PathBuf,
+    max_completed: usize,
+    mut stop_rx: watch::Receiver<bool>,
+) {
+    // Keep one extra slot on disk for the actively written last segment so completed segments cover the full duration.
+    let keep_on_disk = max_completed + 1;
+
+    tauri::async_runtime::spawn(async move {
+        let mut ticker = tokio::time::interval(PRUNE_INTERVAL);
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
+        loop {
+            tokio::select! {
+                _ = ticker.tick() => {
+                    if *stop_rx.borrow() {
+                        break;
+                    }
+
+                    let dir_clone = buffer_dir.clone();
+                    let (count, bytes) = tokio::task::spawn_blocking(move || {
+                        prune_segments_sync(&dir_clone, keep_on_disk)
+                    })
+                    .await
+                    .unwrap_or((0, 0));
+
+                    let mut crashed_session: Option<(RunningSession, String)> = None;
+                    let state = app.state::<AppState>();
+                    let recorder = app.state::<RecorderManager>();
+
+                    if let Ok(mut session_guard) = recorder.session.lock() {
+                        if let Some(session) = session_guard.as_mut() {
+                            if let Ok(Some(exit_status)) = session.child.try_wait() {
+                                let detail = session.format_stderr_tail();
+                                let msg = match detail {
+                                    Some(tail) => format!("FFmpeg beklenmedik şekilde kapandı ({exit_status}): {tail}"),
+                                    None => format!("FFmpeg beklenmedik şekilde kapandı ({exit_status})."),
+                                };
+                                if let Some(dead) = session_guard.take() {
+                                    crashed_session = Some((dead, msg));
+                                }
+                            }
+                        }
+                    }
+
+                    if let Some((dead, error_msg)) = crashed_session {
+                        let _ = tokio::task::spawn_blocking(move || dead.terminate_gracefully()).await;
+                        let _ = state.update_recorder_metrics(count, count, bytes, None, None, false, None, Some(error_msg));
+                        if let Ok((next_status, settings)) = state.set_recording_status(RecordingStatus::Error) {
+                            tray::sync_tray(&app, next_status, settings.show_tray_status_badge);
+                        }
+                        if let Ok(snapshot) = state.snapshot(&app) {
+                            let _ = app.emit(APP_STATE_CHANGED_EVENT, snapshot);
+                        }
+                        break;
+                    }
+
+                    let completed = count.saturating_sub(1).min(max_completed);
+                    state.update_buffer_usage(count, completed, bytes);
+                    let _ = app.emit(
+                        RECORDER_METRICS_EVENT,
+                        serde_json::json!({
+                            "segmentCount": count,
+                            "completedSegmentCount": completed,
+                            "bufferBytes": bytes,
+                        }),
+                    );
+                }
+                changed = stop_rx.changed() => {
+                    if changed.is_err() || *stop_rx.borrow() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+}
+
+pub async fn start_recording(app: &AppHandle) -> Result<(), String> {
+    let recorder = app.state::<RecorderManager>();
+    let _op_guard = recorder.op_lock.lock().await;
+
+    let state = app.state::<AppState>();
+    if recorder.is_running() {
+        return Ok(());
+    }
+
+    let (ffmpeg_path, encoder_kind, settings) = state.capture_launch_params()?;
+
+    if let Ok((st, app_settings)) = state.set_recording_status(RecordingStatus::Starting) {
+        tray::sync_tray(app, st, app_settings.show_tray_status_badge);
+    }
+    if let Ok(snapshot) = state.snapshot(app) {
+        let _ = app.emit(APP_STATE_CHANGED_EVENT, snapshot);
+    }
+
+    let buffer_dir = recorder.temp_buffer_dir().to_path_buf();
+    let max_completed = max_completed_segments_for(settings.clip_duration_secs) as usize;
+
+    let start_result = tokio::task::spawn_blocking(move || -> Result<RunningSession, String> {
+        let backends = [CaptureBackend::Ddagrab, CaptureBackend::Gdigrab];
+        let mut last_err = String::from("Yakalama başlatılamadı.");
+
+        for backend in backends {
+            match spawn_session(&ffmpeg_path, backend, encoder_kind, &settings, &buffer_dir) {
+                Ok(mut session) => {
+                    thread::sleep(STARTUP_HEALTH_CHECK);
+                    match session.child.try_wait() {
+                        Ok(None) => return Ok(session),
+                        Ok(Some(status)) => {
+                            let detail = session.format_stderr_tail().unwrap_or_default();
+                            session.terminate_gracefully();
+                            last_err = if detail.is_empty() {
+                                format!("{} çıkış kodu: {status}", backend.display_label())
+                            } else {
+                                format!("{}: {detail}", backend.display_label())
+                            };
+                        }
+                        Err(err) => {
+                            session.terminate_gracefully();
+                            last_err = format!("{} durum kontrol hatası: {err}", backend.display_label());
+                        }
+                    }
+                }
+                Err(err) => {
+                    last_err = format!("{}: {err}", backend.display_label());
+                }
+            }
+        }
+
+        Err(last_err)
+    })
+    .await
+    .map_err(|err| format!("Kayıt görevi hatası: {err}"))?;
+
+    match start_result {
+        Ok(session) => {
+            let backend = session.backend;
+            let audio_label = session.audio_mode_label.clone();
+            let pid = session.pid;
+            let stop_rx = session.pruner_stop_tx.subscribe();
+
+            if let Ok(mut guard) = recorder.session.lock() {
+                *guard = Some(session);
+            }
+
+            let _ = state.update_recorder_metrics(
+                0,
+                0,
+                0,
+                Some(backend),
+                Some(audio_label),
+                true,
+                Some(pid),
+                None,
+            );
+            if let Ok((st, app_settings)) = state.set_recording_status(RecordingStatus::Active) {
+                tray::sync_tray(app, st, app_settings.show_tray_status_badge);
+            }
+
+            spawn_pruner_task(
+                app.clone(),
+                recorder.temp_buffer_dir().to_path_buf(),
+                max_completed,
+                stop_rx,
+            );
+
+            if let Ok(snapshot) = state.snapshot(app) {
+                let _ = app.emit(APP_STATE_CHANGED_EVENT, snapshot);
+            }
+            Ok(())
+        }
+        Err(err_msg) => {
+            let _ = state.update_recorder_metrics(
+                0,
+                0,
+                0,
+                None,
+                Some(format_audio_mode_label(false, false)),
+                false,
+                None,
+                Some(err_msg.clone()),
+            );
+            if let Ok((st, app_settings)) = state.set_recording_status(RecordingStatus::Error) {
+                tray::sync_tray(app, st, app_settings.show_tray_status_badge);
+            }
+            if let Ok(snapshot) = state.snapshot(app) {
+                let _ = app.emit(APP_STATE_CHANGED_EVENT, snapshot);
+            }
+            Err(err_msg)
+        }
+    }
+}
+
+pub async fn pause_recording(app: &AppHandle, clear_segments: bool) {
+    let recorder = app.state::<RecorderManager>();
+    let _op_guard = recorder.op_lock.lock().await;
+
+    let maybe_session = recorder.session.lock().ok().and_then(|mut guard| guard.take());
+    let buffer_dir = recorder.temp_buffer_dir().to_path_buf();
+
+    let (count, bytes) = tokio::task::spawn_blocking(move || {
+        if let Some(session) = maybe_session {
+            session.terminate_gracefully();
+        }
+        if clear_segments {
+            clear_buffer_dir_sync(&buffer_dir, false);
+            (0, 0)
+        } else {
+            let segments = list_segments_sorted(&buffer_dir);
+            let total_bytes = segments.iter().map(|(_, sz)| *sz).sum();
+            (segments.len(), total_bytes)
+        }
+    })
+    .await
+    .unwrap_or((0, 0));
+
+    let state = app.state::<AppState>();
+    let max_completed =
+        max_completed_segments_for(state.current_settings().clip_duration_secs) as usize;
+    let completed = count.min(max_completed);
+    let _ = state.update_recorder_metrics(count, completed, bytes, None, None, false, None, None);
+    if let Ok((st, app_settings)) = state.set_recording_status(RecordingStatus::Paused) {
+        tray::sync_tray(app, st, app_settings.show_tray_status_badge);
+    }
+    if let Ok(snapshot) = state.snapshot(app) {
+        let _ = app.emit(APP_STATE_CHANGED_EVENT, snapshot);
+    }
+}
+
+pub async fn toggle_recording(app: &AppHandle) -> Result<(), String> {
+    let should_pause = {
+        let recorder = app.state::<RecorderManager>();
+        let state = app.state::<AppState>();
+        recorder.is_running() || state.current_status() == RecordingStatus::Starting
+    };
+
+    if should_pause {
+        pause_recording(app, false).await;
+        Ok(())
+    } else {
+        start_recording(app).await
+    }
+}
+
+pub async fn restart_if_running(app: &AppHandle) -> Result<(), String> {
+    let was_running = app.state::<RecorderManager>().is_running();
+    if !was_running {
+        return Ok(());
+    }
+    pause_recording(app, true).await;
+    start_recording(app).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn prunes_oldest_segments_keeping_max_count() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("clipper_prune_test_{nonce}"));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        for i in 0..20 {
+            let path = dir.join(format!("seg_{i:06}.ts"));
+            std::fs::write(path, vec![0u8; 1024]).unwrap();
+        }
+
+        let (count, bytes) = prune_segments_sync(&dir, 15);
+        assert_eq!(count, 15);
+        assert_eq!(bytes, 15 * 1024);
+
+        let remaining = list_segments_sorted(&dir);
+        assert_eq!(remaining.first().unwrap().0.file_name().unwrap(), "seg_000005.ts");
+        assert_eq!(remaining.last().unwrap().0.file_name().unwrap(), "seg_000019.ts");
+
+        clear_buffer_dir_sync(&dir, true);
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn builds_nvenc_zero_copy_command_for_ddagrab() {
+        let settings = AppSettings::default();
+        let out = PathBuf::from("C:\\temp\\seg_%06d.ts");
+        let args = build_ffmpeg_args(
+            CaptureBackend::Ddagrab,
+            EncoderKind::Nvenc,
+            &settings,
+            &[],
+            &out,
+        );
+        assert!(args.iter().any(|a| a.starts_with("ddagrab=")));
+        assert!(args.contains(&"h264_nvenc".to_string()));
+        assert!(args.contains(&"mpegts".to_string()));
+        assert!(!args.iter().any(|a| a.contains("hwdownload")));
+    }
+
+    #[test]
+    fn builds_gdigrab_fallback_with_safe_width_clamp() {
+        let settings = AppSettings::default();
+        let out = PathBuf::from("C:\\temp\\seg_%06d.ts");
+        let args = build_ffmpeg_args(
+            CaptureBackend::Gdigrab,
+            EncoderKind::Libx264,
+            &settings,
+            &[],
+            &out,
+        );
+        assert!(args.contains(&"gdigrab".to_string()));
+        assert!(args.iter().any(|a| a.contains("scale='min(1920,iw)':-2")));
+        assert!(args.contains(&"libx264".to_string()));
+        assert!(args.contains(&"ultrafast".to_string()));
+    }
+}

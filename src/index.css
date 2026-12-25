@@ -1,0 +1,91 @@
+@import "tailwindcss";
+
+@theme {
+  --color-canvas: #0b0d10;
+  --color-surface: #12151b;
+  --color-elevated: #181c24;
+  --color-interactive: #202530;
+  --color-line: #222733;
+  --color-line-strong: #2f3646;
+
+  --color-ink: #f3f5f8;
+  --color-ink-muted: #98a2b3;
+  --color-ink-subtle: #667085;
+
+  --color-accent: #f5a623;
+  --color-accent-bright: #ffbf47;
+  --color-accent-soft: #f5a62324;
+
+  --color-rec: #ff4557;
+  --color-rec-soft: #ff45571f;
+
+  --color-ok: #22c55e;
+  --color-ok-soft: #22c55e1f;
+
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "Cascadia Code", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    overflow: hidden;
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+  }
+
+  * {
+    box-sizing: border-box;
+    border-color: var(--color-line);
+  }
+
+  button,
+  [role="button"] {
+    cursor: pointer;
+  }
+}
+
+/* Precision desktop scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #252b38;
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #384154;
+  background-clip: content-box;
+}
+
+@keyframes pulse-ring {
+  0% {
+    box-shadow: 0 0 0 0 rgba(255, 69, 87, 0.55);
+  }
+  70% {
+    box-shadow: 0 0 0 7px rgba(255, 69, 87, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(255, 69, 87, 0);
+  }
+}
+
+.rec-pulse {
+  animation: pulse-ring 1.9s cubic-bezier(0.25, 0.46, 0.45, 0.94) infinite;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}

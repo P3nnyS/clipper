@@ -1,0 +1,403 @@
+use std::path::PathBuf;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Mutex,
+};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+use tauri::AppHandle;
+
+use crate::audio::AudioAvailability;
+use crate::encoder::{EncoderKind, EncoderReport};
+use crate::error::AppError;
+use crate::ffmpeg::{self, FfmpegStatus};
+use crate::recorder::{self, CaptureBackend, RecorderSnapshot};
+use crate::settings::{self, AppSettings, SettingsPatch, SEGMENT_DURATION_SECS};
+
+pub const APP_STATE_CHANGED_EVENT: &str = "app-state-changed";
+pub const WINDOW_HIDDEN_TO_TRAY_EVENT: &str = "window-hidden-to-tray";
+pub const CURRENT_PHASE: u8 = 3;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecordingStatus {
+    Starting,
+    Active,
+    Paused,
+    Error,
+}
+
+impl RecordingStatus {
+    pub fn tray_menu_label(self) -> &'static str {
+        match self {
+            Self::Active | Self::Starting => "Kaydı Duraklat",
+            Self::Paused | Self::Error => "Kayda Devam Et",
+        }
+    }
+
+    pub fn tooltip(self) -> &'static str {
+        match self {
+            Self::Starting => "Clipper — Kayıt motoru başlatılıyor…",
+            Self::Active => "Clipper — Döngüsel kayıt aktif (Tampon çalışıyor)",
+            Self::Paused => "Clipper — Kayıt duraklatıldı (0% kaynak)",
+            Self::Error => "Clipper — Kayıt motoru hatası (Arayüzü kontrol et)",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppSnapshot {
+    pub recording_status: RecordingStatus,
+    pub settings: AppSettings,
+    pub settings_file: String,
+    pub hotkey_registered: bool,
+    pub is_saving_clip: bool,
+    pub clips_dir_exists: bool,
+    pub ffmpeg_status: FfmpegStatus,
+    pub encoder_report: EncoderReport,
+    pub recorder: RecorderSnapshot,
+    pub app_version: String,
+    pub platform: String,
+    pub phase: u8,
+    pub tray_active: bool,
+    pub started_at_unix_secs: u64,
+}
+
+struct RecorderRuntimeState {
+    capture_backend: Option<CaptureBackend>,
+    audio_mode_label: String,
+    segment_count: usize,
+    completed_segment_count: usize,
+    buffer_bytes: u64,
+    is_ffmpeg_running: bool,
+    ffmpeg_pid: Option<u32>,
+    last_error: Option<String>,
+    audio_availability: AudioAvailability,
+}
+
+impl Default for RecorderRuntimeState {
+    fn default() -> Self {
+        Self {
+            capture_backend: None,
+            audio_mode_label: "Hazırlanıyor…".to_string(),
+            segment_count: 0,
+            completed_segment_count: 0,
+            buffer_bytes: 0,
+            is_ffmpeg_running: false,
+            ffmpeg_pid: None,
+            last_error: None,
+            audio_availability: AudioAvailability::default(),
+        }
+    }
+}
+
+struct InnerState {
+    recording_status: RecordingStatus,
+    settings: AppSettings,
+    settings_file: PathBuf,
+    ffmpeg_status: FfmpegStatus,
+    encoder_report: EncoderReport,
+    recorder: RecorderRuntimeState,
+}
+
+pub struct AppState {
+    inner: Mutex<InnerState>,
+    is_quitting: AtomicBool,
+    tray_active: AtomicBool,
+    hotkey_registered: AtomicBool,
+    pub is_saving_clip: AtomicBool,
+    started_at_unix_secs: u64,
+}
+
+impl AppState {
+    pub fn initialize(settings_file: PathBuf, initial_settings: AppSettings) -> Self {
+        let started_at_unix_secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+
+        let ffmpeg_status = ffmpeg::verify_ffmpeg();
+
+        Self {
+            inner: Mutex::new(InnerState {
+                recording_status: RecordingStatus::Paused,
+                settings: initial_settings,
+                settings_file,
+                ffmpeg_status,
+                encoder_report: EncoderReport::default(),
+                recorder: RecorderRuntimeState::default(),
+            }),
+            is_quitting: AtomicBool::new(false),
+            tray_active: AtomicBool::new(false),
+            hotkey_registered: AtomicBool::new(false),
+            is_saving_clip: AtomicBool::new(false),
+            started_at_unix_secs,
+        }
+    }
+
+    pub fn mark_quitting(&self) {
+        self.is_quitting.store(true, Ordering::SeqCst);
+    }
+
+    pub fn is_quitting(&self) -> bool {
+        self.is_quitting.load(Ordering::SeqCst)
+    }
+
+    pub fn set_tray_active(&self, active: bool) {
+        self.tray_active.store(active, Ordering::SeqCst);
+    }
+
+    pub fn set_hotkey_registered(&self, registered: bool) {
+        self.hotkey_registered.store(registered, Ordering::SeqCst);
+    }
+
+    pub fn should_minimize_to_tray(&self) -> bool {
+        self.inner
+            .lock()
+            .map(|guard| guard.settings.minimize_to_tray)
+            .unwrap_or(true)
+    }
+
+    pub fn current_status(&self) -> RecordingStatus {
+        self.inner
+            .lock()
+            .map(|guard| guard.recording_status)
+            .unwrap_or(RecordingStatus::Paused)
+    }
+
+    pub fn current_settings(&self) -> AppSettings {
+        self.inner
+            .lock()
+            .map(|guard| guard.settings.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn ffmpeg_binary_path(&self) -> Option<PathBuf> {
+        self.inner
+            .lock()
+            .ok()
+            .and_then(|guard| guard.ffmpeg_status.binary_path())
+    }
+
+    pub fn set_ffmpeg_status(&self, status: FfmpegStatus) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.ffmpeg_status = status;
+        }
+    }
+
+    pub fn set_encoder_report(&self, report: EncoderReport) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.encoder_report = report;
+        }
+    }
+
+    pub fn set_audio_availability(&self, availability: AudioAvailability) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.recorder.audio_availability = availability;
+        }
+    }
+
+    pub fn set_recording_status(
+        &self,
+        status: RecordingStatus,
+    ) -> Result<(RecordingStatus, AppSettings), AppError> {
+        let mut guard = self.inner.lock().map_err(|_| AppError::StatePoisoned)?;
+        guard.recording_status = status;
+        Ok((guard.recording_status, guard.settings.clone()))
+    }
+
+    pub fn capture_launch_params(&self) -> Result<(PathBuf, EncoderKind, AppSettings), String> {
+        let guard = self
+            .inner
+            .lock()
+            .map_err(|_| "Uygulama durumu kilitlenemedi.".to_string())?;
+        let ffmpeg_path = guard
+            .ffmpeg_status
+            .binary_path()
+            .ok_or_else(|| "Gömülü FFmpeg sidecar bulunamadı.".to_string())?;
+        let encoder_kind = guard
+            .encoder_report
+            .active_kind()
+            .ok_or_else(|| "Kullanılabilir H.264 kodlayıcı bulunamadı.".to_string())?;
+        Ok((ffmpeg_path, encoder_kind, guard.settings.clone()))
+    }
+
+    pub fn update_buffer_usage(&self, segment_count: usize, completed_count: usize, buffer_bytes: u64) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.recorder.segment_count = segment_count;
+            guard.recorder.completed_segment_count = completed_count;
+            guard.recorder.buffer_bytes = buffer_bytes;
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_recorder_metrics(
+        &self,
+        segment_count: usize,
+        completed_count: usize,
+        buffer_bytes: u64,
+        capture_backend: Option<CaptureBackend>,
+        audio_mode_label: Option<String>,
+        is_ffmpeg_running: bool,
+        ffmpeg_pid: Option<u32>,
+        last_error: Option<String>,
+    ) -> Result<(), AppError> {
+        let mut guard = self.inner.lock().map_err(|_| AppError::StatePoisoned)?;
+        guard.recorder.segment_count = segment_count;
+        guard.recorder.completed_segment_count = completed_count;
+        guard.recorder.buffer_bytes = buffer_bytes;
+        if let Some(backend) = capture_backend {
+            guard.recorder.capture_backend = Some(backend);
+        }
+        if let Some(label) = audio_mode_label {
+            guard.recorder.audio_mode_label = label;
+        }
+        guard.recorder.is_ffmpeg_running = is_ffmpeg_running;
+        guard.recorder.ffmpeg_pid = ffmpeg_pid;
+        guard.recorder.last_error = last_error;
+        Ok(())
+    }
+
+    pub fn apply_settings_patch(
+        &self,
+        patch: SettingsPatch,
+        fallback_clips_dir: &std::path::Path,
+    ) -> Result<(RecordingStatus, AppSettings), AppError> {
+        let mut guard = self.inner.lock().map_err(|_| AppError::StatePoisoned)?;
+        let mut next = guard.settings.clone();
+
+        if let Some(value) = patch.minimize_to_tray {
+            next.minimize_to_tray = value;
+        }
+        if let Some(value) = patch.show_tray_status_badge {
+            next.show_tray_status_badge = value;
+        }
+        if let Some(secs) = patch.clip_duration_secs {
+            next.clip_duration_secs = secs;
+        }
+        if let Some(fps) = patch.fps {
+            next.fps = fps;
+        }
+        if let Some(hotkey) = patch.hotkey {
+            next.hotkey = hotkey;
+        }
+        if let Some(value) = patch.mic_enabled {
+            next.mic_enabled = value;
+        }
+        if let Some(value) = patch.system_audio_enabled {
+            next.system_audio_enabled = value;
+        }
+        if let Some(clips_dir) = patch.clips_dir {
+            next.clips_dir = clips_dir;
+        }
+        if let Some(sound) = patch.sound_enabled {
+            next.sound_enabled = sound;
+        }
+        if let Some(autostart) = patch.autostart_enabled {
+            next.autostart_enabled = autostart;
+        }
+
+        let normalized = settings::normalize_settings(next, fallback_clips_dir);
+        settings::save_settings(&guard.settings_file, &normalized).map_err(AppError::Settings)?;
+        guard.settings = normalized.clone();
+        Ok((guard.recording_status, normalized))
+    }
+
+    pub fn snapshot(&self, app: &AppHandle) -> Result<AppSnapshot, AppError> {
+        let guard = self.inner.lock().map_err(|_| AppError::StatePoisoned)?;
+        let clips_path = PathBuf::from(&guard.settings.clips_dir);
+        let clips_dir_exists = clips_path.exists();
+        let buffer_dir = recorder::resolve_temp_buffer_dir(app);
+        let max_segments = recorder::max_completed_segments_for(guard.settings.clip_duration_secs);
+
+        let recorder_snapshot = RecorderSnapshot {
+            capture_backend: guard.recorder.capture_backend,
+            capture_backend_label: guard
+                .recorder
+                .capture_backend
+                .map(|b| b.display_label().to_string()),
+            audio_mode_label: guard.recorder.audio_mode_label.clone(),
+            temp_buffer_dir: buffer_dir.to_string_lossy().into_owned(),
+            segment_duration_secs: SEGMENT_DURATION_SECS,
+            max_segments,
+            segment_count: guard.recorder.segment_count,
+            completed_segment_count: guard.recorder.completed_segment_count,
+            buffer_bytes: guard.recorder.buffer_bytes,
+            is_ffmpeg_running: guard.recorder.is_ffmpeg_running,
+            ffmpeg_pid: guard.recorder.ffmpeg_pid,
+            last_error: guard.recorder.last_error.clone(),
+            audio_availability: guard.recorder.audio_availability.clone(),
+        };
+
+        Ok(AppSnapshot {
+            recording_status: guard.recording_status,
+            settings: guard.settings.clone(),
+            settings_file: guard.settings_file.to_string_lossy().into_owned(),
+            hotkey_registered: self.hotkey_registered.load(Ordering::SeqCst),
+            is_saving_clip: self.is_saving_clip.load(Ordering::SeqCst),
+            clips_dir_exists,
+            ffmpeg_status: guard.ffmpeg_status.clone(),
+            encoder_report: guard.encoder_report.clone(),
+            recorder: recorder_snapshot,
+            app_version: app.package_info().version.to_string(),
+            platform: format!("{} ({})", std::env::consts::OS, std::env::consts::ARCH),
+            phase: CURRENT_PHASE,
+            tray_active: self.tray_active.load(Ordering::SeqCst),
+            started_at_unix_secs: self.started_at_unix_secs,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recording_status_updates_turkish_tray_labels() {
+        assert_eq!(RecordingStatus::Active.tray_menu_label(), "Kaydı Duraklat");
+        assert_eq!(RecordingStatus::Starting.tray_menu_label(), "Kaydı Duraklat");
+        assert_eq!(RecordingStatus::Paused.tray_menu_label(), "Kayda Devam Et");
+        assert_eq!(RecordingStatus::Error.tray_menu_label(), "Kayda Devam Et");
+    }
+
+    #[test]
+    fn app_state_persists_settings_patch_and_detects_restart_flag() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("clipper_state_test_{nonce}"));
+        let settings_file = dir.join("settings.json");
+        let fallback = dir.join("Clips");
+
+        let state = AppState::initialize(
+            settings_file.clone(),
+            settings::load_settings(&settings_file, &fallback),
+        );
+        assert!(state.should_minimize_to_tray());
+
+        let tray_only = SettingsPatch {
+            minimize_to_tray: Some(false),
+            ..Default::default()
+        };
+        assert!(!tray_only.requires_recorder_restart());
+
+        let capture_change = SettingsPatch {
+            clip_duration_secs: Some(61),
+            fps: Some(60),
+            mic_enabled: Some(false),
+            ..Default::default()
+        };
+        assert!(capture_change.requires_recorder_restart());
+
+        let (_status, updated) = state.apply_settings_patch(capture_change, &fallback).unwrap();
+        assert_eq!(updated.clip_duration_secs, 60);
+        assert_eq!(updated.fps, 60);
+        assert!(!updated.mic_enabled);
+        assert!(settings_file.exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

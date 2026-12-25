@@ -1,0 +1,250 @@
+use std::path::PathBuf;
+
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_autostart::ManagerExt;
+use tauri_plugin_dialog::DialogExt;
+
+use crate::audio;
+use crate::clipper::{self, ClipSavePayload};
+use crate::encoder::{self, EncoderReport};
+use crate::error::AppError;
+use crate::ffmpeg;
+use crate::hotkey;
+use crate::library::{self, ClipItem, CLIPS_CHANGED_EVENT};
+use crate::recorder;
+use crate::settings::{self, SettingsPatch};
+use crate::state::{AppSnapshot, AppState, RecordingStatus, APP_STATE_CHANGED_EVENT};
+use crate::tray;
+use crate::window;
+
+#[tauri::command]
+pub fn get_app_snapshot(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<AppSnapshot, AppError> {
+    state.snapshot(&app)
+}
+
+#[tauri::command]
+pub async fn set_recording_status(
+    app: AppHandle,
+    status: RecordingStatus,
+) -> Result<AppSnapshot, AppError> {
+    match status {
+        RecordingStatus::Active | RecordingStatus::Starting => {
+            if let Err(err) = recorder::start_recording(&app).await {
+                return Err(AppError::Recorder(err));
+            }
+        }
+        RecordingStatus::Paused | RecordingStatus::Error => {
+            recorder::pause_recording(&app, false).await;
+        }
+    }
+    app.state::<AppState>().snapshot(&app)
+}
+
+#[tauri::command]
+pub async fn toggle_recording_status(app: AppHandle) -> Result<AppSnapshot, AppError> {
+    if let Err(err) = recorder::toggle_recording(&app).await {
+        return Err(AppError::Recorder(err));
+    }
+    app.state::<AppState>().snapshot(&app)
+}
+
+#[tauri::command]
+pub async fn update_settings(
+    app: AppHandle,
+    patch: SettingsPatch,
+) -> Result<AppSnapshot, AppError> {
+    let needs_restart = patch.requires_recorder_restart();
+    let new_hotkey = patch.hotkey.clone();
+    let new_clips_dir = patch.clips_dir.clone();
+    let new_autostart = patch.autostart_enabled;
+
+    if let Some(enabled) = new_autostart {
+        let autolaunch = app.autolaunch();
+        let res = if enabled {
+            autolaunch.enable()
+        } else {
+            autolaunch.disable()
+        };
+        if let Err(err) = res {
+            return Err(AppError::Settings(format!(
+                "Otomatik başlatma güncellenemedi: {err}"
+            )));
+        }
+    }
+
+    if let Some(ref spec) = new_hotkey {
+        let applied = hotkey::apply_hotkey(&app, spec).map_err(AppError::Hotkey)?;
+        app.state::<AppState>().set_hotkey_registered(true);
+        let _ = applied;
+    }
+
+    let fallback = settings::default_clips_dir(&app);
+    let (status, updated) = app
+        .state::<AppState>()
+        .apply_settings_patch(patch, &fallback)?;
+
+    if new_clips_dir.is_some() {
+        let path = PathBuf::from(&updated.clips_dir);
+        let _ = std::fs::create_dir_all(&path);
+        settings::grant_clips_dir_asset_scope(&app, &path);
+        let _ = app.emit(CLIPS_CHANGED_EVENT, ());
+    }
+
+    tray::sync_tray(&app, status, updated.show_tray_status_badge);
+
+    if needs_restart {
+        if let Err(err) = recorder::restart_if_running(&app).await {
+            return Err(AppError::Recorder(err));
+        }
+    }
+
+    let snapshot = app.state::<AppState>().snapshot(&app)?;
+    let _ = app.emit(APP_STATE_CHANGED_EVENT, &snapshot);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub async fn reprobe_encoders(app: AppHandle) -> Result<AppSnapshot, AppError> {
+    let state = app.state::<AppState>();
+    let ffmpeg_status = tokio::task::spawn_blocking(ffmpeg::verify_ffmpeg)
+        .await
+        .map_err(|err| AppError::Recorder(err.to_string()))?;
+    state.set_ffmpeg_status(ffmpeg_status.clone());
+
+    let report = match ffmpeg_status.binary_path() {
+        Some(path) => tokio::task::spawn_blocking(move || encoder::detect_best_encoder(&path))
+            .await
+            .map_err(|err| AppError::Recorder(err.to_string()))?,
+        None => EncoderReport::unavailable("FFmpeg sidecar bulunamadı.".to_string()),
+    };
+    state.set_encoder_report(report);
+
+    let audio_avail = tokio::task::spawn_blocking(audio::probe_audio_devices)
+        .await
+        .unwrap_or_default();
+    state.set_audio_availability(audio_avail);
+
+    let snapshot = state.snapshot(&app)?;
+    let _ = app.emit(APP_STATE_CHANGED_EVENT, &snapshot);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub async fn save_clip_now(app: AppHandle) -> Result<ClipSavePayload, AppError> {
+    clipper::save_instant_clip(&app)
+        .await
+        .map_err(AppError::Clip)
+}
+
+#[tauri::command]
+pub async fn list_clips(app: AppHandle) -> Result<Vec<ClipItem>, AppError> {
+    let state = app.state::<AppState>();
+    let ffmpeg_path = state.ffmpeg_binary_path();
+    let clips_dir = PathBuf::from(state.current_settings().clips_dir);
+    settings::grant_clips_dir_asset_scope(&app, &clips_dir);
+
+    let items = tokio::task::spawn_blocking(move || {
+        library::list_clips(ffmpeg_path.as_deref(), &clips_dir)
+    })
+    .await
+    .map_err(|err| AppError::Clip(err.to_string()))?;
+
+    Ok(items)
+}
+
+#[tauri::command]
+pub async fn delete_clip(app: AppHandle, path: String) -> Result<(), AppError> {
+    let clips_dir = PathBuf::from(app.state::<AppState>().current_settings().clips_dir);
+    let target = PathBuf::from(path);
+    tokio::task::spawn_blocking(move || library::delete_clip(&clips_dir, &target))
+        .await
+        .map_err(|err| AppError::Clip(err.to_string()))?
+        .map_err(AppError::Clip)?;
+
+    let _ = app.emit(CLIPS_CHANGED_EVENT, ());
+    Ok(())
+}
+
+#[tauri::command]
+pub fn reveal_clip_in_folder(app: AppHandle, path: String) -> Result<(), AppError> {
+    let clips_dir = PathBuf::from(app.state::<AppState>().current_settings().clips_dir);
+    let canonical =
+        library::ensure_path_within_dir(&clips_dir, &PathBuf::from(path)).map_err(AppError::Clip)?;
+    library::reveal_in_explorer(&canonical).map_err(AppError::Clip)
+}
+
+#[tauri::command]
+pub fn open_clips_folder(app: AppHandle) -> Result<(), AppError> {
+    let clips_dir = PathBuf::from(app.state::<AppState>().current_settings().clips_dir);
+    std::fs::create_dir_all(&clips_dir)
+        .map_err(|err| AppError::Clip(format!("Klip klasörü oluşturulamadı: {err}")))?;
+    library::reveal_in_explorer(&clips_dir).map_err(AppError::Clip)
+}
+
+#[tauri::command]
+pub async fn pick_clips_directory(app: AppHandle) -> Result<Option<String>, AppError> {
+    let current = PathBuf::from(app.state::<AppState>().current_settings().clips_dir);
+    let app_for_dialog = app.clone();
+    let picked = tokio::task::spawn_blocking(move || {
+        let mut builder = app_for_dialog.dialog().file().set_title("Klip Kayıt Klasörünü Seç");
+        if current.is_dir() {
+            builder = builder.set_directory(current);
+        }
+        builder.blocking_pick_folder()
+    })
+    .await
+    .map_err(|err| AppError::Settings(err.to_string()))?;
+
+    Ok(picked.map(|folder| folder.to_string()))
+}
+
+#[tauri::command]
+pub async fn trim_clip(
+    app: AppHandle,
+    source_path: String,
+    start_secs: f64,
+    end_secs: f64,
+    overwrite: bool,
+) -> Result<ClipItem, AppError> {
+    let state = app.state::<AppState>();
+    let ffmpeg_path = state
+        .ffmpeg_binary_path()
+        .ok_or_else(|| AppError::Clip("Gömülü FFmpeg sidecar bulunamadı.".to_string()))?;
+    let clips_dir = PathBuf::from(state.current_settings().clips_dir);
+    let source = PathBuf::from(source_path);
+
+    let trimmed = tokio::task::spawn_blocking(move || {
+        library::trim_clip(&ffmpeg_path, &clips_dir, &source, start_secs, end_secs, overwrite)
+    })
+    .await
+    .map_err(|err| AppError::Clip(err.to_string()))?
+    .map_err(AppError::Clip)?;
+
+    let _ = app.emit(CLIPS_CHANGED_EVENT, ());
+    Ok(trimmed)
+}
+
+#[tauri::command]
+pub fn suspend_hotkey(app: AppHandle) {
+    hotkey::suspend_hotkey(&app);
+}
+
+#[tauri::command]
+pub fn resume_hotkey(app: AppHandle) -> Result<(), AppError> {
+    hotkey::resume_hotkey(&app).map_err(AppError::Hotkey)
+}
+
+#[tauri::command]
+pub fn hide_to_tray(app: AppHandle) -> Result<(), AppError> {
+    window::hide_main_window(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn quit_app(app: AppHandle, state: State<'_, AppState>) -> Result<(), AppError> {
+    window::request_quit(&app, &state);
+    Ok(())
+}

@@ -1,0 +1,339 @@
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::Ordering;
+
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager};
+use tauri_plugin_notification::NotificationExt;
+
+use crate::ffmpeg::configure_background_command;
+use crate::library::{self, ClipItem, CLIPS_CHANGED_EVENT};
+use crate::recorder::{self, RecorderManager};
+use crate::settings::SEGMENT_DURATION_SECS;
+use crate::sound;
+use crate::state::AppState;
+
+pub const CLIP_SAVED_EVENT: &str = "clip-saved";
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClipSavePayload {
+    pub clip: ClipItem,
+    pub segments_used: usize,
+    pub elapsed_ms: u64,
+}
+
+/// Returns the completed `.ts` segments ready to be concatenated, strictly skipping
+/// the active (currently written) final segment when FFmpeg is running.
+pub fn select_completed_segments(
+    mut segments: Vec<(PathBuf, u64)>,
+    skip_active_last: bool,
+    max_completed: usize,
+) -> Vec<PathBuf> {
+    if skip_active_last && !segments.is_empty() {
+        segments.pop();
+    }
+
+    let completed: Vec<PathBuf> = segments
+        .into_iter()
+        .filter(|(_, size)| *size > 0)
+        .map(|(path, _)| path)
+        .collect();
+
+    if max_completed == 0 || completed.len() <= max_completed {
+        completed
+    } else {
+        completed[completed.len() - max_completed..].to_vec()
+    }
+}
+
+/// Escapes file paths for FFmpeg's `concat` demuxer list file.
+pub fn build_concat_list_content(segments: &[PathBuf]) -> String {
+    let mut out = String::new();
+    for path in segments {
+        let normalized = path.to_string_lossy().replace('\\', "/");
+        let escaped = normalized.replace('\'', "'\\''");
+        out.push_str("file '");
+        out.push_str(&escaped);
+        out.push_str("'\n");
+    }
+    out
+}
+
+#[cfg(windows)]
+fn local_timestamp_stamp() -> String {
+    use windows::Win32::System::SystemInformation::GetLocalTime;
+    let st = unsafe { GetLocalTime() };
+    format!(
+        "{:04}-{:02}-{:02}_{:02}-{:02}-{:02}",
+        st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond
+    )
+}
+
+#[cfg(not(windows))]
+fn local_timestamp_stamp() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    format!("{secs}")
+}
+
+pub fn generate_unique_clip_path(clips_dir: &Path) -> PathBuf {
+    let stamp = local_timestamp_stamp();
+    let base = clips_dir.join(format!("Clip_{stamp}.mp4"));
+    if !base.exists() {
+        return base;
+    }
+    for idx in 2..=999 {
+        let candidate = clips_dir.join(format!("Clip_{stamp}_{idx}.mp4"));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    clips_dir.join(format!("Clip_{stamp}_extra.mp4"))
+}
+
+fn run_concat_ffmpeg(
+    ffmpeg_path: &Path,
+    segments: &[PathBuf],
+    temp_dir: &Path,
+    final_output: &Path,
+) -> Result<(), String> {
+    let list_path = temp_dir.join(format!("concat_{}.txt", std::process::id()));
+    let list_content = build_concat_list_content(segments);
+    std::fs::write(&list_path, list_content)
+        .map_err(|err| format!("Concat listesi yazılamadı: {err}"))?;
+
+    let part_output = final_output.with_extension("part.mp4");
+    let mut cmd = Command::new(ffmpeg_path);
+    cmd.args([
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-f",
+        "concat",
+        "-safe",
+        "0",
+        "-i",
+    ])
+    .arg(&list_path)
+    .args(["-c", "copy", "-movflags", "+faststart"])
+    .arg(&part_output)
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::piped());
+    configure_background_command(&mut cmd);
+
+    let output = cmd.output();
+    let _ = std::fs::remove_file(&list_path);
+
+    let output = output.map_err(|err| {
+        let _ = std::fs::remove_file(&part_output);
+        format!("FFmpeg birleştirme çalıştırılamadı: {err}")
+    })?;
+
+    if !output.status.success() {
+        let _ = std::fs::remove_file(&part_output);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let detail = stderr.trim();
+        return Err(if detail.is_empty() {
+            format!("FFmpeg birleştirme hatası: {}", output.status)
+        } else {
+            format!("FFmpeg birleştirme hatası: {detail}")
+        });
+    }
+
+    std::fs::rename(&part_output, final_output).map_err(|err| {
+        let _ = std::fs::remove_file(&part_output);
+        format!("Klip dosyası son konuma taşınamadı: {err}")
+    })?;
+
+    Ok(())
+}
+
+/// Concatenates completed ring-buffer segments losslessly (`-c copy`) into an MP4 clip,
+/// generates its thumbnail, plays a subtle chime, and sends a Windows toast notification.
+pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, String> {
+    let state = app.state::<AppState>();
+    if state
+        .is_saving_clip
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Err("Şu anda başka bir klip kaydediliyor, lütfen kısa süre bekleyin.".to_string());
+    }
+
+    struct SavingGuard<'a>(&'a AppState);
+    impl Drop for SavingGuard<'_> {
+        fn drop(&mut self) {
+            self.0.is_saving_clip.store(false, Ordering::SeqCst);
+        }
+    }
+    let _guard = SavingGuard(&state);
+
+    let ffmpeg_path = state
+        .ffmpeg_binary_path()
+        .ok_or_else(|| "Gömülü FFmpeg sidecar bulunamadı.".to_string())?;
+    let settings = state.current_settings();
+    let clips_dir = PathBuf::from(&settings.clips_dir);
+    let buffer_dir = app.state::<RecorderManager>().temp_buffer_dir().to_path_buf();
+    let is_recording = app.state::<RecorderManager>().is_running();
+    let max_completed = (settings.clip_duration_secs / SEGMENT_DURATION_SECS).max(1) as usize;
+    let started = std::time::Instant::now();
+
+    let (clip_item, segments_used) = tokio::task::spawn_blocking(move || {
+        std::fs::create_dir_all(&clips_dir)
+            .map_err(|err| format!("Klip klasörü oluşturulamadı: {err}"))?;
+
+        let raw_segments = recorder::list_segments_sorted(&buffer_dir);
+        let selected = select_completed_segments(raw_segments, is_recording, max_completed);
+        if selected.is_empty() {
+            return Err(
+                "Henüz tamamlanmış kayıt segmenti yok. Birkaç saniye bekleyip tekrar deneyin."
+                    .to_string(),
+            );
+        }
+
+        let output_path = generate_unique_clip_path(&clips_dir);
+        run_concat_ffmpeg(&ffmpeg_path, &selected, &buffer_dir, &output_path)?;
+
+        let item = library::build_clip_item(&ffmpeg_path, &clips_dir, &output_path, true)?;
+        Ok::<(ClipItem, usize), String>((item, selected.len()))
+    })
+    .await
+    .map_err(|err| format!("Klip kayıt görevi hatası: {err}"))??;
+
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    let payload = ClipSavePayload {
+        clip: clip_item.clone(),
+        segments_used,
+        elapsed_ms,
+    };
+
+    if settings.sound_enabled {
+        sound::play_clip_saved_chime();
+    }
+
+    let body = format!(
+        "{} ({:.0} sn) kaydedildi.",
+        clip_item.file_name,
+        clip_item.duration_secs.round()
+    );
+    let _ = app
+        .notification()
+        .builder()
+        .title("Clipper — Klip Kaydedildi")
+        .body(body)
+        .show();
+
+    let _ = app.emit(CLIP_SAVED_EVENT, &payload);
+    let _ = app.emit(CLIPS_CHANGED_EVENT, ());
+
+    Ok(payload)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn skips_active_trailing_segment_and_zero_byte_files() {
+        let segs = vec![
+            (PathBuf::from("seg_000000.ts"), 1024),
+            (PathBuf::from("seg_000001.ts"), 2048),
+            (PathBuf::from("seg_000002.ts"), 3072),
+            (PathBuf::from("seg_000003.ts"), 0),
+            (PathBuf::from("seg_000004.ts"), 512), // active incomplete
+        ];
+        let picked = select_completed_segments(segs.clone(), true, 2);
+        assert_eq!(
+            picked,
+            vec![PathBuf::from("seg_000001.ts"), PathBuf::from("seg_000002.ts")]
+        );
+
+        let paused_picked = select_completed_segments(segs, false, 15);
+        assert_eq!(paused_picked.len(), 4);
+        assert_eq!(paused_picked.last().unwrap(), &PathBuf::from("seg_000004.ts"));
+    }
+
+    #[test]
+    fn formats_concat_list_with_escaped_apostrophes() {
+        let list = build_concat_list_content(&[
+            PathBuf::from("C:\\Users\\O'Brien\\seg_000001.ts"),
+        ]);
+        assert_eq!(list, "file 'C:/Users/O'\\''Brien/seg_000001.ts'\n");
+    }
+
+    #[test]
+    fn concats_real_ts_segments_losslessly_into_faststart_mp4() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("clipper_concat_test_{nonce}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ffmpeg_path = crate::ffmpeg::verify_ffmpeg()
+            .binary_path()
+            .expect("sidecar FFmpeg required");
+
+        // Create two tiny valid 1s MPEG-TS segments via lavfi
+        for idx in 0..2 {
+            let seg = dir.join(format!("seg_{idx:06}.ts"));
+            let status = Command::new(&ffmpeg_path)
+                .args([
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-y",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "color=c=navy:s=320x180:r=30:d=1",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "anullsrc=r=48000:cl=stereo",
+                    "-t",
+                    "1",
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "ultrafast",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-c:a",
+                    "aac",
+                    "-f",
+                    "mpegts",
+                ])
+                .arg(&seg)
+                .status()
+                .unwrap();
+            assert!(status.success());
+        }
+
+        let out_mp4 = dir.join("Clip_Test.mp4");
+        let segs = vec![dir.join("seg_000000.ts"), dir.join("seg_000001.ts")];
+        run_concat_ffmpeg(&ffmpeg_path, &segs, &dir, &out_mp4).unwrap();
+        assert!(out_mp4.is_file());
+
+        let item = library::build_clip_item(&ffmpeg_path, &dir, &out_mp4, true).unwrap();
+        assert!(item.duration_secs >= 1.8 && item.duration_secs <= 2.3);
+        assert_eq!(item.width, Some(320));
+        assert_eq!(item.height, Some(180));
+        assert!(item.thumbnail_path.is_some());
+
+        let thumb = PathBuf::from(item.thumbnail_path.unwrap());
+        assert!(thumb.is_file());
+
+        // Test lossless trim (-c copy)
+        let trimmed = library::trim_clip(&ffmpeg_path, &dir, &out_mp4, 0.0, 1.0, false).unwrap();
+        assert!(PathBuf::from(&trimmed.path).is_file());
+        assert!(trimmed.duration_secs >= 0.7 && trimmed.duration_secs <= 1.6);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

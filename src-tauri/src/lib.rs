@@ -1,0 +1,165 @@
+mod audio;
+mod clipper;
+mod commands;
+mod encoder;
+mod error;
+mod ffmpeg;
+mod hotkey;
+mod library;
+mod recorder;
+mod settings;
+mod sound;
+mod state;
+mod tray;
+mod window;
+
+use std::path::PathBuf;
+
+use tauri::{Emitter, Manager, RunEvent, WindowEvent};
+use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+use tauri_plugin_global_shortcut::ShortcutState;
+
+use encoder::EncoderReport;
+use hotkey::HotkeyManager;
+use recorder::RecorderManager;
+use state::{AppState, APP_STATE_CHANGED_EVENT, WINDOW_HIDDEN_TO_TRAY_EVENT};
+
+fn bootstrap_capture_engine(app: tauri::AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let state = app.state::<AppState>();
+
+        let audio_avail = tokio::task::spawn_blocking(audio::probe_audio_devices)
+            .await
+            .unwrap_or_default();
+        state.set_audio_availability(audio_avail);
+
+        let ffmpeg_path = state.ffmpeg_binary_path();
+        let report = match ffmpeg_path {
+            Some(path) => tokio::task::spawn_blocking(move || encoder::detect_best_encoder(&path))
+                .await
+                .unwrap_or_else(|err| EncoderReport::unavailable(err.to_string())),
+            None => EncoderReport::unavailable("FFmpeg sidecar bulunamadı.".to_string()),
+        };
+
+        let can_record = report.active.is_some();
+        state.set_encoder_report(report);
+
+        if let Ok(snapshot) = state.snapshot(&app) {
+            let _ = app.emit(APP_STATE_CHANGED_EVENT, snapshot);
+        }
+
+        if can_record && !state.is_quitting() {
+            let _ = recorder::start_recording(&app).await;
+        }
+    });
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            window::show_main_window(app);
+        }))
+        .plugin(tauri_plugin_autostart::init(
+            MacosLauncher::LaunchAgent,
+            Some(vec!["--minimized"]),
+        ))
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _shortcut, event| {
+                    if event.state == ShortcutState::Pressed {
+                        let handle = app.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let _ = clipper::save_instant_clip(&handle).await;
+                        });
+                    }
+                })
+                .build(),
+        )
+        .manage(HotkeyManager::default())
+        .setup(|app| {
+            let settings_file = settings::settings_file_path(app.handle());
+            let fallback_clips = settings::default_clips_dir(app.handle());
+            let initial_settings = settings::load_settings(&settings_file, &fallback_clips);
+
+            // Persist defaults immediately if settings.json does not exist yet.
+            if !settings_file.exists() {
+                let _ = settings::save_settings(&settings_file, &initial_settings);
+            }
+
+            let clips_dir = PathBuf::from(&initial_settings.clips_dir);
+            let _ = std::fs::create_dir_all(&clips_dir);
+            settings::grant_clips_dir_asset_scope(app.handle(), &clips_dir);
+
+            // Reconcile OS autostart registry entry with persisted settings.json.
+            if initial_settings.autostart_enabled {
+                let _ = app.autolaunch().enable();
+            } else if app.autolaunch().is_enabled().unwrap_or(false) {
+                let _ = app.autolaunch().disable();
+            }
+
+            let initial_hotkey = initial_settings.hotkey.clone();
+            let app_state = AppState::initialize(settings_file, initial_settings);
+            app.manage(app_state);
+
+            let buffer_dir = recorder::resolve_temp_buffer_dir(app.handle());
+            app.manage(RecorderManager::new(buffer_dir));
+
+            tray::setup_tray(app.handle())?;
+
+            let registered = hotkey::apply_hotkey(app.handle(), &initial_hotkey).is_ok();
+            app.state::<AppState>().set_hotkey_registered(registered);
+
+            // Start silently in the system tray when launched via OS autostart (--minimized).
+            let launched_minimized = std::env::args().any(|arg| arg == "--minimized");
+            if !launched_minimized {
+                window::show_main_window(app.handle());
+            }
+
+            bootstrap_capture_engine(app.handle().clone());
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let state = window.state::<AppState>();
+                if !state.is_quitting() && state.should_minimize_to_tray() {
+                    api.prevent_close();
+                    let _ = window.hide();
+                    let _ = window.emit(WINDOW_HIDDEN_TO_TRAY_EVENT, ());
+                } else {
+                    state.mark_quitting();
+                }
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::get_app_snapshot,
+            commands::set_recording_status,
+            commands::toggle_recording_status,
+            commands::update_settings,
+            commands::reprobe_encoders,
+            commands::save_clip_now,
+            commands::list_clips,
+            commands::delete_clip,
+            commands::reveal_clip_in_folder,
+            commands::open_clips_folder,
+            commands::pick_clips_directory,
+            commands::trim_clip,
+            commands::suspend_hotkey,
+            commands::resume_hotkey,
+            commands::hide_to_tray,
+            commands::quit_app,
+        ])
+        .build(tauri::generate_context!())
+        .expect("error while building Clipper Tauri application");
+
+    app.run(|app_handle, event| {
+        if let RunEvent::Exit = event {
+            hotkey::unregister_all(app_handle);
+            if let Some(recorder) = app_handle.try_state::<RecorderManager>() {
+                recorder.shutdown_blocking(true);
+            }
+        }
+    });
+}

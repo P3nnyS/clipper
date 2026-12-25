@@ -1,0 +1,302 @@
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import type {
+  AppSnapshot,
+  ClipItem,
+  ClipSavePayload,
+  RecorderMetricsEvent,
+  RecordingStatus,
+  SettingsPatch,
+} from "../types/app";
+
+export const APP_STATE_CHANGED_EVENT = "app-state-changed";
+export const RECORDER_METRICS_EVENT = "recorder-metrics";
+export const CLIPS_CHANGED_EVENT = "clips-changed";
+export const CLIP_SAVED_EVENT = "clip-saved";
+
+export function isTauriRuntime(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+export function toAssetUrl(filePath: string): string {
+  if (!isTauriRuntime()) {
+    return "";
+  }
+  return convertFileSrc(filePath);
+}
+
+const BROWSER_PREVIEW_SNAPSHOT: AppSnapshot = {
+  recordingStatus: "paused",
+  settings: {
+    clipDurationSecs: 30,
+    fps: 30,
+    hotkey: "Ctrl+Shift+F10",
+    micEnabled: true,
+    systemAudioEnabled: true,
+    clipsDir: "Videolar\\Clipper",
+    minimizeToTray: true,
+    showTrayStatusBadge: true,
+    soundEnabled: true,
+    autostartEnabled: false,
+  },
+  settingsFile: "AppData\\Roaming\\com.clipper.desktop\\settings.json",
+  hotkeyRegistered: false,
+  isSavingClip: false,
+  clipsDirExists: false,
+  ffmpegStatus: {
+    kind: "missing",
+    reason: "Tarayıcı önizleme modunda yerel sidecar çalıştırılamaz.",
+  },
+  encoderReport: {
+    state: "detecting",
+    active: null,
+    probes: [],
+  },
+  recorder: {
+    captureBackend: null,
+    captureBackendLabel: null,
+    audioModeLabel: "Önizleme",
+    tempBufferDir: "AppData\\Local\\com.clipper.desktop\\temp_buffer",
+    segmentDurationSecs: 2,
+    maxSegments: 15,
+    segmentCount: 0,
+    completedSegmentCount: 0,
+    bufferBytes: 0,
+    isFfmpegRunning: false,
+    ffmpegPid: null,
+    lastError: null,
+    audioAvailability: {
+      systemAudioAvailable: false,
+      micAudioAvailable: false,
+    },
+  },
+  appVersion: "0.1.0",
+  platform: "browser-preview",
+  phase: 3,
+  trayActive: false,
+  startedAtUnixSecs: Math.floor(Date.now() / 1000),
+};
+
+let previewState: AppSnapshot = { ...BROWSER_PREVIEW_SNAPSHOT };
+
+export async function getAppSnapshot(): Promise<AppSnapshot> {
+  if (!isTauriRuntime()) {
+    return previewState;
+  }
+  return invoke<AppSnapshot>("get_app_snapshot");
+}
+
+export async function setRecordingStatus(status: RecordingStatus): Promise<AppSnapshot> {
+  if (!isTauriRuntime()) {
+    previewState = { ...previewState, recordingStatus: status };
+    return previewState;
+  }
+  return invoke<AppSnapshot>("set_recording_status", { status });
+}
+
+export async function toggleRecordingStatus(): Promise<AppSnapshot> {
+  if (!isTauriRuntime()) {
+    const nextStatus: RecordingStatus =
+      previewState.recordingStatus === "active" ? "paused" : "active";
+    previewState = {
+      ...previewState,
+      recordingStatus: nextStatus,
+      recorder: {
+        ...previewState.recorder,
+        isFfmpegRunning: nextStatus === "active",
+      },
+    };
+    return previewState;
+  }
+  return invoke<AppSnapshot>("toggle_recording_status");
+}
+
+export async function updateSettings(patch: SettingsPatch): Promise<AppSnapshot> {
+  if (!isTauriRuntime()) {
+    const nextSettings = { ...previewState.settings, ...patch };
+    previewState = {
+      ...previewState,
+      settings: nextSettings,
+      recorder: {
+        ...previewState.recorder,
+        maxSegments: Math.max(1, Math.floor(nextSettings.clipDurationSecs / 2)),
+      },
+    };
+    return previewState;
+  }
+  return invoke<AppSnapshot>("update_settings", { patch });
+}
+
+export async function reprobeEncoders(): Promise<AppSnapshot> {
+  if (!isTauriRuntime()) {
+    return previewState;
+  }
+  return invoke<AppSnapshot>("reprobe_encoders");
+}
+
+export async function saveClipNow(): Promise<ClipSavePayload> {
+  if (!isTauriRuntime()) {
+    throw new Error("Klip alma yalnızca masaüstü uygulamasında çalışır.");
+  }
+  return invoke<ClipSavePayload>("save_clip_now");
+}
+
+export async function listClips(): Promise<ClipItem[]> {
+  if (!isTauriRuntime()) {
+    return [];
+  }
+  return invoke<ClipItem[]>("list_clips");
+}
+
+export async function deleteClip(path: string): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await invoke("delete_clip", { path });
+}
+
+export async function revealClipInFolder(path: string): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await invoke("reveal_clip_in_folder", { path });
+}
+
+export async function openClipsFolder(): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await invoke("open_clips_folder");
+}
+
+export async function pickClipsDirectory(): Promise<string | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  return invoke<string | null>("pick_clips_directory");
+}
+
+export async function trimClip(params: {
+  sourcePath: string;
+  startSecs: number;
+  endSecs: number;
+  overwrite: boolean;
+}): Promise<ClipItem> {
+  if (!isTauriRuntime()) {
+    throw new Error("Kırpma yalnızca masaüstü uygulamasında çalışır.");
+  }
+  return invoke<ClipItem>("trim_clip", params);
+}
+
+export async function suspendHotkey(): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await invoke("suspend_hotkey");
+}
+
+export async function resumeHotkey(): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await invoke("resume_hotkey");
+}
+
+export async function hideToTray(): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await invoke("hide_to_tray");
+}
+
+export async function quitApp(): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await invoke("quit_app");
+}
+
+export async function subscribeAppStateChanged(
+  handler: (snapshot: AppSnapshot) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<AppSnapshot>(APP_STATE_CHANGED_EVENT, (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function subscribeRecorderMetrics(
+  handler: (metrics: RecorderMetricsEvent) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<RecorderMetricsEvent>(RECORDER_METRICS_EVENT, (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function subscribeClipsChanged(handler: () => void): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen(CLIPS_CHANGED_EVENT, () => {
+    handler();
+  });
+}
+
+export async function subscribeClipSaved(
+  handler: (payload: ClipSavePayload) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<ClipSavePayload>(CLIP_SAVED_EVENT, (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function minimizeWindow(): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await getCurrentWindow().minimize();
+}
+
+export async function toggleMaximizeWindow(): Promise<boolean> {
+  if (!isTauriRuntime()) {
+    return false;
+  }
+  const win = getCurrentWindow();
+  await win.toggleMaximize();
+  return win.isMaximized();
+}
+
+export async function isWindowMaximized(): Promise<boolean> {
+  if (!isTauriRuntime()) {
+    return false;
+  }
+  return getCurrentWindow().isMaximized();
+}
+
+export async function closeWindow(): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await getCurrentWindow().close();
+}
+
+export async function subscribeWindowResized(
+  handler: (maximized: boolean) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  const win = getCurrentWindow();
+  return win.onResized(async () => {
+    handler(await win.isMaximized());
+  });
+}

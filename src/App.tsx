@@ -1,0 +1,167 @@
+import { useState } from "react";
+import { AlertCircle, CheckCircle2, Scissors, X } from "lucide-react";
+import { Titlebar } from "./components/layout/Titlebar";
+import { Sidebar } from "./components/layout/Sidebar";
+import { useAppState } from "./hooks/useAppState";
+import { ClipsPage } from "./pages/ClipsPage";
+import { CapturePage } from "./pages/CapturePage";
+import { EditorPage } from "./pages/EditorPage";
+import { SettingsPage } from "./pages/SettingsPage";
+import type { ClipItem, NavPage } from "./types/app";
+
+export function App() {
+  const [activePage, setActivePage] = useState<NavPage>("clips");
+  const [editingClip, setEditingClip] = useState<ClipItem | null>(null);
+
+  const {
+    snapshot,
+    clips,
+    clipsLoading,
+    isSavingClip,
+    lastSavedToast,
+    error,
+    isBusy,
+    isDesktop,
+    toggleRecording,
+    patchSettings,
+    refreshEncoders,
+    refreshClips,
+    captureClipNow,
+    dismissToast,
+    clearError,
+    minimizeToTrayNow,
+    exitApp,
+  } = useAppState();
+
+  const handleOpenInEditor = (clip: ClipItem) => {
+    setEditingClip(clip);
+    setActivePage("editor");
+  };
+
+  return (
+    <div className="flex h-full flex-col overflow-hidden bg-canvas text-ink">
+      <Titlebar
+        activePage={activePage}
+        recordingStatus={snapshot?.recordingStatus ?? "paused"}
+        minimizeToTray={snapshot?.settings.minimizeToTray ?? true}
+      />
+
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        <Sidebar
+          activePage={activePage}
+          onSelectPage={setActivePage}
+          snapshot={snapshot}
+          clipsCount={clips.length}
+          isBusy={isBusy}
+          isSavingClip={isSavingClip}
+          onToggleRecording={() => void toggleRecording()}
+          onCaptureClipNow={() => void captureClipNow()}
+          onHideToTray={() => void minimizeToTrayNow()}
+        />
+
+        <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-canvas">
+          {error && (
+            <div className="mx-6 mt-4 flex items-center justify-between gap-2 rounded-lg border border-[#ff4557]/35 bg-rec-soft px-3.5 py-2 text-xs text-[#ff8a96]">
+              <div className="flex min-w-0 items-center gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span className="truncate">{error}</span>
+              </div>
+              <button
+                type="button"
+                onClick={clearError}
+                className="shrink-0 text-[#ff8a96]/80 hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
+          {activePage === "clips" && (
+            <ClipsPage
+              snapshot={snapshot}
+              clips={clips}
+              clipsLoading={clipsLoading}
+              isSavingClip={isSavingClip}
+              onCaptureClipNow={() => void captureClipNow()}
+              onRefreshClips={() => void refreshClips()}
+              onOpenInEditor={handleOpenInEditor}
+              onNavigate={setActivePage}
+            />
+          )}
+
+          {activePage === "capture" && (
+            <CapturePage
+              snapshot={snapshot}
+              isBusy={isBusy}
+              isSavingClip={isSavingClip}
+              onToggleRecording={() => void toggleRecording()}
+              onCaptureClipNow={() => void captureClipNow()}
+              onPatchSettings={patchSettings}
+              onRefreshEncoders={() => void refreshEncoders()}
+              onHideToTray={() => void minimizeToTrayNow()}
+              onQuitApp={() => void exitApp()}
+            />
+          )}
+
+          {activePage === "editor" && (
+            <EditorPage
+              clips={clips}
+              selectedClip={editingClip}
+              onSelectClip={setEditingClip}
+              onClipUpdated={(updated) => {
+                setEditingClip(updated);
+                void refreshClips();
+              }}
+              onNavigate={setActivePage}
+            />
+          )}
+
+          {activePage === "settings" && (
+            <SettingsPage
+              snapshot={snapshot}
+              isBusy={isBusy}
+              isDesktop={isDesktop}
+              onPatchSettings={patchSettings}
+              onRefreshEncoders={() => void refreshEncoders()}
+              onHideToTray={() => void minimizeToTrayNow()}
+              onQuitApp={() => void exitApp()}
+            />
+          )}
+
+          {/* In-app clip saved toast */}
+          {lastSavedToast && (
+            <div className="fixed bottom-5 right-5 z-50 flex max-w-sm items-center gap-3 rounded-xl border border-accent/45 bg-[#151a23]/95 px-4 py-3 shadow-2xl backdrop-blur-md">
+              <CheckCircle2 className="h-5 w-5 shrink-0 text-ok" />
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-semibold text-ink">Klip kaydedildi</p>
+                <p className="truncate font-mono text-[11px] text-ink-muted">
+                  {lastSavedToast.clip.fileName} · {lastSavedToast.elapsedMs} ms
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  handleOpenInEditor(lastSavedToast.clip);
+                  dismissToast();
+                }}
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-accent px-2.5 py-1.5 text-[11px] font-semibold text-[#141008] hover:bg-accent-bright"
+              >
+                <Scissors className="h-3 w-3" />
+                Düzenle
+              </button>
+              <button
+                type="button"
+                onClick={dismissToast}
+                className="shrink-0 text-ink-subtle hover:text-ink"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}
+
+export default App;

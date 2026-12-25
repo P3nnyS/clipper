@@ -1,0 +1,215 @@
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager};
+
+pub const SETTINGS_FILE_NAME: &str = "settings.json";
+pub const DEFAULT_HOTKEY: &str = "Ctrl+Shift+F10";
+pub const DEFAULT_CLIP_DURATION_SECS: u32 = 30;
+pub const SEGMENT_DURATION_SECS: u32 = 2;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AppSettings {
+    /// Target clip length in seconds (e.g., 15, 30, 60).
+    pub clip_duration_secs: u32,
+    /// Capture frame rate (30 or 60 FPS).
+    pub fps: u32,
+    /// Global shortcut string (default: "Alt+F10").
+    pub hotkey: String,
+    pub mic_enabled: bool,
+    pub system_audio_enabled: bool,
+    /// Absolute path where saved `.mp4` clips are stored.
+    pub clips_dir: String,
+    pub minimize_to_tray: bool,
+    pub show_tray_status_badge: bool,
+    pub sound_enabled: bool,
+    pub autostart_enabled: bool,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            clip_duration_secs: DEFAULT_CLIP_DURATION_SECS,
+            fps: 30,
+            hotkey: DEFAULT_HOTKEY.to_string(),
+            mic_enabled: true,
+            system_audio_enabled: true,
+            clips_dir: String::new(),
+            minimize_to_tray: true,
+            show_tray_status_badge: true,
+            sound_enabled: true,
+            autostart_enabled: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsPatch {
+    pub clip_duration_secs: Option<u32>,
+    pub fps: Option<u32>,
+    pub hotkey: Option<String>,
+    pub mic_enabled: Option<bool>,
+    pub system_audio_enabled: Option<bool>,
+    pub clips_dir: Option<String>,
+    pub minimize_to_tray: Option<bool>,
+    pub show_tray_status_badge: Option<bool>,
+    pub sound_enabled: Option<bool>,
+    pub autostart_enabled: Option<bool>,
+}
+
+impl SettingsPatch {
+    pub fn requires_recorder_restart(&self) -> bool {
+        self.clip_duration_secs.is_some()
+            || self.fps.is_some()
+            || self.mic_enabled.is_some()
+            || self.system_audio_enabled.is_some()
+    }
+}
+
+pub fn default_clips_dir(app: &AppHandle) -> PathBuf {
+    if let Ok(video_dir) = app.path().video_dir() {
+        return video_dir.join("Clipper");
+    }
+    if let Ok(home_dir) = app.path().home_dir() {
+        return home_dir.join("Videos").join("Clipper");
+    }
+    PathBuf::from("Clipper")
+}
+
+pub fn settings_file_path(app: &AppHandle) -> PathBuf {
+    if let Ok(config_dir) = app.path().app_config_dir() {
+        return config_dir.join(SETTINGS_FILE_NAME);
+    }
+    if let Ok(data_dir) = app.path().app_data_dir() {
+        return data_dir.join(SETTINGS_FILE_NAME);
+    }
+    PathBuf::from(SETTINGS_FILE_NAME)
+}
+
+pub fn sanitize_clip_duration(secs: u32) -> u32 {
+    let clamped = secs.clamp(10, 120);
+    (clamped / SEGMENT_DURATION_SECS) * SEGMENT_DURATION_SECS
+}
+
+pub fn sanitize_fps(fps: u32) -> u32 {
+    if fps >= 60 { 60 } else { 30 }
+}
+
+pub fn normalize_settings(mut settings: AppSettings, fallback_clips_dir: &Path) -> AppSettings {
+    settings.clip_duration_secs = sanitize_clip_duration(settings.clip_duration_secs);
+    settings.fps = sanitize_fps(settings.fps);
+    if settings.hotkey.trim().is_empty() {
+        settings.hotkey = DEFAULT_HOTKEY.to_string();
+    } else {
+        settings.hotkey = settings.hotkey.trim().to_string();
+    }
+    if settings.clips_dir.trim().is_empty() {
+        settings.clips_dir = fallback_clips_dir.to_string_lossy().into_owned();
+    } else {
+        settings.clips_dir = settings.clips_dir.trim().to_string();
+    }
+    settings
+}
+
+pub fn load_settings(path: &Path, fallback_clips_dir: &Path) -> AppSettings {
+    let loaded = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<AppSettings>(raw.trim_start_matches('\u{feff}')).ok())
+        .unwrap_or_default();
+    normalize_settings(loaded, fallback_clips_dir)
+}
+
+/// Atomically persists settings JSON via write-then-rename so crashes never corrupt user prefs.
+pub fn save_settings(path: &Path, settings: &AppSettings) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|err| format!("Ayar klasörü oluşturulamadı: {err}"))?;
+    }
+    let json = serde_json::to_string_pretty(settings)
+        .map_err(|err| format!("Ayarlar serileştirilemedi: {err}"))?;
+
+    let tmp_path = path.with_extension("json.tmp");
+    std::fs::write(&tmp_path, json)
+        .map_err(|err| format!("Geçici ayar dosyası yazılamadı: {err}"))?;
+
+    if let Err(err) = std::fs::rename(&tmp_path, path) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(format!("settings.json güncellenemedi: {err}"));
+    }
+
+    Ok(())
+}
+
+/// Ensures the configured clips directory is allowed by Tauri's asset protocol for video playback.
+pub fn grant_clips_dir_asset_scope(app: &AppHandle, clips_dir: &Path) {
+    let _ = app.asset_protocol_scope().allow_directory(clips_dir, true);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn saves_and_reloads_settings_json_atomically() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("clipper_settings_test_{nonce}"));
+        let file = dir.join("settings.json");
+        let fallback = PathBuf::from("C:\\Videos\\Clipper");
+
+        let prefs = AppSettings {
+            clip_duration_secs: 61,
+            fps: 60,
+            hotkey: "Ctrl+Shift+F9".to_string(),
+            mic_enabled: false,
+            system_audio_enabled: true,
+            clips_dir: "D:\\MyClips".to_string(),
+            minimize_to_tray: false,
+            show_tray_status_badge: true,
+            sound_enabled: false,
+            autostart_enabled: true,
+        };
+        let normalized = normalize_settings(prefs, &fallback);
+        save_settings(&file, &normalized).unwrap();
+        assert!(file.exists());
+
+        let reloaded = load_settings(&file, &fallback);
+        assert_eq!(reloaded.clip_duration_secs, 60);
+        assert_eq!(reloaded.fps, 60);
+        assert_eq!(reloaded.hotkey, "Ctrl+Shift+F9");
+        assert!(!reloaded.mic_enabled);
+        assert_eq!(reloaded.clips_dir, "D:\\MyClips");
+        assert!(!reloaded.minimize_to_tray);
+        assert!(!reloaded.sound_enabled);
+        assert!(reloaded.autostart_enabled);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn falls_back_safely_when_settings_file_missing_or_corrupt() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("clipper_settings_corrupt_{nonce}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.json");
+        std::fs::write(&file, "{ not valid json").unwrap();
+        let fallback = PathBuf::from("C:\\Users\\Demo\\Videos\\Clipper");
+
+        let loaded = load_settings(&file, &fallback);
+        assert_eq!(loaded.clip_duration_secs, 30);
+        assert_eq!(loaded.fps, 30);
+        assert_eq!(loaded.hotkey, "Ctrl+Shift+F10");
+        assert!(!loaded.autostart_enabled);
+        assert_eq!(loaded.clips_dir, "C:\\Users\\Demo\\Videos\\Clipper");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
