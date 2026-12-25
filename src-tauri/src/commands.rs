@@ -11,6 +11,7 @@ use crate::error::AppError;
 use crate::ffmpeg;
 use crate::hotkey;
 use crate::library::{self, ClipItem, CLIPS_CHANGED_EVENT};
+use crate::monitor::{self, MonitorInfo};
 use crate::recorder;
 use crate::settings::{self, SettingsPatch};
 use crate::state::{AppSnapshot, AppState, RecordingStatus, APP_STATE_CHANGED_EVENT};
@@ -104,6 +105,13 @@ pub async fn update_settings(
     let snapshot = app.state::<AppState>().snapshot(&app)?;
     let _ = app.emit(APP_STATE_CHANGED_EVENT, &snapshot);
     Ok(snapshot)
+}
+
+#[tauri::command]
+pub async fn list_monitors() -> Result<Vec<MonitorInfo>, AppError> {
+    tokio::task::spawn_blocking(monitor::list_monitors)
+        .await
+        .map_err(|err| AppError::Recorder(err.to_string()))
 }
 
 #[tauri::command]

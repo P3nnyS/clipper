@@ -54,6 +54,7 @@ pub struct AppSnapshot {
     pub settings_file: String,
     pub hotkey_registered: bool,
     pub is_saving_clip: bool,
+    pub efficiency_mode_active: bool,
     pub clips_dir_exists: bool,
     pub ffmpeg_status: FfmpegStatus,
     pub encoder_report: EncoderReport,
@@ -67,6 +68,8 @@ pub struct AppSnapshot {
 
 struct RecorderRuntimeState {
     capture_backend: Option<CaptureBackend>,
+    active_output_idx: u32,
+    monitor_notice: Option<String>,
     audio_mode_label: String,
     segment_count: usize,
     completed_segment_count: usize,
@@ -81,6 +84,8 @@ impl Default for RecorderRuntimeState {
     fn default() -> Self {
         Self {
             capture_backend: None,
+            active_output_idx: 0,
+            monitor_notice: None,
             audio_mode_label: "Hazırlanıyor…".to_string(),
             segment_count: 0,
             completed_segment_count: 0,
@@ -107,6 +112,7 @@ pub struct AppState {
     is_quitting: AtomicBool,
     tray_active: AtomicBool,
     hotkey_registered: AtomicBool,
+    efficiency_mode_active: AtomicBool,
     pub is_saving_clip: AtomicBool,
     started_at_unix_secs: u64,
 }
@@ -132,6 +138,7 @@ impl AppState {
             is_quitting: AtomicBool::new(false),
             tray_active: AtomicBool::new(false),
             hotkey_registered: AtomicBool::new(false),
+            efficiency_mode_active: AtomicBool::new(false),
             is_saving_clip: AtomicBool::new(false),
             started_at_unix_secs,
         }
@@ -151,6 +158,23 @@ impl AppState {
 
     pub fn set_hotkey_registered(&self, registered: bool) {
         self.hotkey_registered.store(registered, Ordering::SeqCst);
+    }
+
+    pub fn set_efficiency_mode(&self, active: bool) {
+        self.efficiency_mode_active.store(active, Ordering::SeqCst);
+    }
+
+    pub fn active_output_idx(&self) -> u32 {
+        self.inner
+            .lock()
+            .map(|guard| guard.recorder.active_output_idx)
+            .unwrap_or(0)
+    }
+
+    pub fn set_monitor_notice(&self, notice: Option<String>) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.recorder.monitor_notice = notice;
+        }
     }
 
     pub fn should_minimize_to_tray(&self) -> bool {
@@ -239,6 +263,7 @@ impl AppState {
         completed_count: usize,
         buffer_bytes: u64,
         capture_backend: Option<CaptureBackend>,
+        active_output_idx: Option<u32>,
         audio_mode_label: Option<String>,
         is_ffmpeg_running: bool,
         ffmpeg_pid: Option<u32>,
@@ -250,6 +275,9 @@ impl AppState {
         guard.recorder.buffer_bytes = buffer_bytes;
         if let Some(backend) = capture_backend {
             guard.recorder.capture_backend = Some(backend);
+        }
+        if let Some(idx) = active_output_idx {
+            guard.recorder.active_output_idx = idx;
         }
         if let Some(label) = audio_mode_label {
             guard.recorder.audio_mode_label = label;
@@ -289,6 +317,18 @@ impl AppState {
         if let Some(value) = patch.system_audio_enabled {
             next.system_audio_enabled = value;
         }
+        if let Some(vol) = patch.system_audio_volume_pct {
+            next.system_audio_volume_pct = vol;
+        }
+        if let Some(vol) = patch.mic_volume_pct {
+            next.mic_volume_pct = vol;
+        }
+        if let Some(profile) = patch.quality_profile {
+            next.quality_profile = profile;
+        }
+        if let Some(limit) = patch.max_storage_gb {
+            next.max_storage_gb = limit;
+        }
         if let Some(clips_dir) = patch.clips_dir {
             next.clips_dir = clips_dir;
         }
@@ -297,6 +337,10 @@ impl AppState {
         }
         if let Some(autostart) = patch.autostart_enabled {
             next.autostart_enabled = autostart;
+        }
+        if let Some(mode) = patch.monitor_mode {
+            next.monitor_mode = mode;
+            guard.recorder.monitor_notice = None;
         }
 
         let normalized = settings::normalize_settings(next, fallback_clips_dir);
@@ -317,7 +361,9 @@ impl AppState {
             capture_backend_label: guard
                 .recorder
                 .capture_backend
-                .map(|b| b.display_label().to_string()),
+                .map(|b| format!("{} · Ekran {}", b.display_label(), guard.recorder.active_output_idx)),
+            active_output_idx: guard.recorder.active_output_idx,
+            monitor_notice: guard.recorder.monitor_notice.clone(),
             audio_mode_label: guard.recorder.audio_mode_label.clone(),
             temp_buffer_dir: buffer_dir.to_string_lossy().into_owned(),
             segment_duration_secs: SEGMENT_DURATION_SECS,
@@ -337,6 +383,7 @@ impl AppState {
             settings_file: guard.settings_file.to_string_lossy().into_owned(),
             hotkey_registered: self.hotkey_registered.load(Ordering::SeqCst),
             is_saving_clip: self.is_saving_clip.load(Ordering::SeqCst),
+            efficiency_mode_active: self.efficiency_mode_active.load(Ordering::SeqCst),
             clips_dir_exists,
             ffmpeg_status: guard.ffmpeg_status.clone(),
             encoder_report: guard.encoder_report.clone(),

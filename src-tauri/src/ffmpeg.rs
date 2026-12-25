@@ -10,11 +10,27 @@ use std::os::windows::process::CommandExt;
 #[cfg(windows)]
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+/// Windows priority class flag keeping continuous background recording from competing with games.
+#[cfg(windows)]
+pub const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
+
 /// Applies `CREATE_NO_WINDOW` on Windows so spawned FFmpeg processes run invisibly.
 pub fn configure_background_command(cmd: &mut Command) {
     #[cfg(windows)]
     {
         cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = cmd;
+    }
+}
+
+/// Applies `CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS` for continuous background recording.
+pub fn configure_recorder_command(cmd: &mut Command) {
+    #[cfg(windows)]
+    {
+        cmd.creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS);
     }
     #[cfg(not(windows))]
     {

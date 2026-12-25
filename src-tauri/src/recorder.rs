@@ -13,14 +13,16 @@ use tokio::sync::watch;
 
 use crate::audio::{self, AudioAvailability, AudioBridge};
 use crate::encoder::{self, EncoderKind};
-use crate::ffmpeg::configure_background_command;
+use crate::ffmpeg::configure_recorder_command;
+use crate::monitor;
 use crate::settings::{AppSettings, SEGMENT_DURATION_SECS};
 use crate::state::{AppState, RecordingStatus, APP_STATE_CHANGED_EVENT};
 use crate::tray;
+use crate::window;
 
 pub const RECORDER_METRICS_EVENT: &str = "recorder-metrics";
 
-const PRUNE_INTERVAL: Duration = Duration::from_millis(500);
+const PRUNE_INTERVAL: Duration = Duration::from_millis(1500);
 const GRACEFUL_STOP_TIMEOUT: Duration = Duration::from_millis(2500);
 const STARTUP_HEALTH_CHECK: Duration = Duration::from_millis(650);
 
@@ -45,6 +47,8 @@ impl CaptureBackend {
 pub struct RecorderSnapshot {
     pub capture_backend: Option<CaptureBackend>,
     pub capture_backend_label: Option<String>,
+    pub active_output_idx: u32,
+    pub monitor_notice: Option<String>,
     pub audio_mode_label: String,
     pub temp_buffer_dir: String,
     pub segment_duration_secs: u32,
@@ -61,6 +65,7 @@ pub struct RecorderSnapshot {
 struct RunningSession {
     child: Child,
     backend: CaptureBackend,
+    output_idx: u32,
     audio_mode_label: String,
     audio_stop: Arc<AtomicBool>,
     audio_bridges: Vec<AudioBridge>,
@@ -226,11 +231,51 @@ fn format_audio_mode_label(has_system: bool, has_mic: bool) -> String {
     }
 }
 
+/// Builds audio filtergraph chains and output map, omitting `volume` filters completely at 100%.
+fn build_audio_filter_and_map(volume_pcts: &[u32]) -> (Vec<String>, Option<String>) {
+    match volume_pcts {
+        [] => (Vec::new(), None),
+        [vol] => {
+            if *vol == 100 {
+                (Vec::new(), Some("1:a".to_string()))
+            } else {
+                let gain = (*vol as f32) / 100.0;
+                (
+                    vec![format!("[1:a]volume={gain:.2}[aout]")],
+                    Some("[aout]".to_string()),
+                )
+            }
+        }
+        vols => {
+            let mut chains = Vec::new();
+            let mut mix_inputs = String::new();
+            for (i, vol) in vols.iter().enumerate() {
+                let input_idx = i + 1;
+                if *vol == 100 {
+                    mix_inputs.push_str(&format!("[{input_idx}:a]"));
+                } else {
+                    let gain = (*vol as f32) / 100.0;
+                    let label = format!("a{input_idx}");
+                    chains.push(format!("[{input_idx}:a]volume={gain:.2}[{label}]"));
+                    mix_inputs.push_str(&format!("[{label}]"));
+                }
+            }
+            chains.push(format!(
+                "{mix_inputs}amix=inputs={}:duration=longest:dropout_transition=0:normalize=0[aout]",
+                vols.len()
+            ));
+            (chains, Some("[aout]".to_string()))
+        }
+    }
+}
+
 fn build_ffmpeg_args(
     backend: CaptureBackend,
+    output_idx: u32,
     encoder_kind: EncoderKind,
     settings: &AppSettings,
     audio_bridges: &[AudioBridge],
+    audio_volume_pcts: &[u32],
     output_pattern: &Path,
 ) -> Vec<String> {
     let fps = settings.fps.clamp(15, 60);
@@ -243,8 +288,9 @@ fn build_ffmpeg_args(
 
     match backend {
         CaptureBackend::Ddagrab => {
-            let dda_spec =
-                format!("ddagrab=framerate={fps}:draw_mouse=1:dup_frames=1:output_idx=0");
+            let dda_spec = format!(
+                "ddagrab=framerate={fps}:draw_mouse=1:dup_frames=1:output_idx={output_idx}"
+            );
             args.extend([
                 "-f".to_string(),
                 "lavfi".to_string(),
@@ -304,22 +350,8 @@ fn build_ffmpeg_args(
         "[vout]".to_string()
     };
 
-    let audio_map = match audio_bridges.len() {
-        0 => None,
-        1 => {
-            filter_chains.push("[1:a]aresample=async=1:first_pts=0[aout]".to_string());
-            Some("[aout]".to_string())
-        }
-        count => {
-            let inputs = (1..=count)
-                .map(|idx| format!("[{idx}:a]"))
-                .collect::<String>();
-            filter_chains.push(format!(
-                "{inputs}amix=inputs={count}:duration=longest:dropout_transition=0:normalize=0,alimiter=limit=0.95,aresample=async=1:first_pts=0[aout]"
-            ));
-            Some("[aout]".to_string())
-        }
-    };
+    let (audio_chains, audio_map) = build_audio_filter_and_map(audio_volume_pcts);
+    filter_chains.extend(audio_chains);
 
     if !filter_chains.is_empty() {
         args.push("-filter_complex".to_string());
@@ -339,6 +371,7 @@ fn build_ffmpeg_args(
         encoder_kind,
         fps,
         SEGMENT_DURATION_SECS,
+        settings.quality_profile,
     ));
 
     if !audio_bridges.is_empty() {
@@ -346,7 +379,7 @@ fn build_ffmpeg_args(
             "-c:a".to_string(),
             "aac".to_string(),
             "-b:a".to_string(),
-            "160k".to_string(),
+            settings.quality_profile.audio_bitrate().to_string(),
             "-ar".to_string(),
             "48000".to_string(),
             "-ac".to_string(),
@@ -376,6 +409,7 @@ fn build_ffmpeg_args(
 fn spawn_session(
     ffmpeg_path: &Path,
     backend: CaptureBackend,
+    output_idx: u32,
     encoder_kind: EncoderKind,
     settings: &AppSettings,
     temp_buffer_dir: &Path,
@@ -386,18 +420,21 @@ fn spawn_session(
 
     let audio_stop = Arc::new(AtomicBool::new(false));
     let mut audio_bridges = Vec::new();
+    let mut audio_volume_pcts = Vec::new();
     let mut has_system = false;
     let mut has_mic = false;
 
     if settings.system_audio_enabled {
         if let Ok(bridge) = audio::start_system_audio_bridge(Arc::clone(&audio_stop)) {
             audio_bridges.push(bridge);
+            audio_volume_pcts.push(settings.system_audio_volume_pct);
             has_system = true;
         }
     }
     if settings.mic_enabled {
         if let Ok(bridge) = audio::start_mic_audio_bridge(Arc::clone(&audio_stop)) {
             audio_bridges.push(bridge);
+            audio_volume_pcts.push(settings.mic_volume_pct);
             has_mic = true;
         }
     }
@@ -405,9 +442,11 @@ fn spawn_session(
     let output_pattern = temp_buffer_dir.join("seg_%06d.ts");
     let args = build_ffmpeg_args(
         backend,
+        output_idx,
         encoder_kind,
         settings,
         &audio_bridges,
+        &audio_volume_pcts,
         &output_pattern,
     );
 
@@ -416,7 +455,7 @@ fn spawn_session(
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
-    configure_background_command(&mut cmd);
+    configure_recorder_command(&mut cmd);
 
     let mut child = match cmd.spawn() {
         Ok(child) => child,
@@ -458,6 +497,7 @@ fn spawn_session(
     Ok(RunningSession {
         child,
         backend,
+        output_idx,
         audio_mode_label: format_audio_mode_label(has_system, has_mic),
         audio_stop,
         audio_bridges,
@@ -516,7 +556,7 @@ fn spawn_pruner_task(
 
                     if let Some((dead, error_msg)) = crashed_session {
                         let _ = tokio::task::spawn_blocking(move || dead.terminate_gracefully()).await;
-                        let _ = state.update_recorder_metrics(count, count, bytes, None, None, false, None, Some(error_msg));
+                        let _ = state.update_recorder_metrics(count, count, bytes, None, None, None, false, None, Some(error_msg));
                         if let Ok((next_status, settings)) = state.set_recording_status(RecordingStatus::Error) {
                             tray::sync_tray(&app, next_status, settings.show_tray_status_badge);
                         }
@@ -528,14 +568,22 @@ fn spawn_pruner_task(
 
                     let completed = count.saturating_sub(1).min(max_completed);
                     state.update_buffer_usage(count, completed, bytes);
-                    let _ = app.emit(
-                        RECORDER_METRICS_EVENT,
-                        serde_json::json!({
-                            "segmentCount": count,
-                            "completedSegmentCount": completed,
-                            "bufferBytes": bytes,
-                        }),
-                    );
+
+                    // Skip IPC telemetry emissions while the window is hidden in the system tray.
+                    let window_visible = app
+                        .get_webview_window(window::MAIN_WINDOW_LABEL)
+                        .and_then(|w| w.is_visible().ok())
+                        .unwrap_or(false);
+                    if window_visible {
+                        let _ = app.emit(
+                            RECORDER_METRICS_EVENT,
+                            serde_json::json!({
+                                "segmentCount": count,
+                                "completedSegmentCount": completed,
+                                "bufferBytes": bytes,
+                            }),
+                        );
+                    }
                 }
                 changed = stop_rx.changed() => {
                     if changed.is_err() || *stop_rx.borrow() {
@@ -548,6 +596,14 @@ fn spawn_pruner_task(
 }
 
 pub async fn start_recording(app: &AppHandle) -> Result<(), String> {
+    start_recording_internal(app, None, None).await
+}
+
+async fn start_recording_internal(
+    app: &AppHandle,
+    explicit_output_idx: Option<u32>,
+    explicit_notice: Option<String>,
+) -> Result<(), String> {
     let recorder = app.state::<RecorderManager>();
     let _op_guard = recorder.op_lock.lock().await;
 
@@ -557,6 +613,26 @@ pub async fn start_recording(app: &AppHandle) -> Result<(), String> {
     }
 
     let (ffmpeg_path, encoder_kind, settings) = state.capture_launch_params()?;
+
+    // Resolve DXGI output_idx (handling auto_focus and unplugged-monitor fallback to primary).
+    let (target_output_idx, monitor_notice) = if let Some(idx) = explicit_output_idx {
+        (idx, explicit_notice)
+    } else {
+        let mode = settings.monitor_mode.clone();
+        tokio::task::spawn_blocking(move || {
+            let monitors = monitor::list_monitors();
+            let fg_idx = if matches!(mode, monitor::MonitorMode::AutoFocus) {
+                monitor::foreground_monitor_output_idx(&monitors)
+            } else {
+                None
+            };
+            monitor::resolve_target_output_idx(&mode, &monitors, fg_idx)
+        })
+        .await
+        .unwrap_or((0, None))
+    };
+
+    state.set_monitor_notice(monitor_notice);
 
     if let Ok((st, app_settings)) = state.set_recording_status(RecordingStatus::Starting) {
         tray::sync_tray(app, st, app_settings.show_tray_status_badge);
@@ -573,7 +649,14 @@ pub async fn start_recording(app: &AppHandle) -> Result<(), String> {
         let mut last_err = String::from("Yakalama başlatılamadı.");
 
         for backend in backends {
-            match spawn_session(&ffmpeg_path, backend, encoder_kind, &settings, &buffer_dir) {
+            match spawn_session(
+                &ffmpeg_path,
+                backend,
+                target_output_idx,
+                encoder_kind,
+                &settings,
+                &buffer_dir,
+            ) {
                 Ok(mut session) => {
                     thread::sleep(STARTUP_HEALTH_CHECK);
                     match session.child.try_wait() {
@@ -607,6 +690,7 @@ pub async fn start_recording(app: &AppHandle) -> Result<(), String> {
     match start_result {
         Ok(session) => {
             let backend = session.backend;
+            let active_idx = session.output_idx;
             let audio_label = session.audio_mode_label.clone();
             let pid = session.pid;
             let stop_rx = session.pruner_stop_tx.subscribe();
@@ -620,6 +704,7 @@ pub async fn start_recording(app: &AppHandle) -> Result<(), String> {
                 0,
                 0,
                 Some(backend),
+                Some(active_idx),
                 Some(audio_label),
                 true,
                 Some(pid),
@@ -646,6 +731,7 @@ pub async fn start_recording(app: &AppHandle) -> Result<(), String> {
                 0,
                 0,
                 0,
+                None,
                 None,
                 Some(format_audio_mode_label(false, false)),
                 false,
@@ -690,7 +776,7 @@ pub async fn pause_recording(app: &AppHandle, clear_segments: bool) {
     let max_completed =
         max_completed_segments_for(state.current_settings().clip_duration_secs) as usize;
     let completed = count.min(max_completed);
-    let _ = state.update_recorder_metrics(count, completed, bytes, None, None, false, None, None);
+    let _ = state.update_recorder_metrics(count, completed, bytes, None, None, None, false, None, None);
     if let Ok((st, app_settings)) = state.set_recording_status(RecordingStatus::Paused) {
         tray::sync_tray(app, st, app_settings.show_tray_status_badge);
     }
@@ -721,6 +807,19 @@ pub async fn restart_if_running(app: &AppHandle) -> Result<(), String> {
     }
     pause_recording(app, true).await;
     start_recording(app).await
+}
+
+pub async fn restart_for_monitor(
+    app: &AppHandle,
+    target_output_idx: u32,
+    notice: Option<String>,
+) -> Result<(), String> {
+    let was_running = app.state::<RecorderManager>().is_running();
+    if !was_running {
+        return Ok(());
+    }
+    pause_recording(app, true).await;
+    start_recording_internal(app, Some(target_output_idx), notice).await
 }
 
 #[cfg(test)]
@@ -760,15 +859,36 @@ mod tests {
         let out = PathBuf::from("C:\\temp\\seg_%06d.ts");
         let args = build_ffmpeg_args(
             CaptureBackend::Ddagrab,
+            1,
             EncoderKind::Nvenc,
             &settings,
             &[],
+            &[],
             &out,
         );
-        assert!(args.iter().any(|a| a.starts_with("ddagrab=")));
+        assert!(args.iter().any(|a| a.starts_with("ddagrab=") && a.contains("output_idx=1")));
         assert!(args.contains(&"h264_nvenc".to_string()));
+        assert!(args.contains(&"p4".to_string()));
+        assert!(args.contains(&"20".to_string()));
+        assert!(args.contains(&"-spatial-aq".to_string()));
         assert!(args.contains(&"mpegts".to_string()));
         assert!(!args.iter().any(|a| a.contains("hwdownload")));
+    }
+
+    #[test]
+    fn skips_volume_filters_at_100_percent_and_applies_gain_when_changed() {
+        let (chains_single_default, map_single) = build_audio_filter_and_map(&[100]);
+        assert!(chains_single_default.is_empty());
+        assert_eq!(map_single.as_deref(), Some("1:a"));
+
+        let (chains_dual_default, _) = build_audio_filter_and_map(&[100, 100]);
+        assert_eq!(chains_dual_default.len(), 1);
+        assert!(!chains_dual_default[0].contains("volume="));
+
+        let (chains_dual_boost, _) = build_audio_filter_and_map(&[100, 150]);
+        assert_eq!(chains_dual_boost.len(), 2);
+        assert!(chains_dual_boost[0].contains("[2:a]volume=1.50[a2]"));
+        assert!(chains_dual_boost[1].contains("[1:a][a2]amix=inputs=2"));
     }
 
     #[test]
@@ -777,14 +897,16 @@ mod tests {
         let out = PathBuf::from("C:\\temp\\seg_%06d.ts");
         let args = build_ffmpeg_args(
             CaptureBackend::Gdigrab,
+            0,
             EncoderKind::Libx264,
             &settings,
+            &[],
             &[],
             &out,
         );
         assert!(args.contains(&"gdigrab".to_string()));
         assert!(args.iter().any(|a| a.contains("scale='min(1920,iw)':-2")));
         assert!(args.contains(&"libx264".to_string()));
-        assert!(args.contains(&"ultrafast".to_string()));
+        assert!(args.contains(&"superfast".to_string()));
     }
 }

@@ -136,6 +136,7 @@ export function App() {
                 <p className="text-xs font-semibold text-ink">Klip kaydedildi</p>
                 <p className="truncate font-mono text-[11px] text-ink-muted">
                   {lastSavedToast.clip.fileName} · {lastSavedToast.elapsedMs} ms
+                  {lastSavedToast.prunedCount > 0 ? ` · ${lastSavedToast.prunedCount} eski silindi` : ""}
                 </p>
               </div>
               <button

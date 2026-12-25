@@ -2,17 +2,42 @@ export type RecordingStatus = "starting" | "active" | "paused" | "error";
 
 export type NavPage = "clips" | "capture" | "editor" | "settings";
 
+export type MonitorMode =
+  | { kind: "fixed"; outputIdx: number }
+  | { kind: "auto_focus" };
+
+export interface MonitorInfo {
+  outputIdx: number;
+  deviceName: string;
+  displayName: string;
+  width: number;
+  height: number;
+  refreshHz: number;
+  isPrimary: boolean;
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+export type QualityProfile = "balanced" | "high" | "ultra";
+
 export interface AppSettings {
   clipDurationSecs: number;
   fps: number;
   hotkey: string;
   micEnabled: boolean;
   systemAudioEnabled: boolean;
+  systemAudioVolumePct: number;
+  micVolumePct: number;
+  qualityProfile: QualityProfile;
+  maxStorageGb: number;
   clipsDir: string;
   minimizeToTray: boolean;
   showTrayStatusBadge: boolean;
   soundEnabled: boolean;
   autostartEnabled: boolean;
+  monitorMode: MonitorMode;
 }
 
 export interface SettingsPatch {
@@ -21,11 +46,16 @@ export interface SettingsPatch {
   hotkey?: string;
   micEnabled?: boolean;
   systemAudioEnabled?: boolean;
+  systemAudioVolumePct?: number;
+  micVolumePct?: number;
+  qualityProfile?: QualityProfile;
+  maxStorageGb?: number;
   clipsDir?: string;
   minimizeToTray?: boolean;
   showTrayStatusBadge?: boolean;
   soundEnabled?: boolean;
   autostartEnabled?: boolean;
+  monitorMode?: MonitorMode;
 }
 
 export type FfmpegStatus =
@@ -62,6 +92,8 @@ export interface AudioAvailability {
 export interface RecorderSnapshot {
   captureBackend: "ddagrab" | "gdigrab" | null;
   captureBackendLabel: string | null;
+  activeOutputIdx: number;
+  monitorNotice: string | null;
   audioModeLabel: string;
   tempBufferDir: string;
   segmentDurationSecs: number;
@@ -98,6 +130,7 @@ export interface ClipSavePayload {
   clip: ClipItem;
   segmentsUsed: number;
   elapsedMs: number;
+  prunedCount: number;
 }
 
 export interface AppSnapshot {
@@ -106,6 +139,7 @@ export interface AppSnapshot {
   settingsFile: string;
   hotkeyRegistered: boolean;
   isSavingClip: boolean;
+  efficiencyModeActive: boolean;
   clipsDirExists: boolean;
   ffmpegStatus: FfmpegStatus;
   encoderReport: EncoderReport;

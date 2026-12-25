@@ -95,8 +95,9 @@ mod imp {
         0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b,
         0x71,
     ];
-    const REFTIMES_PER_100MS: i64 = 1_000_000;
-    const TICK_DURATION: Duration = Duration::from_millis(10);
+    const REFTIMES_PER_200MS: i64 = 2_000_000;
+    const BATCH_DURATION: Duration = Duration::from_millis(30);
+    const POLL_SLEEP: Duration = Duration::from_millis(15);
 
     struct ComGuard;
 
@@ -207,7 +208,7 @@ mod imp {
             .Initialize(
                 AUDCLNT_SHAREMODE_SHARED,
                 stream_flags,
-                REFTIMES_PER_100MS,
+                REFTIMES_PER_200MS,
                 0,
                 raw_fmt.ptr,
                 None,
@@ -329,7 +330,7 @@ mod imp {
                 };
                 drop(listener);
                 let _ = stream.set_nonblocking(false);
-                let _ = stream.set_nodelay(true);
+                let _ = stream.set_nodelay(false);
                 let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
 
                 let Ok((client, raw_fmt)) = (unsafe { open_default_client(loopback) }) else {
@@ -343,18 +344,22 @@ mod imp {
                     return;
                 }
 
+                // Pre-allocate batch & silence buffers outside the capture loop to avoid steady-state allocations.
                 let frame_bytes = raw_fmt.format.bytes_per_frame();
-                let frames_per_tick =
-                    ((raw_fmt.format.sample_rate as u64 * TICK_DURATION.as_millis() as u64) / 1000)
-                        as usize;
-                let mut scratch = Vec::with_capacity(frames_per_tick * frame_bytes * 4);
-                let silence_tick = vec![0u8; frames_per_tick.max(1) * frame_bytes];
-                let mut last_data_sent = Instant::now();
+                let batch_frames =
+                    ((raw_fmt.format.sample_rate as u64 * BATCH_DURATION.as_millis() as u64)
+                        / 1000)
+                        .max(1) as usize;
+                let batch_bytes = batch_frames * frame_bytes;
+                let max_pad_frames = batch_frames * 4;
+                let mut send_buf = Vec::with_capacity(batch_bytes * 4);
+                let silence_buf = vec![0u8; max_pad_frames * frame_bytes];
+                let mut last_packet_at = Instant::now();
                 let start_time = Instant::now();
                 let mut total_frames_sent: u64 = 0;
 
                 while !thread_stop.load(Ordering::Relaxed) {
-                    let mut wrote_any = false;
+                    let mut read_any = false;
                     loop {
                         let packet_frames = match unsafe { capture.GetNextPacketSize() } {
                             Ok(frames) => frames,
@@ -382,59 +387,53 @@ mod imp {
                             break;
                         }
 
-                        scratch.clear();
+                        let frames_usize = frames_read as usize;
                         let is_silent = (flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32) != 0
                             || data_ptr.is_null();
                         if is_silent {
-                            scratch.resize(frames_read as usize * frame_bytes, 0);
+                            let new_len = send_buf.len() + frames_usize * frame_bytes;
+                            send_buf.resize(new_len, 0);
                         } else {
                             convert_packet_bytes(
                                 data_ptr.cast_const(),
-                                frames_read as usize,
+                                frames_usize,
                                 &raw_fmt,
-                                &mut scratch,
+                                &mut send_buf,
                             );
                         }
 
                         let _ = unsafe { capture.ReleaseBuffer(frames_read) };
-
-                        if !scratch.is_empty() {
-                            if stream.write_all(&scratch).is_err() {
-                                let _ = unsafe { client.Stop() };
-                                return;
-                            }
-                            total_frames_sent += u64::from(frames_read);
-                            last_data_sent = Instant::now();
-                            wrote_any = true;
-                        }
+                        last_packet_at = Instant::now();
+                        read_any = true;
                     }
 
-                    // Keep real-time silence flowing when Windows render endpoint stops delivering loopback packets.
-                    if !wrote_any && last_data_sent.elapsed() >= TICK_DURATION {
+                    // Fill real-time silence when render endpoint stops emitting loopback packets.
+                    if !read_any && last_packet_at.elapsed() >= BATCH_DURATION {
+                        let buffered_frames = (send_buf.len() / frame_bytes) as u64;
                         let expected_frames = (start_time.elapsed().as_secs_f64()
                             * f64::from(raw_fmt.format.sample_rate))
                             as u64;
-                        let deficit = expected_frames.saturating_sub(total_frames_sent);
-                        let pad_frames = deficit.min(frames_per_tick as u64 * 4) as usize;
+                        let deficit = expected_frames
+                            .saturating_sub(total_frames_sent + buffered_frames);
+                        let pad_frames = (deficit as usize).min(max_pad_frames);
                         if pad_frames > 0 {
                             let pad_bytes = pad_frames * frame_bytes;
-                            if pad_bytes <= silence_tick.len() {
-                                if stream.write_all(&silence_tick[..pad_bytes]).is_err() {
-                                    break;
-                                }
-                            } else {
-                                scratch.clear();
-                                scratch.resize(pad_bytes, 0);
-                                if stream.write_all(&scratch).is_err() {
-                                    break;
-                                }
-                            }
-                            total_frames_sent += pad_frames as u64;
-                            last_data_sent = Instant::now();
+                            send_buf.extend_from_slice(&silence_buf[..pad_bytes]);
                         }
                     }
 
-                    thread::sleep(Duration::from_millis(5));
+                    // Flush in larger 30 ms chunks to cut TCP syscall and FFmpeg demuxer overhead.
+                    if send_buf.len() >= batch_bytes {
+                        let frames_in_chunk = (send_buf.len() / frame_bytes) as u64;
+                        if stream.write_all(&send_buf).is_err() {
+                            let _ = unsafe { client.Stop() };
+                            return;
+                        }
+                        send_buf.clear();
+                        total_frames_sent += frames_in_chunk;
+                    }
+
+                    thread::sleep(POLL_SLEEP);
                 }
 
                 let _ = unsafe { client.Stop() };
