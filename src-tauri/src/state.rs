@@ -322,6 +322,9 @@ impl AppState {
         if let Some(screenshot_hotkey) = patch.screenshot_hotkey {
             next.screenshot_hotkey = screenshot_hotkey;
         }
+        if let Some(copy_cb) = patch.copy_screenshot_to_clipboard {
+            next.copy_screenshot_to_clipboard = copy_cb;
+        }
         if let Some(value) = patch.mic_enabled {
             next.mic_enabled = value;
         }

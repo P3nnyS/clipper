@@ -49,6 +49,49 @@ pub(crate) fn encode_bgra_to_png(bgra: &[u8], width: u32, height: u32) -> Result
     Ok(out)
 }
 
+/// Builds a universally compatible bottom-up 32-bit `CF_DIB` payload (`BITMAPINFOHEADER` + BGRX)
+/// from a top-down BGRA pixel buffer so Discord/Slack/browsers paste directly via Ctrl+V.
+pub(crate) fn build_cf_dib_bytes(bgra: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
+    if width == 0 || height == 0 {
+        return Err("Geçersiz pano görüntü boyutu.".to_string());
+    }
+    let row_bytes = (width as usize)
+        .checked_mul(4)
+        .ok_or_else(|| "Pano satır boyutu taşma oluşturdu.".to_string())?;
+    let pixel_bytes = row_bytes
+        .checked_mul(height as usize)
+        .ok_or_else(|| "Pano görüntü boyutu taşma oluşturdu.".to_string())?;
+    if bgra.len() < pixel_bytes {
+        return Err("Piksel tamponu pano için beklenenden kısa.".to_string());
+    }
+
+    let mut out = Vec::with_capacity(40 + pixel_bytes);
+    // 40-byte BITMAPINFOHEADER (bottom-up positive biHeight, 32-bit BI_RGB)
+    out.extend_from_slice(&40u32.to_le_bytes()); // biSize
+    out.extend_from_slice(&(width as i32).to_le_bytes()); // biWidth
+    out.extend_from_slice(&(height as i32).to_le_bytes()); // biHeight (bottom-up)
+    out.extend_from_slice(&1u16.to_le_bytes()); // biPlanes
+    out.extend_from_slice(&32u16.to_le_bytes()); // biBitCount
+    out.extend_from_slice(&0u32.to_le_bytes()); // biCompression = BI_RGB
+    out.extend_from_slice(&(pixel_bytes as u32).to_le_bytes()); // biSizeImage
+    out.extend_from_slice(&0i32.to_le_bytes()); // biXPelsPerMeter
+    out.extend_from_slice(&0i32.to_le_bytes()); // biYPelsPerMeter
+    out.extend_from_slice(&0u32.to_le_bytes()); // biClrUsed
+    out.extend_from_slice(&0u32.to_le_bytes()); // biClrImportant
+
+    for y in (0..height as usize).rev() {
+        let row_start = y * row_bytes;
+        for px in bgra[row_start..row_start + row_bytes].chunks_exact(4) {
+            out.push(px[0]);
+            out.push(px[1]);
+            out.push(px[2]);
+            out.push(255);
+        }
+    }
+
+    Ok(out)
+}
+
 fn write_png_atomic(path: &Path, png_bytes: &[u8]) -> Result<(), String> {
     let part = path.with_extension("part.png");
     std::fs::write(&part, png_bytes)
@@ -65,13 +108,65 @@ mod imp {
     use super::*;
     use core::ffi::c_void;
 
-    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Foundation::{GlobalFree, HANDLE, POINT};
     use windows::Win32::Graphics::Gdi::{
         BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC,
         GetDIBits, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
         SRCCOPY,
     };
+    use windows::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+    };
+    use windows::Win32::System::Memory::{
+        GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE,
+    };
     use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+
+    const CF_DIB_FORMAT: u32 = 8;
+
+    pub fn copy_dib_to_clipboard(dib: &[u8]) -> Result<(), String> {
+        unsafe {
+            let mut opened = false;
+            for _ in 0..4 {
+                if OpenClipboard(None).is_ok() {
+                    opened = true;
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(15));
+            }
+            if !opened {
+                return Err("Windows panosu açılamadı.".to_string());
+            }
+
+            let hmem = match GlobalAlloc(GMEM_MOVEABLE, dib.len()) {
+                Ok(mem) => mem,
+                Err(err) => {
+                    let _ = CloseClipboard();
+                    return Err(format!("Pano belleği ayrılamadı: {err}"));
+                }
+            };
+
+            let dst = GlobalLock(hmem);
+            if dst.is_null() {
+                let _ = GlobalFree(Some(hmem));
+                let _ = CloseClipboard();
+                return Err("Pano belleği kilitlenemedi.".to_string());
+            }
+
+            core::ptr::copy_nonoverlapping(dib.as_ptr(), dst.cast::<u8>(), dib.len());
+            let _ = GlobalUnlock(hmem);
+
+            let _ = EmptyClipboard();
+            let set_res = SetClipboardData(CF_DIB_FORMAT, Some(HANDLE(hmem.0)));
+            let _ = CloseClipboard();
+
+            if set_res.is_err() {
+                let _ = GlobalFree(Some(hmem));
+                return Err("Ekran görüntüsü panoya yazılamadı.".to_string());
+            }
+            Ok(())
+        }
+    }
 
     pub fn cursor_monitor_output_idx(monitors: &[MonitorInfo]) -> Option<u32> {
         let mut pt = POINT::default();
@@ -189,6 +284,10 @@ mod imp {
     ) -> Result<Vec<u8>, String> {
         Err("Ekran görüntüsü yakalama yalnızca Windows üzerinde desteklenir.".to_string())
     }
+
+    pub fn copy_dib_to_clipboard(_dib: &[u8]) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 fn select_target_monitor(mode: &MonitorMode, monitors: &[MonitorInfo]) -> Option<MonitorInfo> {
@@ -217,6 +316,7 @@ pub async fn capture_screenshot(app: &AppHandle) -> Result<ClipSavePayload, Stri
     let settings = state.current_settings();
     let clips_dir = PathBuf::from(&settings.clips_dir);
     let monitor_mode = settings.monitor_mode.clone();
+    let copy_to_clipboard = settings.copy_screenshot_to_clipboard;
     let started = Instant::now();
     let app_prefix = clipper::foreground_app_prefix();
 
@@ -229,6 +329,11 @@ pub async fn capture_screenshot(app: &AppHandle) -> Result<ClipSavePayload, Stri
             let h = (mon.bottom - mon.top).max(1);
 
             let bgra = imp::capture_rect_bgra(mon.left, mon.top, w, h)?;
+            if copy_to_clipboard {
+                if let Ok(dib) = build_cf_dib_bytes(&bgra, w as u32, h as u32) {
+                    let _ = imp::copy_dib_to_clipboard(&dib);
+                }
+            }
             let png_bytes = encode_bgra_to_png(&bgra, w as u32, h as u32)?;
 
             std::fs::create_dir_all(&clips_dir)
@@ -310,6 +415,24 @@ mod tests {
         assert_eq!(decoded[0], 220); // first pixel R
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn builds_bottom_up_cf_dib_header_and_pixels_for_clipboard() {
+        // 2x2 top-down BGRA: row0=[red, green], row1=[blue, white]
+        let bgra = vec![
+            0, 0, 255, 128,   0, 255, 0, 128,
+            255, 0, 0, 128,   255, 255, 255, 128,
+        ];
+        let dib = build_cf_dib_bytes(&bgra, 2, 2).unwrap();
+        assert_eq!(dib.len(), 40 + 16);
+        assert_eq!(u32::from_le_bytes(dib[0..4].try_into().unwrap()), 40);
+        assert_eq!(i32::from_le_bytes(dib[4..8].try_into().unwrap()), 2);
+        assert_eq!(i32::from_le_bytes(dib[8..12].try_into().unwrap()), 2);
+        assert_eq!(u16::from_le_bytes(dib[14..16].try_into().unwrap()), 32);
+        // Bottom-up row 0 in DIB must be original row 1 (blue first, alpha forced 255).
+        assert_eq!(&dib[40..44], &[255, 0, 0, 255]);
+        assert_eq!(&dib[48..52], &[0, 0, 255, 255]);
     }
 
     #[cfg(windows)]

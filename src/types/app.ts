@@ -1,6 +1,6 @@
 export type RecordingStatus = "starting" | "active" | "paused" | "error";
 
-export type NavPage = "clips" | "capture" | "editor" | "settings";
+export type NavPage = "clips" | "screenshots" | "capture" | "editor" | "settings";
 
 export type MonitorMode =
   | { kind: "fixed"; outputIdx: number }
@@ -30,6 +30,7 @@ export interface AppSettings {
   fps: number;
   hotkey: string;
   screenshotHotkey: string;
+  copyScreenshotToClipboard: boolean;
   micEnabled: boolean;
   systemAudioEnabled: boolean;
   systemAudioVolumePct: number;
@@ -53,6 +54,7 @@ export interface SettingsPatch {
   fps?: number;
   hotkey?: string;
   screenshotHotkey?: string;
+  copyScreenshotToClipboard?: boolean;
   micEnabled?: boolean;
   systemAudioEnabled?: boolean;
   systemAudioVolumePct?: number;

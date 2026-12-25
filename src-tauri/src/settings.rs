@@ -49,6 +49,8 @@ pub struct AppSettings {
     pub hotkey: String,
     /// Global shortcut string for active-monitor PNG screenshots (default: "Ctrl+Shift+F11").
     pub screenshot_hotkey: String,
+    /// Automatically copies newly taken screenshots to the Windows clipboard (`CF_DIB`).
+    pub copy_screenshot_to_clipboard: bool,
     pub mic_enabled: bool,
     pub system_audio_enabled: bool,
     /// Per-channel volume gain in percent (0..=200, default 100 = zero filter overhead).
@@ -81,6 +83,7 @@ impl Default for AppSettings {
             fps: 30,
             hotkey: DEFAULT_HOTKEY.to_string(),
             screenshot_hotkey: DEFAULT_SCREENSHOT_HOTKEY.to_string(),
+            copy_screenshot_to_clipboard: true,
             mic_enabled: true,
             system_audio_enabled: true,
             system_audio_volume_pct: 100,
@@ -108,6 +111,7 @@ pub struct SettingsPatch {
     pub fps: Option<u32>,
     pub hotkey: Option<String>,
     pub screenshot_hotkey: Option<String>,
+    pub copy_screenshot_to_clipboard: Option<bool>,
     pub mic_enabled: Option<bool>,
     pub system_audio_enabled: Option<bool>,
     pub system_audio_volume_pct: Option<u32>,
@@ -255,6 +259,7 @@ mod tests {
             fps: 60,
             hotkey: "Ctrl+Shift+F9".to_string(),
             screenshot_hotkey: "Ctrl+Shift+F12".to_string(),
+            copy_screenshot_to_clipboard: false,
             mic_enabled: false,
             system_audio_enabled: true,
             system_audio_volume_pct: 125,
@@ -281,6 +286,7 @@ mod tests {
         assert_eq!(reloaded.fps, 60);
         assert_eq!(reloaded.hotkey, "Ctrl+Shift+F9");
         assert_eq!(reloaded.screenshot_hotkey, "Ctrl+Shift+F12");
+        assert!(!reloaded.copy_screenshot_to_clipboard);
         assert!(!reloaded.mic_enabled);
         assert_eq!(reloaded.clips_dir, "D:\\MyClips");
         assert!(!reloaded.minimize_to_tray);
@@ -341,6 +347,7 @@ mod tests {
         let loaded = load_settings(&file, &fallback);
         assert_eq!(loaded.hotkey, "Ctrl+Shift+F10");
         assert_eq!(loaded.screenshot_hotkey, DEFAULT_SCREENSHOT_HOTKEY);
+        assert!(loaded.copy_screenshot_to_clipboard);
         assert_eq!(loaded.fps, 60);
 
         let _ = std::fs::remove_dir_all(&dir);
