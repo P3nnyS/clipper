@@ -1,5 +1,10 @@
 [English](README.md) | Türkçe
 
+<p align="center">
+  <img src="src-tauri/icons/icon.png" width="84" alt="Clipper logo" />
+</p>
+
+
 # Clipper
 
 **%100 yerel (local-first)**, oyunlarda ve Windows masaüstünde her yerde anlık klip almanızı sağlayan açık kaynaklı masaüstü uygulaması. Bulut zorunluluğu yok, hesap yok, ekstra FFmpeg kurulumu yok.
