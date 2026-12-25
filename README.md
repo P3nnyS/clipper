@@ -4,9 +4,11 @@
 
 ---
 
-## Öne Çıkan Özellikler (v0.2.2)
+## Öne Çıkan Özellikler (v0.2.3)
 
 - **Her Yerde Klip Alma:** Tam ekran oyunlar, kenarlıksız pencereler ve masaüstünde arka planda kesintisiz çalışır.
+- **Anında Galeri Güncellemesi & Asenkron Küçük Resimler:** Yeni klip `.part.mp4`'ten atomik olarak taşındığı anda `clip-saved` olayıyla klasör baştan taranmadan galerinin en üstüne eklenir; küçük resim (`.thumbs/*.jpg`, `-ss 0.2 -frames:v 1 -q:v 4`) arka planda üretilip `clip-thumbnail-ready` olayıyla yalnızca ilgili kart güncellenir. Mevcut kliplerin meta verileri ve küçük resimleri önbellekten okunur.
+- **Tek Tuşla Aktif Monitör Ekran Görüntüsü (`Ctrl+Shift+F11`):** FFmpeg başlatmadan doğrudan Win32 GDI `BitBlt` (`SRCCOPY`, `CAPTUREBLT` olmadan) ile aktif monitörü yakalayıp `{Uygulama}_{YYYY-MM-DD}_{HH-MM-SS}.png` olarak kaydeder; onay sesi ve `WDA_EXCLUDEFROMCAPTURE` korumalı `"Ekran Görüntüsü Alındı"` rozetini tetikler ve galeride tam ekran önizleme, silme ve klasörde gösterme desteği sunar.
 - **Çoklu Monitör (`ddagrab` DXGI) ve Kesintisiz `auto_focus`:** Bağlı tüm monitörleri DXGI `output_idx` sırasıyla (ad, çözünürlük, Hz, birincil ekran) listeler. Sabit monitör seçebilir veya fare tıklamasıyla **200 ms** / Alt+Tab ile **350 ms** içinde (**600 ms** soğuma süreli) ön plandaki pencereyi takip eden `auto_focus` modunu kullanabilirsiniz. Monitör geçişlerinde `temp_buffer` sıfırlanmaz; yeni FFmpeg süreci `-segment_start_number` ile mevcut kuyruğun ucuna eklenir. Seçili monitör çıkarılırsa çökmeden otomatik birincil monitöre (`output_idx=0`) döner.
 - **Karışık Çözünürlüklü Klip Koruması:** Snapshot içindeki tüm segmentler aynı çözünürlükteyse kayıpsız `-c copy` yolu korunur. Birden fazla çözünürlük (ör. `2560x1440` ve `1920x1080`) tespit edilirse en yeni segmentin çözünürlüğü hedef alınıp aktif GPU kodlayıcısıyla (`scale`/`pad`/`setsar=1`) sorunsuz birleştirilir.
 - **Zero-Copy Donanım Hızlandırma, Kalite Profilleri ve Otomatik Bitrate Ölçekleme:** `ddagrab` + `h264_nvenc` zero-copy hattında **Dengeli (`CQ 24`), Yüksek (`CQ 20`, varsayılan) ve Ultra (`CQ 17`)** VBR + Spatial AQ kalite profilleri (`h264_amf`, `h264_qsv` ve `libx264` karşılıklarıyla birlikte). Referans 2560×1440 bitrate değerleri aktif monitörün piksel oranına göre (`[0.45, 2.25]`, 100 kbps katına yuvarlanmış) yazılım `scale` filtresi eklemeden otomatik ölçeklenir.
@@ -30,6 +32,7 @@
 | Öğe | Varsayılan Değer |
 | --- | --- |
 | **Klip Alma Kısayolu** | `Ctrl+Shift+F10` *(Ayarlar ekranından özelleştirilebilir)* |
+| **Ekran Görüntüsü Kısayolu** | `Ctrl+Shift+F11` *(Ayarlar ekranından özelleştirilebilir)* |
 | **Kalite Profili** | `Yüksek` (`CQ 20`, `192 kbps` AAC) |
 | **Klip Klasörü** | `%USERPROFILE%\Videos\Clipper` *(değiştirilebilir)* |
 | **Küçük Resimler** | `<Klip Klasörü>\.thumbs\` *(Windows'ta gizli)* |
@@ -38,10 +41,10 @@
 
 ---
 
-## Kurulum ve Dağıtım (v0.2.2)
+## Kurulum ve Dağıtım (v0.2.3)
 
-1. **Kurulum paketi:** `Clipper_0.2.2_x64-setup.exe` (NSIS, Türkçe/İngilizce dil seçimi, `currentUser`, masaüstü ve Başlat Menüsü kısayolu, gömülü `ffmpeg.exe`).
-2. **Taşınabilir paket:** `Clipper_0.2.2_x64-portable.zip` (kurulumsuz `clipper.exe` + `ffmpeg.exe` aynı klasörde).
+1. **Kurulum paketi:** `Clipper_0.2.3_x64-setup.exe` (NSIS, Türkçe/İngilizce dil seçimi, `currentUser`, masaüstü ve Başlat Menüsü kısayolu, gömülü `ffmpeg.exe`).
+2. **Taşınabilir paket:** `Clipper_0.2.3_x64-portable.zip` (kurulumsuz `clipper.exe` + `ffmpeg.exe` aynı klasörde).
 
 ---
 

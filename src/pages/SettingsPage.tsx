@@ -219,6 +219,31 @@ export function SettingsPage({
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <p className="text-sm font-medium text-ink">Ekran Görüntüsü Kısayolu</p>
+                <StatusBadge
+                  tone={snapshot?.screenshotHotkeyRegistered ? "ok" : "amber"}
+                  label={snapshot?.screenshotHotkeyRegistered ? "Dinlemede" : "Kayıtsız"}
+                />
+              </div>
+              <p className="mt-0.5 text-xs text-ink-muted">
+                Aktif monitörü FFmpeg başlatmadan doğrudan Win32 GDI ile kayıpsız PNG olarak kaydeder.
+              </p>
+              {snapshot && !snapshot.screenshotHotkeyRegistered && (
+                <p className="mt-1 text-[11px] text-accent-bright">
+                  Bu kısayol başka bir uygulama tarafından kullanılıyor olabilir; boş bir kombinasyon seçin.
+                </p>
+              )}
+            </div>
+            <HotkeyInput
+              value={settings?.screenshotHotkey ?? "Ctrl+Shift+F11"}
+              disabled={isBusy || !snapshot}
+              onSave={(nextHotkey) => onPatchSettings({ screenshotHotkey: nextHotkey })}
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
             <div>
               <p className="text-sm font-medium text-ink">Varsayılan Klip Süresi</p>
               <p className="mt-0.5 text-xs text-ink-muted">
@@ -917,7 +942,7 @@ export function SettingsPage({
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <InfoRow
               label="Sürüm"
-              value={`Clipper v${snapshot?.appVersion ?? "0.2.2"}`}
+              value={`Clipper v${snapshot?.appVersion ?? "0.2.3"}`}
             />
             <InfoRow
               label="Aktif Kodlayıcı"
@@ -926,7 +951,7 @@ export function SettingsPage({
             />
             <InfoRow
               label="Aşama"
-              value="v0.2.2 · Yayın Sürümü"
+              value="v0.2.3 · Yayın Sürümü"
               icon={CheckCircle2}
             />
           </div>

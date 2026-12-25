@@ -420,8 +420,13 @@ mod imp {
 }
 
 /// Displays the non-activating, capture-excluded Win32 corner notification for ~2.2 seconds
-/// on the currently recorded DXGI monitor.
-pub fn show_clip_saved_overlay(active_output_idx: u32, corner: OverlayCorner, subtitle: String) {
+/// on the target DXGI monitor with custom title and subtitle.
+pub fn show_overlay_badge(
+    active_output_idx: u32,
+    corner: OverlayCorner,
+    title: String,
+    subtitle: String,
+) {
     let generation = OVERLAY_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     let monitors = monitor::list_monitors();
     let target = monitors
@@ -431,7 +436,13 @@ pub fn show_clip_saved_overlay(active_output_idx: u32, corner: OverlayCorner, su
         .or_else(|| monitors.first())
         .cloned();
 
-    imp::spawn_overlay_thread(target, corner, "Klip Alındı".to_string(), subtitle, generation);
+    imp::spawn_overlay_thread(target, corner, title, subtitle, generation);
+}
+
+/// Displays the non-activating, capture-excluded Win32 corner notification for ~2.2 seconds
+/// on the currently recorded DXGI monitor.
+pub fn show_clip_saved_overlay(active_output_idx: u32, corner: OverlayCorner, subtitle: String) {
+    show_overlay_badge(active_output_idx, corner, "Klip Alındı".to_string(), subtitle);
 }
 
 #[cfg(test)]

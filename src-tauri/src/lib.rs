@@ -10,6 +10,7 @@ mod monitor;
 mod overlay;
 mod power;
 mod recorder;
+mod screenshot;
 mod settings;
 mod sound;
 mod state;
@@ -71,12 +72,23 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(|app, _shortcut, event| {
+                .with_handler(|app, shortcut, event| {
                     if event.state == ShortcutState::Pressed {
+                        let action = hotkey::resolve_action(app, shortcut);
                         let handle = app.clone();
-                        tauri::async_runtime::spawn(async move {
-                            let _ = clipper::save_instant_clip(&handle).await;
-                        });
+                        match action {
+                            Some(hotkey::HotkeyAction::CaptureClip) => {
+                                tauri::async_runtime::spawn(async move {
+                                    let _ = clipper::save_instant_clip(&handle).await;
+                                });
+                            }
+                            Some(hotkey::HotkeyAction::CaptureScreenshot) => {
+                                tauri::async_runtime::spawn(async move {
+                                    let _ = screenshot::capture_screenshot(&handle).await;
+                                });
+                            }
+                            None => {}
+                        }
                     }
                 })
                 .build(),
@@ -104,6 +116,7 @@ pub fn run() {
             }
 
             let initial_hotkey = initial_settings.hotkey.clone();
+            let initial_screenshot_hotkey = initial_settings.screenshot_hotkey.clone();
             let app_state = AppState::initialize(settings_file, initial_settings);
             app.manage(app_state);
 
@@ -114,6 +127,9 @@ pub fn run() {
 
             let registered = hotkey::apply_hotkey(app.handle(), &initial_hotkey).is_ok();
             app.state::<AppState>().set_hotkey_registered(registered);
+            let shot_registered =
+                hotkey::apply_screenshot_hotkey(app.handle(), &initial_screenshot_hotkey).is_ok();
+            app.state::<AppState>().set_screenshot_hotkey_registered(shot_registered);
 
             // Start silently in the system tray (WebView2 suspended + Efficiency Mode) when launched via autostart.
             let launched_minimized = std::env::args().any(|arg| arg == "--minimized");
@@ -148,6 +164,7 @@ pub fn run() {
             commands::list_monitors,
             commands::reprobe_encoders,
             commands::save_clip_now,
+            commands::take_screenshot_now,
             commands::list_clips,
             commands::delete_clip,
             commands::reveal_clip_in_folder,

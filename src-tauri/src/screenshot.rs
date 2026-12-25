@@ -1,0 +1,330 @@
+use std::io::BufWriter;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use tauri::{AppHandle, Emitter, Manager};
+
+use crate::clipper::{self, ClipSavePayload, CLIP_SAVED_EVENT};
+use crate::library;
+use crate::monitor::{self, MonitorInfo, MonitorMode};
+use crate::overlay;
+use crate::sound;
+use crate::state::AppState;
+
+/// Converts a top-down 32-bit BGRA pixel buffer into a valid 24-bit RGB PNG payload.
+pub(crate) fn encode_bgra_to_png(bgra: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
+    if width == 0 || height == 0 {
+        return Err("Geçersiz ekran görüntüsü boyutu.".to_string());
+    }
+    let expected = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|n| n.checked_mul(4))
+        .ok_or_else(|| "Ekran görüntüsü boyutu taşma oluşturdu.".to_string())?;
+    if bgra.len() < expected {
+        return Err("Piksel tamponu beklenenden kısa.".to_string());
+    }
+
+    let pixel_count = (width as usize) * (height as usize);
+    let mut rgb = Vec::with_capacity(pixel_count * 3);
+    for px in bgra[..expected].chunks_exact(4) {
+        rgb.push(px[2]); // R
+        rgb.push(px[1]); // G
+        rgb.push(px[0]); // B
+    }
+
+    let mut out = Vec::with_capacity(pixel_count / 2 + 1024);
+    {
+        let writer = BufWriter::new(&mut out);
+        let mut encoder = png::Encoder::new(writer, width, height);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_compression(png::Compression::Fast);
+        let mut png_writer = encoder
+            .write_header()
+            .map_err(|err| format!("PNG başlığı yazılamadı: {err}"))?;
+        png_writer
+            .write_image_data(&rgb)
+            .map_err(|err| format!("PNG verisi sıkıştırılamadı: {err}"))?;
+    }
+    Ok(out)
+}
+
+fn write_png_atomic(path: &Path, png_bytes: &[u8]) -> Result<(), String> {
+    let part = path.with_extension("part.png");
+    std::fs::write(&part, png_bytes)
+        .map_err(|err| format!("Ekran görüntüsü dosyası yazılamadı: {err}"))?;
+    if let Err(err) = std::fs::rename(&part, path) {
+        let _ = std::fs::remove_file(&part);
+        return Err(format!("Ekran görüntüsü son konuma taşınamadı: {err}"));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+mod imp {
+    use super::*;
+    use core::ffi::c_void;
+
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Graphics::Gdi::{
+        BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC,
+        GetDIBits, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
+        SRCCOPY,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+
+    pub fn cursor_monitor_output_idx(monitors: &[MonitorInfo]) -> Option<u32> {
+        let mut pt = POINT::default();
+        if unsafe { GetCursorPos(&mut pt) }.is_ok() {
+            monitor::monitor_idx_for_point(monitors, pt.x, pt.y)
+        } else {
+            None
+        }
+    }
+
+    /// Captures the requested virtual-desktop rectangle via pure Win32 GDI `BitBlt`
+    /// using `SRCCOPY` only (deliberately omitting `CAPTUREBLT` to avoid layered-window conflicts).
+    pub fn capture_rect_bgra(
+        left: i32,
+        top: i32,
+        width: i32,
+        height: i32,
+    ) -> Result<Vec<u8>, String> {
+        if width <= 0 || height <= 0 {
+            return Err("Geçersiz monitör koordinatları.".to_string());
+        }
+
+        unsafe {
+            let screen_dc = GetDC(None);
+            if screen_dc.0.is_null() {
+                return Err("Ekran aygıt bağlamı (DC) alınamadı.".to_string());
+            }
+
+            let mem_dc = CreateCompatibleDC(Some(screen_dc));
+            if mem_dc.0.is_null() {
+                ReleaseDC(None, screen_dc);
+                return Err("Uyumlu bellek DC oluşturulamadı.".to_string());
+            }
+
+            let hbmp = CreateCompatibleBitmap(screen_dc, width, height);
+            if hbmp.0.is_null() {
+                let _ = DeleteDC(mem_dc);
+                ReleaseDC(None, screen_dc);
+                return Err("Uyumlu bitmap oluşturulamadı.".to_string());
+            }
+
+            let old_obj = SelectObject(mem_dc, hbmp.into());
+            let blt_res = BitBlt(
+                mem_dc,
+                0,
+                0,
+                width,
+                height,
+                Some(screen_dc),
+                left,
+                top,
+                SRCCOPY,
+            );
+
+            if let Err(err) = blt_res {
+                let _ = SelectObject(mem_dc, old_obj);
+                let _ = DeleteObject(hbmp.into());
+                let _ = DeleteDC(mem_dc);
+                ReleaseDC(None, screen_dc);
+                return Err(format!("BitBlt yakalama hatası: {err}"));
+            }
+
+            let mut bmi = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: width,
+                    biHeight: -height, // top-down DIB
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+
+            let byte_len = (width as usize) * (height as usize) * 4;
+            let mut buffer = vec![0u8; byte_len];
+            let copied_lines = GetDIBits(
+                mem_dc,
+                hbmp,
+                0,
+                height as u32,
+                Some(buffer.as_mut_ptr().cast::<c_void>()),
+                &mut bmi,
+                DIB_RGB_COLORS,
+            );
+
+            let _ = SelectObject(mem_dc, old_obj);
+            let _ = DeleteObject(hbmp.into());
+            let _ = DeleteDC(mem_dc);
+            ReleaseDC(None, screen_dc);
+
+            if copied_lines == 0 {
+                return Err("GetDIBits piksel verisini okuyamadı.".to_string());
+            }
+
+            Ok(buffer)
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod imp {
+    use super::*;
+
+    pub fn cursor_monitor_output_idx(_monitors: &[MonitorInfo]) -> Option<u32> {
+        None
+    }
+
+    pub fn capture_rect_bgra(
+        _left: i32,
+        _top: i32,
+        _width: i32,
+        _height: i32,
+    ) -> Result<Vec<u8>, String> {
+        Err("Ekran görüntüsü yakalama yalnızca Windows üzerinde desteklenir.".to_string())
+    }
+}
+
+fn select_target_monitor(mode: &MonitorMode, monitors: &[MonitorInfo]) -> Option<MonitorInfo> {
+    if monitors.is_empty() {
+        return None;
+    }
+    let idx = match mode {
+        MonitorMode::Fixed { output_idx } => *output_idx,
+        MonitorMode::AutoFocus => monitor::foreground_monitor_output_idx(monitors)
+            .or_else(|| imp::cursor_monitor_output_idx(monitors))
+            .unwrap_or(0),
+    };
+    monitors
+        .iter()
+        .find(|m| m.output_idx == idx)
+        .or_else(|| monitors.iter().find(|m| m.is_primary))
+        .or_else(|| monitors.first())
+        .cloned()
+}
+
+/// Captures the active monitor directly via Win32 GDI `BitBlt` (no FFmpeg spawn),
+/// saves `{App}_{YYYY-MM-DD}_{HH-MM-SS}.png` into `clipsDir`, fires sound + capture-excluded
+/// Win32 badge (`Ekran Görüntüsü Alındı`), and emits `clip-saved` so the gallery updates immediately.
+pub async fn capture_screenshot(app: &AppHandle) -> Result<ClipSavePayload, String> {
+    let state = app.state::<AppState>();
+    let settings = state.current_settings();
+    let clips_dir = PathBuf::from(&settings.clips_dir);
+    let monitor_mode = settings.monitor_mode.clone();
+    let started = Instant::now();
+    let app_prefix = clipper::foreground_app_prefix();
+
+    let (target_idx, width, height, output_path) =
+        tokio::task::spawn_blocking(move || -> Result<(u32, u32, u32, PathBuf), String> {
+            let monitors = monitor::list_monitors();
+            let mon = select_target_monitor(&monitor_mode, &monitors)
+                .ok_or_else(|| "Aktif monitör bulunamadı.".to_string())?;
+            let w = (mon.right - mon.left).max(1);
+            let h = (mon.bottom - mon.top).max(1);
+
+            let bgra = imp::capture_rect_bgra(mon.left, mon.top, w, h)?;
+            let png_bytes = encode_bgra_to_png(&bgra, w as u32, h as u32)?;
+
+            std::fs::create_dir_all(&clips_dir)
+                .map_err(|err| format!("Klip klasörü oluşturulamadı: {err}"))?;
+            let output_path = clipper::generate_unique_media_path(&clips_dir, &app_prefix, "png");
+            write_png_atomic(&output_path, &png_bytes)?;
+
+            Ok((mon.output_idx, w as u32, h as u32, output_path))
+        })
+        .await
+        .map_err(|err| format!("Ekran görüntüsü görevi hatası: {err}"))??;
+
+    // Trigger instant audio + capture-excluded corner badge (`WDA_EXCLUDEFROMCAPTURE` prevents leaks).
+    let label_prefix = clipper::foreground_app_prefix();
+    if settings.sound_enabled {
+        sound::play_clip_saved_chime(settings.sound_volume_pct, &settings.custom_sound_path);
+    }
+    if settings.overlay_enabled {
+        let subtitle = format!("{width}×{height} · {label_prefix}");
+        overlay::show_overlay_badge(
+            target_idx,
+            settings.overlay_corner,
+            "Ekran Görüntüsü Alındı".to_string(),
+            subtitle,
+        );
+    }
+
+    let item = library::build_screenshot_item(&output_path, width, height)?;
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    let payload = ClipSavePayload {
+        clip: item,
+        segments_used: 0,
+        elapsed_ms,
+        pruned_count: 0,
+    };
+
+    let _ = app.emit(CLIP_SAVED_EVENT, &payload);
+    Ok(payload)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn encodes_bgra_buffer_to_valid_png_with_expected_dimensions() {
+        let width = 8u32;
+        let height = 4u32;
+        let mut bgra = Vec::with_capacity((width * height * 4) as usize);
+        for y in 0..height {
+            for x in 0..width {
+                // B, G, R, A
+                bgra.extend_from_slice(&[(x * 30) as u8, (y * 60) as u8, 220, 255]);
+            }
+        }
+
+        let png_bytes = encode_bgra_to_png(&bgra, width, height).unwrap();
+        assert_eq!(&png_bytes[0..8], b"\x89PNG\r\n\x1a\n");
+
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("clipper_png_test_{nonce}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("Desktop_2026-12-25_23-10-00.png");
+        write_png_atomic(&path, &png_bytes).unwrap();
+
+        assert_eq!(library::parse_png_dimensions(&path), Some((width, height)));
+        let item = library::build_screenshot_item(&path, width, height).unwrap();
+        assert_eq!(item.media_kind, library::MediaKind::Screenshot);
+        assert_eq!(item.width, Some(width));
+        assert_eq!(item.height, Some(height));
+        assert_eq!(item.thumbnail_path.as_deref(), Some(item.path.as_str()));
+
+        // Verify full decode succeeds cleanly.
+        let decoder = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(&path).unwrap()));
+        let mut reader = decoder.read_info().unwrap();
+        let mut decoded = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut decoded).unwrap();
+        assert_eq!(info.width, width);
+        assert_eq!(info.height, height);
+        assert_eq!(decoded[0], 220); // first pixel R
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn captures_real_small_gdi_rect_to_png_without_captureblt() {
+        let monitors = monitor::list_monitors();
+        let mon = monitors.iter().find(|m| m.is_primary).expect("primary monitor");
+        let bgra = imp::capture_rect_bgra(mon.left, mon.top, 64, 64).unwrap();
+        let png_bytes = encode_bgra_to_png(&bgra, 64, 64).unwrap();
+        assert_eq!(&png_bytes[0..8], b"\x89PNG\r\n\x1a\n");
+        assert!(png_bytes.len() > 64);
+    }
+}

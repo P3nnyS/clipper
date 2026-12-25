@@ -7,9 +7,11 @@ import {
   quitApp,
   reprobeEncoders,
   saveClipNow,
+  takeScreenshotNow,
   subscribeAppStateChanged,
   subscribeClipsChanged,
   subscribeClipSaved,
+  subscribeClipThumbnailReady,
   subscribeRecorderMetrics,
   toggleRecordingStatus,
   updateSettings,
@@ -22,6 +24,7 @@ interface UseAppStateResult {
   clips: ClipItem[];
   clipsLoading: boolean;
   isSavingClip: boolean;
+  isTakingScreenshot: boolean;
   lastSavedToast: ClipSavePayload | null;
   error: string | null;
   isBusy: boolean;
@@ -32,6 +35,8 @@ interface UseAppStateResult {
   refreshEncoders: () => Promise<void>;
   refreshClips: () => Promise<void>;
   captureClipNow: () => Promise<ClipSavePayload | null>;
+  captureScreenshotNow: () => Promise<ClipSavePayload | null>;
+  removeClipLocal: (id: string) => void;
   dismissToast: () => void;
   clearError: () => void;
   minimizeToTrayNow: () => Promise<void>;
@@ -43,6 +48,7 @@ export function useAppState(): UseAppStateResult {
   const [clips, setClips] = useState<ClipItem[]>([]);
   const [clipsLoading, setClipsLoading] = useState(false);
   const [isSavingClip, setIsSavingClip] = useState(false);
+  const [isTakingScreenshot, setIsTakingScreenshot] = useState(false);
   const [lastSavedToast, setLastSavedToast] = useState<ClipSavePayload | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isBusy, setIsBusy] = useState(false);
@@ -66,6 +72,7 @@ export function useAppState(): UseAppStateResult {
     let unlistenMetrics: (() => void) | undefined;
     let unlistenClips: (() => void) | undefined;
     let unlistenSaved: (() => void) | undefined;
+    let unlistenThumb: (() => void) | undefined;
 
     (async () => {
       try {
@@ -116,8 +123,23 @@ export function useAppState(): UseAppStateResult {
 
       unlistenSaved = await subscribeClipSaved((payload) => {
         if (active) {
+          // Instantly prepend the new clip/screenshot without rescanning the entire folder.
+          setClips((prev) => [
+            payload.clip,
+            ...prev.filter((item) => item.id !== payload.clip.id),
+          ]);
           setLastSavedToast(payload);
           setError(null);
+        }
+      });
+
+      unlistenThumb = await subscribeClipThumbnailReady((ready) => {
+        if (active) {
+          setClips((prev) =>
+            prev.map((item) =>
+              item.id === ready.id ? { ...item, thumbnailPath: ready.thumbnailPath } : item,
+            ),
+          );
         }
       });
     })();
@@ -128,6 +150,7 @@ export function useAppState(): UseAppStateResult {
       unlistenMetrics?.();
       unlistenClips?.();
       unlistenSaved?.();
+      unlistenThumb?.();
     };
   }, [refreshClips]);
 
@@ -193,6 +216,10 @@ export function useAppState(): UseAppStateResult {
     setIsSavingClip(true);
     try {
       const payload = await saveClipNow();
+      setClips((prev) => [
+        payload.clip,
+        ...prev.filter((item) => item.id !== payload.clip.id),
+      ]);
       setLastSavedToast(payload);
       setError(null);
       return payload;
@@ -202,6 +229,29 @@ export function useAppState(): UseAppStateResult {
     } finally {
       setIsSavingClip(false);
     }
+  }, []);
+
+  const captureScreenshotNow = useCallback(async (): Promise<ClipSavePayload | null> => {
+    setIsTakingScreenshot(true);
+    try {
+      const payload = await takeScreenshotNow();
+      setClips((prev) => [
+        payload.clip,
+        ...prev.filter((item) => item.id !== payload.clip.id),
+      ]);
+      setLastSavedToast(payload);
+      setError(null);
+      return payload;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      return null;
+    } finally {
+      setIsTakingScreenshot(false);
+    }
+  }, []);
+
+  const removeClipLocal = useCallback((id: string) => {
+    setClips((prev) => prev.filter((item) => item.id !== id));
   }, []);
 
   const minimizeToTrayNow = useCallback(async () => {
@@ -229,6 +279,7 @@ export function useAppState(): UseAppStateResult {
     clips,
     clipsLoading,
     isSavingClip,
+    isTakingScreenshot,
     lastSavedToast,
     error,
     isBusy,
@@ -239,6 +290,8 @@ export function useAppState(): UseAppStateResult {
     refreshEncoders,
     refreshClips,
     captureClipNow,
+    captureScreenshotNow,
+    removeClipLocal,
     dismissToast: () => setLastSavedToast(null),
     clearError: () => setError(null),
     minimizeToTrayNow,

@@ -53,6 +53,7 @@ pub struct AppSnapshot {
     pub settings: AppSettings,
     pub settings_file: String,
     pub hotkey_registered: bool,
+    pub screenshot_hotkey_registered: bool,
     pub is_saving_clip: bool,
     pub efficiency_mode_active: bool,
     pub clips_dir_exists: bool,
@@ -112,6 +113,7 @@ pub struct AppState {
     is_quitting: AtomicBool,
     tray_active: AtomicBool,
     hotkey_registered: AtomicBool,
+    screenshot_hotkey_registered: AtomicBool,
     efficiency_mode_active: AtomicBool,
     pub is_saving_clip: AtomicBool,
     started_at_unix_secs: u64,
@@ -138,6 +140,7 @@ impl AppState {
             is_quitting: AtomicBool::new(false),
             tray_active: AtomicBool::new(false),
             hotkey_registered: AtomicBool::new(false),
+            screenshot_hotkey_registered: AtomicBool::new(false),
             efficiency_mode_active: AtomicBool::new(false),
             is_saving_clip: AtomicBool::new(false),
             started_at_unix_secs,
@@ -158,6 +161,11 @@ impl AppState {
 
     pub fn set_hotkey_registered(&self, registered: bool) {
         self.hotkey_registered.store(registered, Ordering::SeqCst);
+    }
+
+    pub fn set_screenshot_hotkey_registered(&self, registered: bool) {
+        self.screenshot_hotkey_registered
+            .store(registered, Ordering::SeqCst);
     }
 
     pub fn set_efficiency_mode(&self, active: bool) {
@@ -311,6 +319,9 @@ impl AppState {
         if let Some(hotkey) = patch.hotkey {
             next.hotkey = hotkey;
         }
+        if let Some(screenshot_hotkey) = patch.screenshot_hotkey {
+            next.screenshot_hotkey = screenshot_hotkey;
+        }
         if let Some(value) = patch.mic_enabled {
             next.mic_enabled = value;
         }
@@ -394,6 +405,7 @@ impl AppState {
             settings: guard.settings.clone(),
             settings_file: guard.settings_file.to_string_lossy().into_owned(),
             hotkey_registered: self.hotkey_registered.load(Ordering::SeqCst),
+            screenshot_hotkey_registered: self.screenshot_hotkey_registered.load(Ordering::SeqCst),
             is_saving_clip: self.is_saving_clip.load(Ordering::SeqCst),
             efficiency_mode_active: self.efficiency_mode_active.load(Ordering::SeqCst),
             clips_dir_exists,

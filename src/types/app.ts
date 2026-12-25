@@ -23,10 +23,13 @@ export interface MonitorInfo {
 export type QualityProfile = "balanced" | "high" | "ultra";
 export type OverlayCorner = "top-right" | "top-left";
 
+export type MediaKind = "video" | "screenshot";
+
 export interface AppSettings {
   clipDurationSecs: number;
   fps: number;
   hotkey: string;
+  screenshotHotkey: string;
   micEnabled: boolean;
   systemAudioEnabled: boolean;
   systemAudioVolumePct: number;
@@ -49,6 +52,7 @@ export interface SettingsPatch {
   clipDurationSecs?: number;
   fps?: number;
   hotkey?: string;
+  screenshotHotkey?: string;
   micEnabled?: boolean;
   systemAudioEnabled?: boolean;
   systemAudioVolumePct?: number;
@@ -126,6 +130,7 @@ export interface ClipItem {
   id: string;
   fileName: string;
   path: string;
+  mediaKind: MediaKind;
   thumbnailPath: string | null;
   sizeBytes: number;
   durationSecs: number;
@@ -133,6 +138,12 @@ export interface ClipItem {
   height: number | null;
   fps: number | null;
   createdAtUnixSecs: number;
+}
+
+export interface ClipThumbnailReadyEvent {
+  id: string;
+  path: string;
+  thumbnailPath: string;
 }
 
 export interface ClipSavePayload {
@@ -147,6 +158,7 @@ export interface AppSnapshot {
   settings: AppSettings;
   settingsFile: string;
   hotkeyRegistered: boolean;
+  screenshotHotkeyRegistered: boolean;
   isSavingClip: boolean;
   efficiencyModeActive: boolean;
   clipsDirExists: boolean;
