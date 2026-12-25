@@ -241,13 +241,10 @@ export function Sidebar({
           </div>
         </div>
 
-        <div className="flex items-center justify-between px-1 text-[11px] text-ink-subtle">
+        <div className="flex items-center px-1 text-[11px] text-ink-subtle">
           <span className="inline-flex items-center gap-1.5">
             <ShieldCheck className="h-3.5 w-3.5 text-ok" />
             {t("sidebar.localMode")}
-          </span>
-          <span className="font-mono text-[10px] text-ink-subtle">
-            {t("sidebar.localOnly")}
           </span>
         </div>
       </div>

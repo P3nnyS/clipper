@@ -2,7 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Camera,
   CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Film,
+  HelpCircle,
   Loader2,
   Maximize2,
   Minimize2,
@@ -27,6 +31,7 @@ import type { ClipItem, EditorTimelineAssets, NavPage, TrimMode } from "../types
 interface EditorPageProps {
   clips: ClipItem[];
   selectedClip: ClipItem | null;
+  activeEncoderName?: string;
   onSelectClip: (clip: ClipItem) => void;
   onClipUpdated: (clip: ClipItem) => void;
   onNavigate: (page: NavPage) => void;
@@ -35,9 +40,21 @@ interface EditorPageProps {
 const MIN_TRIM_GAP_SECS = 0.3;
 const SPEED_OPTIONS = [0.25, 0.5, 1, 1.5, 2] as const;
 
+function formatShortClipLabel(fileName: string): string {
+  const stem = fileName.replace(/\.mp4$/i, "");
+  // Format `{Prefix}_YYYY-MM-DD_HH-MM-SS[_trim...]` into compact `{Prefix} · HH:MM:SS`
+  const m = /^(.+?)_\d{4}-\d{2}-\d{2}_(\d{2})-(\d{2})-(\d{2})(.*)$/.exec(stem);
+  if (m) {
+    const suffix = m[5] ? m[5].replace(/^_/, " ") : "";
+    return `${m[1]} · ${m[2]}:${m[3]}:${m[4]}${suffix ? ` ${suffix}` : ""}`;
+  }
+  return stem;
+}
+
 export function EditorPage({
   clips,
   selectedClip,
+  activeEncoderName,
   onSelectClip,
   onClipUpdated,
   onNavigate,
@@ -46,6 +63,8 @@ export function EditorPage({
   const playerContainerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const timelineRef = useRef<HTMLDivElement | null>(null);
+  const stripScrollRef = useRef<HTMLDivElement | null>(null);
+  const shortcutsRef = useRef<HTMLDivElement | null>(null);
   const activeDragRef = useRef<"start" | "end" | "playhead" | null>(null);
 
   const [duration, setDuration] = useState(0);
@@ -56,6 +75,7 @@ export function EditorPage({
   const [playbackRate, setPlaybackRate] = useState<number>(1);
   const [loopRange, setLoopRange] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [trimStart, setTrimStart] = useState(0);
   const [trimEnd, setTrimEnd] = useState(0);
   const [trimMode, setTrimMode] = useState<TrimMode>("lossless_copy");
@@ -67,6 +87,8 @@ export function EditorPage({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [releaseVideoForOverwrite, setReleaseVideoForOverwrite] = useState(false);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
 
   const [timelineAssets, setTimelineAssets] = useState<EditorTimelineAssets | null>(null);
   const [assetsLoading, setAssetsLoading] = useState(false);
@@ -148,6 +170,51 @@ export function EditorPage({
     document.addEventListener("fullscreenchange", onFullscreenChange);
     return () => document.removeEventListener("fullscreenchange", onFullscreenChange);
   }, []);
+
+  // Close shortcuts popover on outside click / Esc
+  useEffect(() => {
+    if (!shortcutsOpen) return;
+    const onOutside = (event: MouseEvent) => {
+      if (shortcutsRef.current && !shortcutsRef.current.contains(event.target as Node)) {
+        setShortcutsOpen(false);
+      }
+    };
+    const onEsc = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setShortcutsOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onOutside);
+    window.addEventListener("keydown", onEsc);
+    return () => {
+      document.removeEventListener("mousedown", onOutside);
+      window.removeEventListener("keydown", onEsc);
+    };
+  }, [shortcutsOpen]);
+
+  // Track horizontal overflow state on the OTHER CLIPS strip
+  const updateStripScrollState = useCallback(() => {
+    const el = stripScrollRef.current;
+    if (!el) {
+      setCanScrollLeft(false);
+      setCanScrollRight(false);
+      return;
+    }
+    setCanScrollLeft(el.scrollLeft > 4);
+    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+  }, []);
+
+  useEffect(() => {
+    updateStripScrollState();
+    window.addEventListener("resize", updateStripScrollState);
+    return () => window.removeEventListener("resize", updateStripScrollState);
+  }, [videoClips.length, updateStripScrollState]);
+
+  const scrollStrip = (direction: -1 | 1) => {
+    const el = stripScrollRef.current;
+    if (!el) return;
+    el.scrollBy({ left: direction * 240, behavior: "smooth" });
+  };
 
   const seekTo = useCallback(
     (time: number) => {
@@ -339,7 +406,7 @@ export function EditorPage({
         overwrite,
         trimMode,
       });
-      setCacheBust((v) => v + 1);
+      setCacheBust(Date.now());
       onClipUpdated(result);
       if (overwrite) {
         setStatusMessage(t("editor.savedOverwrite", { name: result.fileName }));
@@ -400,21 +467,22 @@ export function EditorPage({
   const selectedLen = Math.max(0, trimEnd - trimStart);
   const effectiveVolume = muted ? 0 : volume;
   const waveformPeaks = timelineAssets?.waveformPeaks ?? [];
+  const encoderLabel = activeEncoderName || "libx264";
 
   return (
-    <div className="flex h-full flex-col gap-4 overflow-y-auto p-5">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="flex h-full min-h-0 flex-col gap-2.5 overflow-y-auto px-4 py-3">
+      {/* Compact Header */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
-          <h1 className="truncate text-lg font-bold tracking-tight text-ink">
+          <h1 className="truncate text-base font-bold tracking-tight text-ink">
             {clip.fileName.replace(/\.mp4$/i, "")}
           </h1>
-          <p className="mt-0.5 text-xs tabular-nums text-ink-muted">
+          <p className="text-[11px] tabular-nums text-ink-muted">
             {clip.width && clip.height ? `${clip.width}×${clip.height} · ` : ""}
             {clip.fps ? `${Math.round(clip.fps)} FPS · ` : ""}
             {formatBytes(clip.sizeBytes)} ·{" "}
             {trimMode === "frame_accurate"
-              ? t("editor.frameAccurateTag")
+              ? t("editor.frameAccurateTag", { encoder: encoderLabel })
               : t("editor.losslessTag")}
           </p>
         </div>
@@ -432,12 +500,12 @@ export function EditorPage({
       <div
         ref={playerContainerRef}
         className={cn(
-          "flex min-h-[380px] flex-col overflow-hidden border border-line bg-surface",
-          isFullscreen ? "h-screen w-screen rounded-none border-0" : "flex-1 rounded-2xl",
+          "flex min-h-[340px] flex-1 flex-col overflow-hidden border border-line bg-surface",
+          isFullscreen ? "h-screen w-screen rounded-none border-0" : "rounded-2xl",
         )}
       >
-        {/* Video Viewport */}
-        <div className="relative flex min-h-[250px] flex-1 items-center justify-center overflow-hidden bg-[#06080b]">
+        {/* Maximized Video Viewport */}
+        <div className="relative flex min-h-[210px] flex-1 items-center justify-center overflow-hidden bg-[#06080b]">
           <video
             ref={videoRef}
             src={videoSrc}
@@ -479,29 +547,26 @@ export function EditorPage({
                 setPreviewingRange(false);
               }
             }}
-            className={cn(
-              "w-full cursor-pointer object-contain",
-              isFullscreen ? "h-full max-h-full" : "max-h-[420px]",
-            )}
+            className="h-full w-full cursor-pointer object-contain"
           />
         </div>
 
-        {/* Custom Dark Player Controls & Filmstrip/Waveform Timeline */}
-        <div className="space-y-3.5 border-t border-line bg-surface p-4">
+        {/* Tight Custom Dark Player Controls & Filmstrip/Waveform Timeline */}
+        <div className="space-y-2.5 border-t border-line bg-surface px-3.5 py-2.5">
           {/* Transport Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
                 onClick={togglePlay}
-                className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-accent text-[#141008] transition-colors hover:bg-accent-bright"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-accent text-[#141008] transition-colors hover:bg-accent-bright"
                 aria-label={isPlaying ? t("editor.pause") : t("editor.play")}
-                title={isPlaying ? t("editor.pause") : t("editor.play")}
+                title={`${isPlaying ? t("editor.pause") : t("editor.play")} (Space)`}
               >
                 {isPlaying ? (
-                  <Pause className="h-4 w-4" />
+                  <Pause className="h-3.5 w-3.5" />
                 ) : (
-                  <Play className="ms-0.5 h-4 w-4 fill-current" />
+                  <Play className="ms-0.5 h-3.5 w-3.5 fill-current" />
                 )}
               </button>
 
@@ -511,7 +576,7 @@ export function EditorPage({
                 aria-pressed={loopRange}
                 title={t("editor.loopRange")}
                 className={cn(
-                  "inline-flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium transition-colors",
+                  "inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium transition-colors",
                   loopRange
                     ? "border-accent/60 bg-accent-soft text-accent-bright"
                     : "border-line-strong bg-elevated text-ink-muted hover:text-ink",
@@ -521,20 +586,21 @@ export function EditorPage({
                 <span className="hidden sm:inline">{t("editor.loopRange")}</span>
               </button>
 
-              <div className="flex items-center gap-1.5 rounded-lg border border-line-strong bg-elevated px-2 py-1">
+              <div className="flex h-8 items-center gap-1.5 rounded-lg border border-line-strong bg-elevated px-2">
                 <button
                   type="button"
                   onClick={() => {
                     if (muted && volume === 0) setVolume(0.5);
                     setMuted((m) => !m);
                   }}
+                  title={`${muted || volume === 0 ? t("editor.unmute") : t("editor.mute")} (M)`}
                   className="text-ink-muted hover:text-ink"
                   aria-label={muted || volume === 0 ? t("editor.unmute") : t("editor.mute")}
                 >
                   {muted || volume === 0 ? (
-                    <VolumeX className="h-4 w-4" />
+                    <VolumeX className="h-3.5 w-3.5" />
                   ) : (
-                    <Volume2 className="h-4 w-4" />
+                    <Volume2 className="h-3.5 w-3.5" />
                   )}
                 </button>
                 <input
@@ -553,18 +619,22 @@ export function EditorPage({
                 />
               </div>
 
-              <select
-                value={playbackRate}
-                aria-label={t("editor.speed")}
-                onChange={(e) => setPlaybackRate(Number(e.target.value))}
-                className="h-9 cursor-pointer rounded-lg border border-line-strong bg-elevated px-2 font-mono text-[11px] font-medium text-ink focus:border-accent/60 focus:outline-none"
-              >
-                {SPEED_OPTIONS.map((rate) => (
-                  <option key={rate} value={rate} className="bg-[#151921] text-ink">
-                    {rate}×
-                  </option>
-                ))}
-              </select>
+              <div className="relative flex items-center">
+                <select
+                  value={playbackRate}
+                  aria-label={t("editor.speed")}
+                  title={t("editor.speed")}
+                  onChange={(e) => setPlaybackRate(Number(e.target.value))}
+                  className="h-8 cursor-pointer appearance-none rounded-lg border border-line-strong bg-elevated ps-2.5 pe-6 font-mono text-[11px] font-medium text-ink focus:border-accent/60 focus:outline-none"
+                >
+                  {SPEED_OPTIONS.map((rate) => (
+                    <option key={rate} value={rate} className="bg-[#151921] text-ink">
+                      {rate}×
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="pointer-events-none absolute end-1.5 h-3.5 w-3.5 text-ink-muted" />
+              </div>
 
               <span className="ms-1 font-mono text-xs tabular-nums text-ink">
                 {formatTimePrecise(currentTime)}{" "}
@@ -575,16 +645,18 @@ export function EditorPage({
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
+                title={`${t("editor.setStart")} (I)`}
                 onClick={() => {
                   const next = Math.max(0, Math.min(currentTime, trimEnd - MIN_TRIM_GAP_SECS));
                   setTrimStart(next);
                 }}
-                className="rounded-lg border border-line-strong bg-elevated px-2.5 py-1.5 text-[11px] font-medium text-ink hover:bg-interactive"
+                className="h-8 rounded-lg border border-line-strong bg-elevated px-2.5 text-[11px] font-medium text-ink hover:bg-interactive"
               >
                 {t("editor.setStart")}
               </button>
               <button
                 type="button"
+                title={`${t("editor.setEnd")} (O)`}
                 onClick={() => {
                   const next = Math.min(
                     duration,
@@ -592,14 +664,14 @@ export function EditorPage({
                   );
                   setTrimEnd(next);
                 }}
-                className="rounded-lg border border-line-strong bg-elevated px-2.5 py-1.5 text-[11px] font-medium text-ink hover:bg-interactive"
+                className="h-8 rounded-lg border border-line-strong bg-elevated px-2.5 text-[11px] font-medium text-ink hover:bg-interactive"
               >
                 {t("editor.setEnd")}
               </button>
               <button
                 type="button"
                 onClick={handlePreviewSelection}
-                className="rounded-lg border border-accent/35 bg-accent-soft px-2.5 py-1.5 text-[11px] font-semibold text-accent-bright hover:bg-accent/25"
+                className="h-8 rounded-lg border border-accent/35 bg-accent-soft px-2.5 text-[11px] font-semibold text-accent-bright hover:bg-accent/25"
               >
                 {t("editor.previewRange")}
               </button>
@@ -631,6 +703,36 @@ export function EditorPage({
               >
                 <RotateCcw className="h-3.5 w-3.5" />
               </button>
+
+              {/* Shortcuts Popover Button */}
+              <div ref={shortcutsRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setShortcutsOpen((open) => !open)}
+                  title={t("editor.shortcutsTitle")}
+                  aria-label={t("editor.shortcutsTitle")}
+                  aria-expanded={shortcutsOpen}
+                  className={cn(
+                    "inline-flex h-8 w-8 items-center justify-center rounded-lg border transition-colors",
+                    shortcutsOpen
+                      ? "border-accent/60 bg-accent-soft text-accent-bright"
+                      : "border-line-strong bg-elevated text-ink-muted hover:text-ink",
+                  )}
+                >
+                  <HelpCircle className="h-3.5 w-3.5" />
+                </button>
+                {shortcutsOpen && (
+                  <div className="absolute bottom-10 end-0 z-40 w-72 rounded-xl border border-line-strong bg-[#151921] p-3 text-start shadow-2xl">
+                    <p className="text-[11px] font-semibold text-ink">
+                      {t("editor.shortcutsTitle")}
+                    </p>
+                    <p className="mt-1.5 text-[11px] leading-relaxed text-ink-muted">
+                      {t("editor.shortcutsHint")}
+                    </p>
+                  </div>
+                )}
+              </div>
+
               <button
                 type="button"
                 onClick={() => void handleToggleFullscreen()}
@@ -648,7 +750,7 @@ export function EditorPage({
           </div>
 
           {/* Dual-Handle Filmstrip + 120-Point Waveform Timeline (always LTR chronologically) */}
-          <div className="select-none space-y-1.5">
+          <div className="select-none space-y-1">
             <div
               ref={timelineRef}
               dir="ltr"
@@ -656,7 +758,7 @@ export function EditorPage({
               onPointerMove={handlePointerMove}
               onPointerUp={handlePointerUp}
               onPointerCancel={handlePointerUp}
-              className="relative h-16 cursor-pointer overflow-hidden rounded-xl border border-line-strong bg-[#0d1015]"
+              className="relative h-14 cursor-pointer overflow-hidden rounded-xl border border-line-strong bg-[#0d1015]"
             >
               {/* 10-frame horizontal filmstrip */}
               {filmstripUrl ? (
@@ -684,7 +786,7 @@ export function EditorPage({
                 <svg
                   viewBox="0 0 120 40"
                   preserveAspectRatio="none"
-                  className="pointer-events-none absolute inset-x-0 bottom-0.5 h-10 w-full"
+                  className="pointer-events-none absolute inset-x-0 bottom-0.5 h-9 w-full"
                 >
                   {waveformPeaks.map((peak, idx) => {
                     const barHeight = Math.max(1.2, peak * 36);
@@ -734,7 +836,7 @@ export function EditorPage({
                 style={{ left: `${startPct}%`, width: `${Math.max(0, endPct - startPct)}%` }}
               />
 
-              {/* Start handle */}
+              {/* Start handle with double vertical grip lines (||) */}
               <div
                 role="slider"
                 tabIndex={0}
@@ -744,12 +846,13 @@ export function EditorPage({
                 aria-valuenow={trimStart}
                 onPointerDown={(e) => handlePointerDown("start", e)}
                 style={{ left: `${startPct}%` }}
-                className="absolute inset-y-0 z-20 flex w-3.5 -translate-x-1/2 cursor-ew-resize items-center justify-center rounded-l-md bg-accent text-[#141008] shadow-lg hover:bg-accent-bright"
+                className="absolute inset-y-0 z-20 flex w-3.5 -translate-x-1/2 cursor-ew-resize items-center justify-center gap-[2px] rounded-l-md bg-accent text-[#141008] shadow-lg hover:bg-accent-bright"
               >
-                <span className="h-6 w-0.5 rounded-full bg-[#141008]/60" />
+                <span className="h-5 w-0.5 rounded-full bg-[#141008]/65" />
+                <span className="h-5 w-0.5 rounded-full bg-[#141008]/65" />
               </div>
 
-              {/* End handle */}
+              {/* End handle with double vertical grip lines (||) */}
               <div
                 role="slider"
                 tabIndex={0}
@@ -759,16 +862,20 @@ export function EditorPage({
                 aria-valuenow={trimEnd}
                 onPointerDown={(e) => handlePointerDown("end", e)}
                 style={{ left: `${endPct}%` }}
-                className="absolute inset-y-0 z-20 flex w-3.5 -translate-x-1/2 cursor-ew-resize items-center justify-center rounded-r-md bg-accent text-[#141008] shadow-lg hover:bg-accent-bright"
+                className="absolute inset-y-0 z-20 flex w-3.5 -translate-x-1/2 cursor-ew-resize items-center justify-center gap-[2px] rounded-r-md bg-accent text-[#141008] shadow-lg hover:bg-accent-bright"
               >
-                <span className="h-6 w-0.5 rounded-full bg-[#141008]/60" />
+                <span className="h-5 w-0.5 rounded-full bg-[#141008]/65" />
+                <span className="h-5 w-0.5 rounded-full bg-[#141008]/65" />
               </div>
 
-              {/* Live Playhead */}
+              {/* Live Playhead with top cap */}
               <div
-                className="pointer-events-none absolute inset-y-0 z-10 w-0.5 -translate-x-1/2 bg-white shadow-[0_0_8px_rgba(255,255,255,0.75)]"
+                className="pointer-events-none absolute inset-y-0 z-10 flex -translate-x-1/2 flex-col items-center"
                 style={{ left: `${playheadPct}%` }}
-              />
+              >
+                <span className="h-2 w-2.5 shrink-0 rounded-b-sm bg-white shadow" />
+                <span className="w-0.5 flex-1 bg-white shadow-[0_0_8px_rgba(255,255,255,0.75)]" />
+              </div>
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] tabular-nums text-ink-muted">
@@ -778,13 +885,12 @@ export function EditorPage({
               </span>
               <span>{t("editor.endLabel", { time: formatTimePrecise(trimEnd) })}</span>
             </div>
-            <p className="text-[10px] text-ink-subtle">{t("editor.shortcutsHint")}</p>
           </div>
 
           {/* Two-Mode Trim Footer */}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
-            <div className="flex flex-wrap items-center gap-4">
-              <div className="flex items-center gap-1 rounded-lg border border-line bg-canvas p-1">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-line pt-2.5">
+            <div className="flex flex-wrap items-center gap-3.5">
+              <div className="flex items-center gap-1 rounded-lg border border-line bg-canvas p-0.5">
                 <button
                   type="button"
                   title={t("editor.modeLosslessDesc")}
@@ -813,14 +919,19 @@ export function EditorPage({
                 </button>
               </div>
 
-              <label className="inline-flex cursor-pointer select-none items-center gap-2 text-xs text-ink-muted">
+              <label
+                title={t("editor.overwriteTooltip")}
+                className="inline-flex cursor-pointer select-none items-center gap-2 text-xs text-ink-muted"
+              >
                 <input
                   type="checkbox"
                   checked={overwrite}
                   onChange={(e) => setOverwrite(e.target.checked)}
                   className="h-3.5 w-3.5 accent-amber-500"
                 />
-                {t("editor.overwrite")}
+                <span className={cn(overwrite && "font-medium text-[#ff9aa4]")}>
+                  {t("editor.overwrite")}
+                </span>
               </label>
             </div>
 
@@ -828,74 +939,117 @@ export function EditorPage({
               type="button"
               disabled={isTrimming || selectedLen < MIN_TRIM_GAP_SECS}
               onClick={() => void handleTrimSave()}
-              className="inline-flex h-9 items-center gap-2 rounded-lg bg-accent px-4 text-xs font-semibold text-[#141008] transition-colors hover:bg-accent-bright disabled:opacity-50"
+              className={cn(
+                "inline-flex h-8 items-center gap-2 rounded-lg px-4 text-xs font-semibold transition-colors disabled:opacity-50",
+                overwrite
+                  ? "bg-rec text-white hover:bg-[#ff5d6d]"
+                  : "bg-accent text-[#141008] hover:bg-accent-bright",
+              )}
             >
               {isTrimming ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
               ) : (
                 <Scissors className="h-3.5 w-3.5" />
               )}
-              {isTrimming ? t("editor.trimming") : t("editor.trimAndSave")}
+              {isTrimming
+                ? t("editor.trimming")
+                : overwrite
+                  ? t("editor.overwriteAndSave")
+                  : t("editor.trimAndSave")}
             </button>
           </div>
 
           {statusMessage && (
-            <div className="flex items-center gap-2 rounded-lg border border-ok/35 bg-ok-soft px-3 py-2 text-xs text-[#6ee7a0]">
-              <CheckCircle2 className="h-4 w-4 shrink-0" />
+            <div className="flex items-center gap-2 rounded-lg border border-ok/35 bg-ok-soft px-3 py-1.5 text-xs text-[#6ee7a0]">
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
               <span>{statusMessage}</span>
             </div>
           )}
 
           {errorMessage && (
-            <div className="rounded-lg border border-[#ff4557]/35 bg-rec-soft px-3 py-2 text-xs text-[#ff8a96]">
+            <div className="rounded-lg border border-[#ff4557]/35 bg-rec-soft px-3 py-1.5 text-xs text-[#ff8a96]">
               {errorMessage}
             </div>
           )}
         </div>
       </div>
 
-      {/* Quick Clip Switcher Strip */}
+      {/* Compact Quick Clip Switcher Strip with fade edges & scroll buttons */}
       {videoClips.length > 1 && (
-        <div className="space-y-2">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-subtle">
-            {t("editor.otherClips")}
-          </p>
-          <div className="flex gap-2.5 overflow-x-auto pb-1">
-            {videoClips.map((item) => {
-              const selected = item.id === clip.id;
-              const thumb = item.thumbnailPath ? toAssetUrl(item.thumbnailPath) : "";
-              return (
+        <div className="shrink-0 space-y-1.5">
+          <div className="flex items-center justify-between">
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-subtle">
+              {t("editor.otherClips")}
+            </p>
+            {(canScrollLeft || canScrollRight) && (
+              <div className="flex items-center gap-1">
                 <button
-                  key={item.id}
                   type="button"
-                  onClick={() => onSelectClip(item)}
-                  className={cn(
-                    "flex w-44 shrink-0 items-center gap-2.5 rounded-lg border p-1.5 text-start transition-colors",
-                    selected
-                      ? "border-accent/60 bg-accent-soft"
-                      : "border-line bg-surface hover:border-line-strong hover:bg-elevated",
-                  )}
+                  disabled={!canScrollLeft}
+                  onClick={() => scrollStrip(-1)}
+                  aria-label={t("editor.scrollLeft")}
+                  className="inline-flex h-5 w-5 items-center justify-center rounded border border-line bg-elevated text-ink-muted hover:text-ink disabled:opacity-35"
                 >
-                  <div className="relative h-10 w-16 shrink-0 overflow-hidden rounded bg-[#080a0d]">
-                    {thumb ? (
-                      <img src={thumb} alt="" className="h-full w-full object-cover" />
-                    ) : (
-                      <div className="flex h-full w-full items-center justify-center text-ink-subtle">
-                        <Film className="h-3.5 w-3.5" />
-                      </div>
-                    )}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-[11px] font-semibold text-ink">
-                      {item.fileName.replace(/\.mp4$/i, "")}
-                    </p>
-                    <p className="font-mono text-[10px] tabular-nums text-ink-subtle">
-                      {formatDuration(item.durationSecs)}
-                    </p>
-                  </div>
+                  <ChevronLeft className="h-3 w-3" />
                 </button>
-              );
-            })}
+                <button
+                  type="button"
+                  disabled={!canScrollRight}
+                  onClick={() => scrollStrip(1)}
+                  aria-label={t("editor.scrollRight")}
+                  className="inline-flex h-5 w-5 items-center justify-center rounded border border-line bg-elevated text-ink-muted hover:text-ink disabled:opacity-35"
+                >
+                  <ChevronRight className="h-3 w-3" />
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="relative" dir="ltr">
+            <div
+              ref={stripScrollRef}
+              onScroll={updateStripScrollState}
+              className="flex gap-2 overflow-x-auto pb-0.5"
+            >
+              {videoClips.map((item) => {
+                const selected = item.id === clip.id;
+                const thumb = item.thumbnailPath ? toAssetUrl(item.thumbnailPath) : "";
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    title={item.fileName}
+                    onClick={() => onSelectClip(item)}
+                    className={cn(
+                      "flex w-44 shrink-0 items-center gap-2 rounded-lg border p-1 text-start transition-colors",
+                      selected
+                        ? "border-accent/60 bg-accent-soft"
+                        : "border-line bg-surface hover:border-line-strong hover:bg-elevated",
+                    )}
+                  >
+                    <div className="relative h-9 w-16 shrink-0 overflow-hidden rounded bg-[#080a0d]">
+                      {thumb ? (
+                        <img src={thumb} alt="" className="h-full w-full object-cover" />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center text-ink-subtle">
+                          <Film className="h-3.5 w-3.5" />
+                        </div>
+                      )}
+                      <span className="absolute bottom-0.5 end-0.5 rounded bg-black/80 px-1 py-px font-mono text-[9px] font-medium tabular-nums text-white">
+                        {formatDuration(item.durationSecs)}
+                      </span>
+                    </div>
+                    <p className="min-w-0 flex-1 truncate text-[11px] font-semibold text-ink">
+                      {formatShortClipLabel(item.fileName)}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+
+            {canScrollRight && (
+              <div className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-canvas to-transparent" />
+            )}
           </div>
         </div>
       )}
