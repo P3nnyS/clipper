@@ -7,6 +7,7 @@ use crate::monitor::MonitorMode;
 
 pub const SETTINGS_FILE_NAME: &str = "settings.json";
 pub const DEFAULT_HOTKEY: &str = "Ctrl+Shift+F10";
+pub const DEFAULT_SCREENSHOT_HOTKEY: &str = "Ctrl+Shift+F11";
 pub const DEFAULT_CLIP_DURATION_SECS: u32 = 30;
 pub const SEGMENT_DURATION_SECS: u32 = 1;
 
@@ -46,6 +47,8 @@ pub struct AppSettings {
     pub fps: u32,
     /// Global shortcut string (default: "Ctrl+Shift+F10").
     pub hotkey: String,
+    /// Global shortcut string for active-monitor PNG screenshots (default: "Ctrl+Shift+F11").
+    pub screenshot_hotkey: String,
     pub mic_enabled: bool,
     pub system_audio_enabled: bool,
     /// Per-channel volume gain in percent (0..=200, default 100 = zero filter overhead).
@@ -77,6 +80,7 @@ impl Default for AppSettings {
             clip_duration_secs: DEFAULT_CLIP_DURATION_SECS,
             fps: 30,
             hotkey: DEFAULT_HOTKEY.to_string(),
+            screenshot_hotkey: DEFAULT_SCREENSHOT_HOTKEY.to_string(),
             mic_enabled: true,
             system_audio_enabled: true,
             system_audio_volume_pct: 100,
@@ -103,6 +107,7 @@ pub struct SettingsPatch {
     pub clip_duration_secs: Option<u32>,
     pub fps: Option<u32>,
     pub hotkey: Option<String>,
+    pub screenshot_hotkey: Option<String>,
     pub mic_enabled: Option<bool>,
     pub system_audio_enabled: Option<bool>,
     pub system_audio_volume_pct: Option<u32>,
@@ -183,6 +188,11 @@ pub fn normalize_settings(mut settings: AppSettings, fallback_clips_dir: &Path) 
     } else {
         settings.hotkey = settings.hotkey.trim().to_string();
     }
+    if settings.screenshot_hotkey.trim().is_empty() {
+        settings.screenshot_hotkey = DEFAULT_SCREENSHOT_HOTKEY.to_string();
+    } else {
+        settings.screenshot_hotkey = settings.screenshot_hotkey.trim().to_string();
+    }
     if settings.clips_dir.trim().is_empty() {
         settings.clips_dir = fallback_clips_dir.to_string_lossy().into_owned();
     } else {
@@ -244,6 +254,7 @@ mod tests {
             clip_duration_secs: 61,
             fps: 60,
             hotkey: "Ctrl+Shift+F9".to_string(),
+            screenshot_hotkey: "Ctrl+Shift+F12".to_string(),
             mic_enabled: false,
             system_audio_enabled: true,
             system_audio_volume_pct: 125,
@@ -269,6 +280,7 @@ mod tests {
         assert_eq!(reloaded.clip_duration_secs, 61);
         assert_eq!(reloaded.fps, 60);
         assert_eq!(reloaded.hotkey, "Ctrl+Shift+F9");
+        assert_eq!(reloaded.screenshot_hotkey, "Ctrl+Shift+F12");
         assert!(!reloaded.mic_enabled);
         assert_eq!(reloaded.clips_dir, "D:\\MyClips");
         assert!(!reloaded.minimize_to_tray);
@@ -303,8 +315,33 @@ mod tests {
         assert_eq!(loaded.clip_duration_secs, 30);
         assert_eq!(loaded.fps, 30);
         assert_eq!(loaded.hotkey, "Ctrl+Shift+F10");
+        assert_eq!(loaded.screenshot_hotkey, "Ctrl+Shift+F11");
         assert!(!loaded.autostart_enabled);
         assert_eq!(loaded.clips_dir, "C:\\Users\\Demo\\Videos\\Clipper");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn defaults_screenshot_hotkey_for_legacy_settings_json() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("clipper_settings_legacy_{nonce}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.json");
+        std::fs::write(
+            &file,
+            r#"{"clipDurationSecs":30,"fps":60,"hotkey":"Ctrl+Shift+F10","clipsDir":"C:\\Clips"}"#,
+        )
+        .unwrap();
+        let fallback = PathBuf::from("C:\\Users\\Demo\\Videos\\Clipper");
+
+        let loaded = load_settings(&file, &fallback);
+        assert_eq!(loaded.hotkey, "Ctrl+Shift+F10");
+        assert_eq!(loaded.screenshot_hotkey, DEFAULT_SCREENSHOT_HOTKEY);
+        assert_eq!(loaded.fps, 60);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

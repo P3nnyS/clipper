@@ -1,13 +1,25 @@
+use std::collections::HashMap;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Mutex, OnceLock};
 use std::time::UNIX_EPOCH;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::ffmpeg::configure_background_command;
 
 pub const CLIPS_CHANGED_EVENT: &str = "clips-changed";
+pub const CLIP_THUMBNAIL_READY_EVENT: &str = "clip-thumbnail-ready";
 pub const THUMBS_DIR_NAME: &str = ".thumbs";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaKind {
+    #[default]
+    Video,
+    Screenshot,
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -15,6 +27,7 @@ pub struct ClipItem {
     pub id: String,
     pub file_name: String,
     pub path: String,
+    pub media_kind: MediaKind,
     pub thumbnail_path: Option<String>,
     pub size_bytes: u64,
     pub duration_secs: f64,
@@ -24,12 +37,84 @@ pub struct ClipItem {
     pub created_at_unix_secs: u64,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClipThumbnailReadyPayload {
+    pub id: String,
+    pub path: String,
+    pub thumbnail_path: String,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
 struct MediaMetadata {
     duration_secs: f64,
     width: Option<u32>,
     height: Option<u32>,
     fps: Option<f32>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct CachedMediaEntry {
+    size_bytes: u64,
+    modified_nanos: u128,
+    metadata: MediaMetadata,
+}
+
+fn metadata_cache() -> &'static Mutex<HashMap<PathBuf, CachedMediaEntry>> {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, CachedMediaEntry>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn file_modified_nanos(meta: &std::fs::Metadata) -> u128 {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0)
+}
+
+fn probe_media_metadata_cached(
+    ffmpeg_path: &Path,
+    clip_path: &Path,
+    size_bytes: u64,
+    modified_nanos: u128,
+) -> MediaMetadata {
+    if let Ok(cache) = metadata_cache().lock() {
+        if let Some(entry) = cache.get(clip_path) {
+            if entry.size_bytes == size_bytes && entry.modified_nanos == modified_nanos {
+                return entry.metadata;
+            }
+        }
+    }
+
+    let metadata = probe_media_metadata(ffmpeg_path, clip_path);
+    if let Ok(mut cache) = metadata_cache().lock() {
+        cache.insert(
+            clip_path.to_path_buf(),
+            CachedMediaEntry {
+                size_bytes,
+                modified_nanos,
+                metadata,
+            },
+        );
+    }
+    metadata
+}
+
+/// Reads width and height from a PNG file's 24-byte IHDR header without decoding pixel data.
+pub fn parse_png_dimensions(path: &Path) -> Option<(u32, u32)> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut header = [0u8; 24];
+    file.read_exact(&mut header).ok()?;
+    if &header[0..8] != b"\x89PNG\r\n\x1a\n" || &header[12..16] != b"IHDR" {
+        return None;
+    }
+    let width = u32::from_be_bytes([header[16], header[17], header[18], header[19]]);
+    let height = u32::from_be_bytes([header[20], header[21], header[22], header[23]]);
+    if width == 0 || height == 0 {
+        return None;
+    }
+    Some((width, height))
 }
 
 /// Ensures the requested file resides inside `clips_dir` to prevent path traversal operations.
@@ -165,17 +250,12 @@ pub fn ensure_thumbnail(
         return Some(thumb_path);
     }
 
-    let seek_secs = if duration_secs > 1.5 {
-        (duration_secs * 0.15).min(1.5)
-    } else {
-        0.0
-    };
-    let seek_str = format!("{seek_secs:.2}");
+    let seek_str = if duration_secs > 0.3 { "0.2" } else { "0.0" };
 
     let mut cmd = Command::new(ffmpeg_path);
-    cmd.args(["-hide_banner", "-loglevel", "error", "-y", "-ss", &seek_str, "-i"])
+    cmd.args(["-hide_banner", "-loglevel", "error", "-y", "-ss", seek_str, "-i"])
         .arg(clip_path)
-        .args(["-frames:v", "1", "-vf", "scale=640:-2", "-q:v", "3"])
+        .args(["-frames:v", "1", "-vf", "scale=640:-2", "-q:v", "4"])
         .arg(&thumb_path)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -187,6 +267,82 @@ pub fn ensure_thumbnail(
     } else {
         None
     }
+}
+
+pub fn build_screenshot_item(screenshot_path: &Path, width: u32, height: u32) -> Result<ClipItem, String> {
+    let file_name = screenshot_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| "Geçersiz dosya adı.".to_string())?
+        .to_string();
+    let meta = std::fs::metadata(screenshot_path)
+        .map_err(|err| format!("Dosya bilgisi okunamadı: {err}"))?;
+    let created_at_unix_secs = meta
+        .created()
+        .or_else(|_| meta.modified())
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let path_str = screenshot_path.to_string_lossy().into_owned();
+
+    Ok(ClipItem {
+        id: file_name.clone(),
+        file_name,
+        path: path_str.clone(),
+        media_kind: MediaKind::Screenshot,
+        thumbnail_path: Some(path_str),
+        size_bytes: meta.len(),
+        duration_secs: 0.0,
+        width: Some(width),
+        height: Some(height),
+        fps: None,
+        created_at_unix_secs,
+    })
+}
+
+/// Builds a `ClipItem` immediately without blocking on thumbnail generation.
+pub fn build_clip_item_fast(
+    ffmpeg_path: &Path,
+    clips_dir: &Path,
+    clip_path: &Path,
+) -> Result<ClipItem, String> {
+    let file_name = clip_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| "Geçersiz dosya adı.".to_string())?
+        .to_string();
+
+    let meta = std::fs::metadata(clip_path)
+        .map_err(|err| format!("Dosya bilgisi okunamadı: {err}"))?;
+    let size_bytes = meta.len();
+    let modified_nanos = file_modified_nanos(&meta);
+    let created_at_unix_secs = meta
+        .created()
+        .or_else(|_| meta.modified())
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+
+    let media = probe_media_metadata_cached(ffmpeg_path, clip_path, size_bytes, modified_nanos);
+    let existing_thumb = thumbnail_path_for(clips_dir, clip_path);
+
+    Ok(ClipItem {
+        id: file_name.clone(),
+        file_name,
+        path: clip_path.to_string_lossy().into_owned(),
+        media_kind: MediaKind::Video,
+        thumbnail_path: existing_thumb
+            .is_file()
+            .then(|| existing_thumb.to_string_lossy().into_owned()),
+        size_bytes,
+        duration_secs: media.duration_secs,
+        width: media.width,
+        height: media.height,
+        fps: media.fps,
+        created_at_unix_secs,
+    })
 }
 
 pub fn build_clip_item(
@@ -204,6 +360,7 @@ pub fn build_clip_item(
     let meta = std::fs::metadata(clip_path)
         .map_err(|err| format!("Dosya bilgisi okunamadı: {err}"))?;
     let size_bytes = meta.len();
+    let modified_nanos = file_modified_nanos(&meta);
     let created_at_unix_secs = meta
         .created()
         .or_else(|_| meta.modified())
@@ -212,7 +369,7 @@ pub fn build_clip_item(
         .map(|d| d.as_secs())
         .unwrap_or(0);
 
-    let media = probe_media_metadata(ffmpeg_path, clip_path);
+    let media = probe_media_metadata_cached(ffmpeg_path, clip_path, size_bytes, modified_nanos);
     let thumb = ensure_thumbnail(
         ffmpeg_path,
         clips_dir,
@@ -225,6 +382,7 @@ pub fn build_clip_item(
         id: file_name.clone(),
         file_name,
         path: clip_path.to_string_lossy().into_owned(),
+        media_kind: MediaKind::Video,
         thumbnail_path: thumb.map(|p| p.to_string_lossy().into_owned()),
         size_bytes,
         duration_secs: media.duration_secs,
@@ -253,7 +411,42 @@ pub fn list_clips(ffmpeg_path: Option<&Path>, clips_dir: &Path) -> Vec<ClipItem>
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
-        if !name.to_lowercase().ends_with(".mp4") || name.to_lowercase().ends_with(".part.mp4") {
+        let lower = name.to_lowercase();
+        if lower.ends_with(".part.mp4") || lower.ends_with(".part.png") {
+            continue;
+        }
+
+        if lower.ends_with(".png") {
+            let (width, height) = parse_png_dimensions(&path)
+                .map(|(w, h)| (Some(w), Some(h)))
+                .unwrap_or((None, None));
+            if let Ok(meta) = entry.metadata() {
+                let created_at_unix_secs = meta
+                    .created()
+                    .or_else(|_| meta.modified())
+                    .ok()
+                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                let path_str = path.to_string_lossy().into_owned();
+                items.push(ClipItem {
+                    id: name.to_string(),
+                    file_name: name.to_string(),
+                    path: path_str.clone(),
+                    media_kind: MediaKind::Screenshot,
+                    thumbnail_path: Some(path_str),
+                    size_bytes: meta.len(),
+                    duration_secs: 0.0,
+                    width,
+                    height,
+                    fps: None,
+                    created_at_unix_secs,
+                });
+            }
+            continue;
+        }
+
+        if !lower.ends_with(".mp4") {
             continue;
         }
 
@@ -274,6 +467,7 @@ pub fn list_clips(ffmpeg_path: Option<&Path>, clips_dir: &Path) -> Vec<ClipItem>
                 id: name.to_string(),
                 file_name: name.to_string(),
                 path: path.to_string_lossy().into_owned(),
+                media_kind: MediaKind::Video,
                 thumbnail_path: thumb.is_file().then(|| thumb.to_string_lossy().into_owned()),
                 size_bytes: meta.len(),
                 duration_secs: 0.0,
@@ -300,6 +494,10 @@ pub fn delete_clip(clips_dir: &Path, target_path: &Path) -> Result<(), String> {
         .map_err(|err| format!("Klip silinemedi: {err}"))?;
     if thumb.is_file() {
         let _ = std::fs::remove_file(thumb);
+    }
+    if let Ok(mut cache) = metadata_cache().lock() {
+        cache.remove(&canonical);
+        cache.remove(target_path);
     }
     Ok(())
 }

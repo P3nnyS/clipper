@@ -107,7 +107,7 @@ pub fn sanitize_app_prefix(raw: &str) -> String {
 }
 
 #[cfg(windows)]
-fn foreground_app_prefix() -> String {
+pub(crate) fn foreground_app_prefix() -> String {
     use std::ffi::OsString;
     use std::os::windows::ffi::OsStringExt;
     use windows::core::PWSTR;
@@ -177,7 +177,7 @@ fn foreground_app_prefix() -> String {
 }
 
 #[cfg(not(windows))]
-fn foreground_app_prefix() -> String {
+pub(crate) fn foreground_app_prefix() -> String {
     "Desktop".to_string()
 }
 
@@ -200,20 +200,38 @@ fn local_timestamp_stamp() -> String {
     format!("{secs}")
 }
 
-pub fn generate_unique_clip_path(clips_dir: &Path, app_prefix: &str) -> PathBuf {
+pub fn generate_unique_media_path(clips_dir: &Path, app_prefix: &str, ext: &str) -> PathBuf {
     let prefix = sanitize_app_prefix(app_prefix);
     let stamp = local_timestamp_stamp();
-    let base = clips_dir.join(format!("{prefix}_{stamp}.mp4"));
+    let base = clips_dir.join(format!("{prefix}_{stamp}.{ext}"));
     if !base.exists() {
         return base;
     }
     for idx in 2..=999 {
-        let candidate = clips_dir.join(format!("{prefix}_{stamp}_{idx}.mp4"));
+        let candidate = clips_dir.join(format!("{prefix}_{stamp}_{idx}.{ext}"));
         if !candidate.exists() {
             return candidate;
         }
     }
-    clips_dir.join(format!("{prefix}_{stamp}_extra.mp4"))
+    clips_dir.join(format!("{prefix}_{stamp}_extra.{ext}"))
+}
+
+pub fn generate_unique_clip_path(clips_dir: &Path, app_prefix: &str) -> PathBuf {
+    generate_unique_media_path(clips_dir, app_prefix, "mp4")
+}
+
+pub fn build_clip_saved_payload(
+    clip: ClipItem,
+    segments_used: usize,
+    elapsed_ms: u64,
+    pruned_count: usize,
+) -> ClipSavePayload {
+    ClipSavePayload {
+        clip,
+        segments_used,
+        elapsed_ms,
+        pruned_count,
+    }
 }
 
 /// Parses a batched `ffmpeg -hide_banner -i s0.ts -i s1.ts ...` stderr dump into per-input
@@ -644,18 +662,21 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
         overlay::show_clip_saved_overlay(active_output_idx, settings.overlay_corner, subtitle);
     }
 
-    // Step 3: Run lossless concat, thumbnail, and storage cap enforcement on a background thread.
-    let (clip_item, pruned_count) = tokio::task::spawn_blocking(move || {
-        let res = (|| -> Result<(ClipItem, usize), String> {
-            std::fs::create_dir_all(&clips_dir)
+    // Step 3: Run concat on a background thread and emit `clip-saved` immediately after rename
+    // without blocking on thumbnail generation.
+    let ffmpeg_for_concat = ffmpeg_path.clone();
+    let clips_dir_for_concat = clips_dir.clone();
+    let (clip_item, output_path, pruned_count) = tokio::task::spawn_blocking(move || {
+        let res = (|| -> Result<(ClipItem, PathBuf, usize), String> {
+            std::fs::create_dir_all(&clips_dir_for_concat)
                 .map_err(|err| format!("Klip klasörü oluşturulamadı: {err}"))?;
 
-            let output_path = generate_unique_clip_path(&clips_dir, &app_prefix);
-            let stream_infos = probe_segments_info(&ffmpeg_path, &frozen_segments);
+            let output_path = generate_unique_clip_path(&clips_dir_for_concat, &app_prefix);
+            let stream_infos = probe_segments_info(&ffmpeg_for_concat, &frozen_segments);
             let dims: Vec<Option<(u32, u32)>> = stream_infos.iter().map(|i| i.dims).collect();
             if let Some((target_w, target_h)) = detect_target_resolution(&dims) {
                 run_mixed_resolution_concat_ffmpeg(
-                    &ffmpeg_path,
+                    &ffmpeg_for_concat,
                     &frozen_segments,
                     &stream_infos,
                     target_w,
@@ -667,13 +688,17 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
                     &output_path,
                 )?;
             } else {
-                run_concat_ffmpeg(&ffmpeg_path, &frozen_segments, &snap_dir, &output_path)?;
+                run_concat_ffmpeg(&ffmpeg_for_concat, &frozen_segments, &snap_dir, &output_path)?;
             }
 
-            let item = library::build_clip_item(&ffmpeg_path, &clips_dir, &output_path, true)?;
-            let pruned =
-                library::enforce_storage_limit(&clips_dir, max_storage_gb, Some(&output_path));
-            Ok((item, pruned))
+            let item =
+                library::build_clip_item_fast(&ffmpeg_for_concat, &clips_dir_for_concat, &output_path)?;
+            let pruned = library::enforce_storage_limit(
+                &clips_dir_for_concat,
+                max_storage_gb,
+                Some(&output_path),
+            );
+            Ok((item, output_path, pruned))
         })();
         let _ = std::fs::remove_dir_all(&snap_dir);
         res
@@ -682,12 +707,38 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
     .map_err(|err| format!("Klip kayıt görevi hatası: {err}"))??;
 
     let elapsed_ms = started.elapsed().as_millis() as u64;
-    let payload = ClipSavePayload {
-        clip: clip_item.clone(),
-        segments_used,
-        elapsed_ms,
-        pruned_count,
-    };
+    let payload = build_clip_saved_payload(clip_item.clone(), segments_used, elapsed_ms, pruned_count);
+
+    // Emit immediately so the gallery prepends the new card without rescanning clips_dir.
+    let _ = app.emit(CLIP_SAVED_EVENT, &payload);
+    if pruned_count > 0 {
+        let _ = app.emit(CLIPS_CHANGED_EVENT, ());
+    }
+
+    // Step 4: Generate thumbnail asynchronously (`-ss 0.2 -frames:v 1 -q:v 4`) and patch only that card.
+    let app_for_thumb = app.clone();
+    let thumb_id = clip_item.id.clone();
+    let thumb_clip_path = clip_item.path.clone();
+    let thumb_duration = clip_item.duration_secs;
+    tauri::async_runtime::spawn(async move {
+        let maybe_thumb = tokio::task::spawn_blocking(move || {
+            library::ensure_thumbnail(&ffmpeg_path, &clips_dir, &output_path, thumb_duration, true)
+        })
+        .await
+        .ok()
+        .flatten();
+
+        if let Some(thumb_path) = maybe_thumb {
+            let _ = app_for_thumb.emit(
+                library::CLIP_THUMBNAIL_READY_EVENT,
+                library::ClipThumbnailReadyPayload {
+                    id: thumb_id,
+                    path: thumb_clip_path,
+                    thumbnail_path: thumb_path.to_string_lossy().into_owned(),
+                },
+            );
+        }
+    });
 
     let body = format!(
         "{} ({:.0} sn) kaydedildi.",
@@ -700,9 +751,6 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
         .title("Clipper — Klip Kaydedildi")
         .body(body)
         .show();
-
-    let _ = app.emit(CLIP_SAVED_EVENT, &payload);
-    let _ = app.emit(CLIPS_CHANGED_EVENT, ());
 
     Ok(payload)
 }
@@ -967,5 +1015,33 @@ mod tests {
         assert!(item.duration_secs >= 1.7 && item.duration_secs <= 2.4);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn builds_instant_clip_saved_payload_before_thumbnail_completes() {
+        let item = ClipItem {
+            id: "Desktop_2026-12-25_23-10-00.mp4".to_string(),
+            file_name: "Desktop_2026-12-25_23-10-00.mp4".to_string(),
+            path: "C:\\Clips\\Desktop_2026-12-25_23-10-00.mp4".to_string(),
+            media_kind: library::MediaKind::Video,
+            thumbnail_path: None,
+            size_bytes: 1_234_567,
+            duration_secs: 30.0,
+            width: Some(2560),
+            height: Some(1440),
+            fps: Some(60.0),
+            created_at_unix_secs: 1_766_690_000,
+        };
+        let payload = build_clip_saved_payload(item, 30, 84, 0);
+        assert_eq!(payload.clip.media_kind, library::MediaKind::Video);
+        assert!(payload.clip.thumbnail_path.is_none());
+        assert_eq!(payload.segments_used, 30);
+        assert_eq!(payload.elapsed_ms, 84);
+        assert_eq!(payload.pruned_count, 0);
+
+        let json = serde_json::to_value(&payload).unwrap();
+        assert_eq!(json["clip"]["mediaKind"], "video");
+        assert!(json["clip"]["thumbnailPath"].is_null());
+        assert_eq!(json["elapsedMs"], 84);
     }
 }

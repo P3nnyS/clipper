@@ -50,7 +50,11 @@ export function EditorPage({
 
   const [releaseVideoForOverwrite, setReleaseVideoForOverwrite] = useState(false);
 
-  const clip = selectedClip ?? clips[0] ?? null;
+  const videoClips = clips.filter((item) => item.mediaKind !== "screenshot");
+  const clip =
+    (selectedClip && selectedClip.mediaKind !== "screenshot" ? selectedClip : null) ??
+    videoClips[0] ??
+    null;
 
   useEffect(() => {
     setDuration(clip?.durationSecs ?? 0);

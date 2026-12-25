@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { AlertCircle, CheckCircle2, Scissors, X } from "lucide-react";
+import { AlertCircle, CheckCircle2, Maximize2, Scissors, X } from "lucide-react";
 import { Titlebar } from "./components/layout/Titlebar";
 import { Sidebar } from "./components/layout/Sidebar";
 import { useAppState } from "./hooks/useAppState";
@@ -12,12 +12,14 @@ import type { ClipItem, NavPage } from "./types/app";
 export function App() {
   const [activePage, setActivePage] = useState<NavPage>("clips");
   const [editingClip, setEditingClip] = useState<ClipItem | null>(null);
+  const [previewScreenshot, setPreviewScreenshot] = useState<ClipItem | null>(null);
 
   const {
     snapshot,
     clips,
     clipsLoading,
     isSavingClip,
+    isTakingScreenshot,
     lastSavedToast,
     error,
     isBusy,
@@ -27,6 +29,8 @@ export function App() {
     refreshEncoders,
     refreshClips,
     captureClipNow,
+    captureScreenshotNow,
+    removeClipLocal,
     dismissToast,
     clearError,
     minimizeToTrayNow,
@@ -82,8 +86,13 @@ export function App() {
               clips={clips}
               clipsLoading={clipsLoading}
               isSavingClip={isSavingClip}
+              isTakingScreenshot={isTakingScreenshot}
+              previewScreenshot={previewScreenshot}
+              onSetPreviewScreenshot={setPreviewScreenshot}
               onCaptureClipNow={() => void captureClipNow()}
+              onTakeScreenshotNow={() => void captureScreenshotNow()}
               onRefreshClips={() => void refreshClips()}
+              onClipDeleted={removeClipLocal}
               onOpenInEditor={handleOpenInEditor}
               onNavigate={setActivePage}
             />
@@ -94,8 +103,10 @@ export function App() {
               snapshot={snapshot}
               isBusy={isBusy}
               isSavingClip={isSavingClip}
+              isTakingScreenshot={isTakingScreenshot}
               onToggleRecording={() => void toggleRecording()}
               onCaptureClipNow={() => void captureClipNow()}
+              onTakeScreenshotNow={() => void captureScreenshotNow()}
               onPatchSettings={patchSettings}
               onRefreshEncoders={() => void refreshEncoders()}
               onHideToTray={() => void minimizeToTrayNow()}
@@ -105,7 +116,7 @@ export function App() {
 
           {activePage === "editor" && (
             <EditorPage
-              clips={clips}
+              clips={clips.filter((c) => c.mediaKind !== "screenshot")}
               selectedClip={editingClip}
               onSelectClip={setEditingClip}
               onClipUpdated={(updated) => {
@@ -133,7 +144,11 @@ export function App() {
             <div className="fixed bottom-5 right-5 z-50 flex max-w-sm items-center gap-3 rounded-xl border border-accent/45 bg-[#151a23] px-4 py-3 shadow-2xl">
               <CheckCircle2 className="h-5 w-5 shrink-0 text-ok" />
               <div className="min-w-0 flex-1">
-                <p className="text-xs font-semibold text-ink">Klip kaydedildi</p>
+                <p className="text-xs font-semibold text-ink">
+                  {lastSavedToast.clip.mediaKind === "screenshot"
+                    ? "Ekran görüntüsü kaydedildi"
+                    : "Klip kaydedildi"}
+                </p>
                 <p className="truncate font-mono text-[11px] text-ink-muted">
                   {lastSavedToast.clip.fileName} · {lastSavedToast.elapsedMs} ms
                   {lastSavedToast.prunedCount > 0 ? ` · ${lastSavedToast.prunedCount} eski silindi` : ""}
@@ -142,13 +157,27 @@ export function App() {
               <button
                 type="button"
                 onClick={() => {
-                  handleOpenInEditor(lastSavedToast.clip);
+                  if (lastSavedToast.clip.mediaKind === "screenshot") {
+                    setPreviewScreenshot(lastSavedToast.clip);
+                    setActivePage("clips");
+                  } else {
+                    handleOpenInEditor(lastSavedToast.clip);
+                  }
                   dismissToast();
                 }}
                 className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-accent px-2.5 py-1.5 text-[11px] font-semibold text-[#141008] hover:bg-accent-bright"
               >
-                <Scissors className="h-3 w-3" />
-                Düzenle
+                {lastSavedToast.clip.mediaKind === "screenshot" ? (
+                  <>
+                    <Maximize2 className="h-3 w-3" />
+                    Önizle
+                  </>
+                ) : (
+                  <>
+                    <Scissors className="h-3 w-3" />
+                    Düzenle
+                  </>
+                )}
               </button>
               <button
                 type="button"

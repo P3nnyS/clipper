@@ -1,6 +1,7 @@
 import {
   Activity,
   AlertCircle,
+  Camera,
   CheckCircle2,
   Clapperboard,
   Cpu,
@@ -27,8 +28,10 @@ interface CapturePageProps {
   snapshot: AppSnapshot | null;
   isBusy: boolean;
   isSavingClip: boolean;
+  isTakingScreenshot: boolean;
   onToggleRecording: () => void;
   onCaptureClipNow: () => void;
+  onTakeScreenshotNow: () => void;
   onPatchSettings: (patch: SettingsPatch) => Promise<boolean>;
   onRefreshEncoders: () => void;
   onHideToTray: () => void;
@@ -42,8 +45,10 @@ export function CapturePage({
   snapshot,
   isBusy,
   isSavingClip,
+  isTakingScreenshot,
   onToggleRecording,
   onCaptureClipNow,
+  onTakeScreenshotNow,
   onPatchSettings,
   onRefreshEncoders,
   onHideToTray,
@@ -91,6 +96,20 @@ export function CapturePage({
         </div>
 
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={isTakingScreenshot}
+            onClick={onTakeScreenshotNow}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line-strong bg-elevated px-3.5 text-xs font-medium text-ink transition-colors hover:bg-interactive disabled:opacity-50"
+          >
+            {isTakingScreenshot ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Camera className="h-3.5 w-3.5 text-accent-bright" />
+            )}
+            Ekran Görüntüsü Al
+          </button>
+
           <button
             type="button"
             disabled={isSavingClip || completedCount === 0}

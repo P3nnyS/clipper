@@ -14,6 +14,7 @@ use crate::library::{self, ClipItem, CLIPS_CHANGED_EVENT};
 use crate::monitor::{self, MonitorInfo};
 use crate::overlay;
 use crate::recorder;
+use crate::screenshot;
 use crate::settings::{self, SettingsPatch};
 use crate::sound;
 use crate::state::{AppSnapshot, AppState, RecordingStatus, APP_STATE_CHANGED_EVENT};
@@ -62,6 +63,7 @@ pub async fn update_settings(
     let needs_restart = patch.requires_recorder_restart();
     let reset_buffer = patch.requires_buffer_reset();
     let new_hotkey = patch.hotkey.clone();
+    let new_screenshot_hotkey = patch.screenshot_hotkey.clone();
     let new_clips_dir = patch.clips_dir.clone();
     let new_autostart = patch.autostart_enabled;
 
@@ -82,6 +84,12 @@ pub async fn update_settings(
     if let Some(ref spec) = new_hotkey {
         let applied = hotkey::apply_hotkey(&app, spec).map_err(AppError::Hotkey)?;
         app.state::<AppState>().set_hotkey_registered(true);
+        let _ = applied;
+    }
+
+    if let Some(ref spec) = new_screenshot_hotkey {
+        let applied = hotkey::apply_screenshot_hotkey(&app, spec).map_err(AppError::Hotkey)?;
+        app.state::<AppState>().set_screenshot_hotkey_registered(true);
         let _ = applied;
     }
 
@@ -151,6 +159,13 @@ pub async fn reprobe_encoders(app: AppHandle) -> Result<AppSnapshot, AppError> {
 #[tauri::command]
 pub async fn save_clip_now(app: AppHandle) -> Result<ClipSavePayload, AppError> {
     clipper::save_instant_clip(&app)
+        .await
+        .map_err(AppError::Clip)
+}
+
+#[tauri::command]
+pub async fn take_screenshot_now(app: AppHandle) -> Result<ClipSavePayload, AppError> {
+    screenshot::capture_screenshot(&app)
         .await
         .map_err(AppError::Clip)
 }

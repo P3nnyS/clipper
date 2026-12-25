@@ -5,6 +5,7 @@ import type {
   AppSnapshot,
   ClipItem,
   ClipSavePayload,
+  ClipThumbnailReadyEvent,
   MonitorInfo,
   RecorderMetricsEvent,
   RecordingStatus,
@@ -15,6 +16,7 @@ export const APP_STATE_CHANGED_EVENT = "app-state-changed";
 export const RECORDER_METRICS_EVENT = "recorder-metrics";
 export const CLIPS_CHANGED_EVENT = "clips-changed";
 export const CLIP_SAVED_EVENT = "clip-saved";
+export const CLIP_THUMBNAIL_READY_EVENT = "clip-thumbnail-ready";
 
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -33,6 +35,7 @@ const BROWSER_PREVIEW_SNAPSHOT: AppSnapshot = {
     clipDurationSecs: 30,
     fps: 30,
     hotkey: "Ctrl+Shift+F10",
+    screenshotHotkey: "Ctrl+Shift+F11",
     micEnabled: true,
     systemAudioEnabled: true,
     systemAudioVolumePct: 100,
@@ -52,6 +55,7 @@ const BROWSER_PREVIEW_SNAPSHOT: AppSnapshot = {
   },
   settingsFile: "AppData\\Roaming\\com.clipper.desktop\\settings.json",
   hotkeyRegistered: false,
+  screenshotHotkeyRegistered: false,
   isSavingClip: false,
   efficiencyModeActive: false,
   clipsDirExists: false,
@@ -84,7 +88,7 @@ const BROWSER_PREVIEW_SNAPSHOT: AppSnapshot = {
       micAudioAvailable: false,
     },
   },
-  appVersion: "0.2.2",
+  appVersion: "0.2.3",
   platform: "browser-preview",
   phase: 3,
   trayActive: false,
@@ -160,6 +164,13 @@ export async function saveClipNow(): Promise<ClipSavePayload> {
     throw new Error("Klip alma yalnızca masaüstü uygulamasında çalışır.");
   }
   return invoke<ClipSavePayload>("save_clip_now");
+}
+
+export async function takeScreenshotNow(): Promise<ClipSavePayload> {
+  if (!isTauriRuntime()) {
+    throw new Error("Ekran görüntüsü alma yalnızca masaüstü uygulamasında çalışır.");
+  }
+  return invoke<ClipSavePayload>("take_screenshot_now");
 }
 
 export async function listClips(): Promise<ClipItem[]> {
@@ -299,6 +310,17 @@ export async function subscribeClipSaved(
     return () => {};
   }
   return listen<ClipSavePayload>(CLIP_SAVED_EVENT, (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function subscribeClipThumbnailReady(
+  handler: (payload: ClipThumbnailReadyEvent) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<ClipThumbnailReadyEvent>(CLIP_THUMBNAIL_READY_EVENT, (event) => {
     handler(event.payload);
   });
 }
