@@ -8,6 +8,7 @@ use tauri_plugin_notification::NotificationExt;
 
 use crate::ffmpeg::configure_background_command;
 use crate::library::{self, ClipItem, CLIPS_CHANGED_EVENT};
+use crate::overlay;
 use crate::recorder::{self, RecorderManager};
 use crate::settings::SEGMENT_DURATION_SECS;
 use crate::sound;
@@ -265,8 +266,38 @@ fn run_concat_ffmpeg(
     Ok(())
 }
 
-/// Concatenates completed ring-buffer segments losslessly (`-c copy`) into an MP4 clip,
-/// generates its thumbnail, plays a subtle chime, and sends a Windows toast notification.
+/// Freezes completed ring-buffer segments via instant NTFS hardlinks (with copy fallback)
+/// so the background pruner can never delete a segment while FFmpeg concats it.
+fn freeze_segment_snapshot(
+    selected: &[PathBuf],
+    buffer_dir: &Path,
+) -> Result<(PathBuf, Vec<PathBuf>), String> {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let snap_dir = buffer_dir.join(format!(".snap_{nonce}"));
+    std::fs::create_dir_all(&snap_dir)
+        .map_err(|err| format!("Anlık görüntü klasörü oluşturulamadı: {err}"))?;
+
+    let mut frozen = Vec::with_capacity(selected.len());
+    for (idx, src) in selected.iter().enumerate() {
+        let dest = snap_dir.join(format!("seg_{idx:06}.ts"));
+        let linked = std::fs::hard_link(src, &dest);
+        if linked.is_err() {
+            if let Err(err) = std::fs::copy(src, &dest) {
+                let _ = std::fs::remove_dir_all(&snap_dir);
+                return Err(format!("Segment dondurulamadı: {err}"));
+            }
+        }
+        frozen.push(dest);
+    }
+
+    Ok((snap_dir, frozen))
+}
+
+/// Immediately freezes the completed ring-buffer snapshot, fires sound + capture-excluded
+/// Win32 corner overlay at the instant of hotkey press, and concatenates in the background.
 pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, String> {
     let state = app.state::<AppState>();
     if state
@@ -292,30 +323,49 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
     let clips_dir = PathBuf::from(&settings.clips_dir);
     let buffer_dir = app.state::<RecorderManager>().temp_buffer_dir().to_path_buf();
     let is_recording = app.state::<RecorderManager>().is_running();
+    let active_output_idx = state.active_output_idx();
     let max_completed = (settings.clip_duration_secs / SEGMENT_DURATION_SECS).max(1) as usize;
     let max_storage_gb = settings.max_storage_gb;
     let started = std::time::Instant::now();
     let app_prefix = foreground_app_prefix();
 
-    let (clip_item, segments_used, pruned_count) = tokio::task::spawn_blocking(move || {
-        std::fs::create_dir_all(&clips_dir)
-            .map_err(|err| format!("Klip klasörü oluşturulamadı: {err}"))?;
+    // Step 1: Synchronously freeze completed segments (zero waiting for FFmpeg concat).
+    let raw_segments = recorder::list_segments_sorted(&buffer_dir);
+    let selected = select_completed_segments(raw_segments, is_recording, max_completed);
+    if selected.is_empty() {
+        return Err(
+            "Henüz tamamlanmış kayıt segmenti yok. Birkaç saniye bekleyip tekrar deneyin."
+                .to_string(),
+        );
+    }
+    let (snap_dir, frozen_segments) = freeze_segment_snapshot(&selected, &buffer_dir)?;
+    let segments_used = frozen_segments.len();
 
-        let raw_segments = recorder::list_segments_sorted(&buffer_dir);
-        let selected = select_completed_segments(raw_segments, is_recording, max_completed);
-        if selected.is_empty() {
-            return Err(
-                "Henüz tamamlanmış kayıt segmenti yok. Birkaç saniye bekleyip tekrar deneyin."
-                    .to_string(),
-            );
-        }
+    // Step 2: Trigger instant user feedback right after snapshot lock (before concat runs).
+    if settings.sound_enabled {
+        sound::play_clip_saved_chime(settings.sound_volume_pct, &settings.custom_sound_path);
+    }
+    if settings.overlay_enabled {
+        let subtitle = format!("{} sn · {app_prefix}", segments_used * SEGMENT_DURATION_SECS as usize);
+        overlay::show_clip_saved_overlay(active_output_idx, settings.overlay_corner, subtitle);
+    }
 
-        let output_path = generate_unique_clip_path(&clips_dir, &app_prefix);
-        run_concat_ffmpeg(&ffmpeg_path, &selected, &buffer_dir, &output_path)?;
+    // Step 3: Run lossless concat, thumbnail, and storage cap enforcement on a background thread.
+    let (clip_item, pruned_count) = tokio::task::spawn_blocking(move || {
+        let res = (|| -> Result<(ClipItem, usize), String> {
+            std::fs::create_dir_all(&clips_dir)
+                .map_err(|err| format!("Klip klasörü oluşturulamadı: {err}"))?;
 
-        let item = library::build_clip_item(&ffmpeg_path, &clips_dir, &output_path, true)?;
-        let pruned = library::enforce_storage_limit(&clips_dir, max_storage_gb, Some(&output_path));
-        Ok::<(ClipItem, usize, usize), String>((item, selected.len(), pruned))
+            let output_path = generate_unique_clip_path(&clips_dir, &app_prefix);
+            run_concat_ffmpeg(&ffmpeg_path, &frozen_segments, &snap_dir, &output_path)?;
+
+            let item = library::build_clip_item(&ffmpeg_path, &clips_dir, &output_path, true)?;
+            let pruned =
+                library::enforce_storage_limit(&clips_dir, max_storage_gb, Some(&output_path));
+            Ok((item, pruned))
+        })();
+        let _ = std::fs::remove_dir_all(&snap_dir);
+        res
     })
     .await
     .map_err(|err| format!("Klip kayıt görevi hatası: {err}"))??;
@@ -327,10 +377,6 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
         elapsed_ms,
         pruned_count,
     };
-
-    if settings.sound_enabled {
-        sound::play_clip_saved_chime();
-    }
 
     let body = format!(
         "{} ({:.0} sn) kaydedildi.",

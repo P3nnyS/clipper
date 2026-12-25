@@ -12,8 +12,10 @@ use crate::ffmpeg;
 use crate::hotkey;
 use crate::library::{self, ClipItem, CLIPS_CHANGED_EVENT};
 use crate::monitor::{self, MonitorInfo};
+use crate::overlay;
 use crate::recorder;
 use crate::settings::{self, SettingsPatch};
+use crate::sound;
 use crate::state::{AppSnapshot, AppState, RecordingStatus, APP_STATE_CHANGED_EVENT};
 use crate::tray;
 use crate::window;
@@ -233,6 +235,43 @@ pub async fn trim_clip(
 
     let _ = app.emit(CLIPS_CHANGED_EVENT, ());
     Ok(trimmed)
+}
+
+#[tauri::command]
+pub async fn pick_sound_file(app: AppHandle) -> Result<Option<String>, AppError> {
+    let app_for_dialog = app.clone();
+    let picked = tokio::task::spawn_blocking(move || {
+        app_for_dialog
+            .dialog()
+            .file()
+            .set_title("Klip Onay Sesini Seç (.wav)")
+            .add_filter("WAV Ses Dosyası", &["wav"])
+            .blocking_pick_file()
+    })
+    .await
+    .map_err(|err| AppError::Settings(err.to_string()))?;
+
+    Ok(picked.map(|file| file.to_string()))
+}
+
+#[tauri::command]
+pub fn preview_sound(
+    app: AppHandle,
+    volume_pct: Option<u32>,
+    custom_path: Option<String>,
+) -> Result<(), AppError> {
+    let settings = app.state::<AppState>().current_settings();
+    let vol = volume_pct.unwrap_or(settings.sound_volume_pct);
+    let path = custom_path.unwrap_or(settings.custom_sound_path);
+    sound::play_clip_sound(vol, &path).map_err(AppError::Settings)
+}
+
+#[tauri::command]
+pub fn preview_overlay(app: AppHandle) {
+    let state = app.state::<AppState>();
+    let settings = state.current_settings();
+    let subtitle = format!("{} sn · Önizleme", settings.clip_duration_secs);
+    overlay::show_clip_saved_overlay(state.active_output_idx(), settings.overlay_corner, subtitle);
 }
 
 #[tauri::command]

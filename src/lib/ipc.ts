@@ -43,6 +43,10 @@ const BROWSER_PREVIEW_SNAPSHOT: AppSnapshot = {
     minimizeToTray: true,
     showTrayStatusBadge: true,
     soundEnabled: true,
+    soundVolumePct: 100,
+    customSoundPath: "",
+    overlayEnabled: true,
+    overlayCorner: "top-right",
     autostartEnabled: false,
     monitorMode: { kind: "fixed", outputIdx: 0 },
   },
@@ -67,8 +71,8 @@ const BROWSER_PREVIEW_SNAPSHOT: AppSnapshot = {
     monitorNotice: null,
     audioModeLabel: "Önizleme",
     tempBufferDir: "AppData\\Local\\com.clipper.desktop\\temp_buffer",
-    segmentDurationSecs: 2,
-    maxSegments: 15,
+    segmentDurationSecs: 1,
+    maxSegments: 30,
     segmentCount: 0,
     completedSegmentCount: 0,
     bufferBytes: 0,
@@ -80,7 +84,7 @@ const BROWSER_PREVIEW_SNAPSHOT: AppSnapshot = {
       micAudioAvailable: false,
     },
   },
-  appVersion: "0.2.0",
+  appVersion: "0.2.1",
   platform: "browser-preview",
   phase: 3,
   trayActive: false,
@@ -129,7 +133,7 @@ export async function updateSettings(patch: SettingsPatch): Promise<AppSnapshot>
       settings: nextSettings,
       recorder: {
         ...previewState.recorder,
-        maxSegments: Math.max(1, Math.floor(nextSettings.clipDurationSecs / 2)),
+        maxSegments: Math.max(1, Math.floor(nextSettings.clipDurationSecs)),
       },
     };
     return previewState;
@@ -191,6 +195,30 @@ export async function pickClipsDirectory(): Promise<string | null> {
     return null;
   }
   return invoke<string | null>("pick_clips_directory");
+}
+
+export async function pickSoundFile(): Promise<string | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  return invoke<string | null>("pick_sound_file");
+}
+
+export async function previewSound(params?: {
+  volumePct?: number;
+  customPath?: string;
+}): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await invoke("preview_sound", params ?? {});
+}
+
+export async function previewOverlay(): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await invoke("preview_overlay");
 }
 
 export async function trimClip(params: {

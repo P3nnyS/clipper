@@ -7,6 +7,7 @@ mod ffmpeg;
 mod hotkey;
 mod library;
 mod monitor;
+mod overlay;
 mod power;
 mod recorder;
 mod settings;
@@ -152,6 +153,9 @@ pub fn run() {
             commands::reveal_clip_in_folder,
             commands::open_clips_folder,
             commands::pick_clips_directory,
+            commands::pick_sound_file,
+            commands::preview_sound,
+            commands::preview_overlay,
             commands::trim_clip,
             commands::suspend_hotkey,
             commands::resume_hotkey,

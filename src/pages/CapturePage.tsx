@@ -86,7 +86,7 @@ export function CapturePage({
             />
           </div>
           <p className="mt-1 text-xs text-ink-muted">
-            Tamamlanmış 2 saniyelik segmentler global kısayol (<span className="font-mono text-ink">{hotkey}</span>) ile yeniden kodlamadan MP4’e birleştirilir.
+            Tamamlanmış 1 saniyelik segmentler global kısayol (<span className="font-mono text-ink">{hotkey}</span>) ile yeniden kodlamadan MP4’e birleştirilir.
           </p>
         </div>
 
@@ -209,6 +209,10 @@ export function CapturePage({
               {recorder?.tempBufferDir ?? "…"}
             </span>
           </div>
+          <p className="mt-2.5 text-[11px] text-ink-subtle">
+            Not: Amazon Prime, Netflix gibi DRM korumalı içerikler siyah görünürse tarayıcıdaki
+            “Grafik hızlandırmayı kullan” ayarını kapatın.
+          </p>
         </section>
 
         {/* Tray Right-Click Sync Card */}

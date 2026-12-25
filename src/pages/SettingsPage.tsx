@@ -18,7 +18,14 @@ import {
 import { HotkeyInput } from "../components/ui/HotkeyInput";
 import { StatusBadge } from "../components/ui/StatusBadge";
 import { ToggleSwitch } from "../components/ui/ToggleSwitch";
-import { listMonitors, openClipsFolder, pickClipsDirectory } from "../lib/ipc";
+import {
+  listMonitors,
+  openClipsFolder,
+  pickClipsDirectory,
+  pickSoundFile,
+  previewOverlay,
+  previewSound,
+} from "../lib/ipc";
 import { cn, formatBytes } from "../lib/utils";
 import type {
   AppSnapshot,
@@ -110,6 +117,8 @@ export function SettingsPage({
   const [monitorsLoading, setMonitorsLoading] = useState(false);
   const [draftSysVol, setDraftSysVol] = useState(settings?.systemAudioVolumePct ?? 100);
   const [draftMicVol, setDraftMicVol] = useState(settings?.micVolumePct ?? 100);
+  const [draftSoundVol, setDraftSoundVol] = useState(settings?.soundVolumePct ?? 100);
+  const [soundActionError, setSoundActionError] = useState<string | null>(null);
 
   useEffect(() => {
     setDraftSysVol(settings?.systemAudioVolumePct ?? 100);
@@ -118,6 +127,30 @@ export function SettingsPage({
   useEffect(() => {
     setDraftMicVol(settings?.micVolumePct ?? 100);
   }, [settings?.micVolumePct]);
+
+  useEffect(() => {
+    setDraftSoundVol(settings?.soundVolumePct ?? 100);
+  }, [settings?.soundVolumePct]);
+
+  const handlePickSound = async () => {
+    setSoundActionError(null);
+    const chosen = await pickSoundFile();
+    if (chosen) {
+      await onPatchSettings({ customSoundPath: chosen });
+    }
+  };
+
+  const handlePreviewSound = async () => {
+    setSoundActionError(null);
+    try {
+      await previewSound({
+        volumePct: draftSoundVol,
+        customPath: settings?.customSoundPath ?? "",
+      });
+    } catch (err) {
+      setSoundActionError(err instanceof Error ? err.message : String(err));
+    }
+  };
 
   const refreshMonitors = useCallback(async () => {
     setMonitorsLoading(true);
@@ -362,22 +395,148 @@ export function SettingsPage({
             </div>
           </div>
 
-          <div className="flex items-center justify-between gap-6 px-5 py-4">
-            <div className="flex items-center gap-2.5">
-              <Volume2 className="h-4 w-4 text-ink-subtle" />
-              <div>
-                <p className="text-sm font-medium text-ink">Klip Kaydedildi Sesi</p>
-                <p className="mt-0.5 text-xs text-ink-muted">
-                  Klip alındığında hafif bir onay sesi çalar.
-                </p>
+          <div className="space-y-3 px-5 py-4">
+            <div className="flex items-center justify-between gap-6">
+              <div className="flex items-center gap-2.5">
+                <Volume2 className="h-4 w-4 text-ink-subtle" />
+                <div>
+                  <p className="text-sm font-medium text-ink">Klip Kaydedildi Sesi</p>
+                  <p className="mt-0.5 text-xs text-ink-muted">
+                    Tampon anlık görüntüsü alındığı anda çalar (yerleşik 2 notalı ses veya özel .wav).
+                  </p>
+                </div>
+              </div>
+              <ToggleSwitch
+                label="Klip Kaydedildi Sesi"
+                checked={settings?.soundEnabled ?? true}
+                disabled={isBusy || !snapshot}
+                onChange={(next) => void onPatchSettings({ soundEnabled: next })}
+              />
+            </div>
+
+            <div className="flex items-center gap-3">
+              <span className="w-20 text-[11px] text-ink-subtle">Ses Seviyesi</span>
+              <input
+                type="range"
+                min={0}
+                max={200}
+                step={5}
+                value={draftSoundVol}
+                disabled={isBusy || !(settings?.soundEnabled ?? true)}
+                onChange={(e) => setDraftSoundVol(Number(e.target.value))}
+                onPointerUp={() => {
+                  if (draftSoundVol !== settings?.soundVolumePct) {
+                    void onPatchSettings({ soundVolumePct: draftSoundVol });
+                  }
+                }}
+                onKeyUp={() => {
+                  if (draftSoundVol !== settings?.soundVolumePct) {
+                    void onPatchSettings({ soundVolumePct: draftSoundVol });
+                  }
+                }}
+                className="flex-1 accent-amber-500 disabled:opacity-40"
+              />
+              <span className="w-12 text-right font-mono text-xs tabular-nums text-ink">
+                {draftSoundVol}%
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-canvas/60 px-3 py-2">
+              <span
+                className="min-w-0 flex-1 truncate font-mono text-[11px] text-ink-muted"
+                title={settings?.customSoundPath || "Yerleşik 2 notalı onay sesi"}
+              >
+                {settings?.customSoundPath ? settings.customSoundPath : "Yerleşik onay sesi (2 notalı chime)"}
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={isBusy || !snapshot}
+                  onClick={() => void handlePickSound()}
+                  className="rounded-md border border-line-strong bg-elevated px-2.5 py-1 text-[11px] font-medium text-ink hover:bg-interactive disabled:opacity-50"
+                >
+                  .wav Seç
+                </button>
+                {settings?.customSoundPath && (
+                  <button
+                    type="button"
+                    disabled={isBusy || !snapshot}
+                    onClick={() => void onPatchSettings({ customSoundPath: "" })}
+                    className="rounded-md border border-line-strong bg-elevated px-2.5 py-1 text-[11px] font-medium text-ink-muted hover:bg-interactive hover:text-ink disabled:opacity-50"
+                  >
+                    Varsayılana Sıfırla
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => void handlePreviewSound()}
+                  className="rounded-md border border-accent/40 bg-accent-soft px-2.5 py-1 text-[11px] font-semibold text-accent-bright hover:bg-accent/25 disabled:opacity-50"
+                >
+                  Sesi Dene
+                </button>
               </div>
             </div>
-            <ToggleSwitch
-              label="Klip Kaydedildi Sesi"
-              checked={settings?.soundEnabled ?? true}
-              disabled={isBusy || !snapshot}
-              onChange={(next) => void onPatchSettings({ soundEnabled: next })}
-            />
+            {soundActionError && (
+              <p className="text-[11px] text-[#ff8a96]">{soundActionError}</p>
+            )}
+          </div>
+
+          <div className="space-y-3 px-5 py-4">
+            <div className="flex items-center justify-between gap-6">
+              <div>
+                <p className="text-sm font-medium text-ink">Köşe Bildirimi (Win32 Overlay)</p>
+                <p className="mt-0.5 text-xs text-ink-muted">
+                  Oyun odağını çalmaz ve <span className="font-mono text-ink">WDA_EXCLUDEFROMCAPTURE</span> ile kayıtlara asla sızmaz.
+                </p>
+              </div>
+              <ToggleSwitch
+                label="Köşe Bildirimi"
+                checked={settings?.overlayEnabled ?? true}
+                disabled={isBusy || !snapshot}
+                onChange={(next) => void onPatchSettings({ overlayEnabled: next })}
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-1.5 rounded-lg border border-line bg-canvas p-1">
+                <button
+                  type="button"
+                  disabled={isBusy || !snapshot}
+                  onClick={() => void onPatchSettings({ overlayCorner: "top-right" })}
+                  className={cn(
+                    "rounded-md px-3 py-1 text-xs font-medium transition-colors disabled:opacity-50",
+                    (settings?.overlayCorner ?? "top-right") === "top-right"
+                      ? "bg-accent text-[#141008]"
+                      : "text-ink-muted hover:bg-elevated hover:text-ink",
+                  )}
+                >
+                  Sağ Üst
+                </button>
+                <button
+                  type="button"
+                  disabled={isBusy || !snapshot}
+                  onClick={() => void onPatchSettings({ overlayCorner: "top-left" })}
+                  className={cn(
+                    "rounded-md px-3 py-1 text-xs font-medium transition-colors disabled:opacity-50",
+                    settings?.overlayCorner === "top-left"
+                      ? "bg-accent text-[#141008]"
+                      : "text-ink-muted hover:bg-elevated hover:text-ink",
+                  )}
+                >
+                  Sol Üst
+                </button>
+              </div>
+
+              <button
+                type="button"
+                disabled={!(settings?.overlayEnabled ?? true)}
+                onClick={() => void previewOverlay()}
+                className="rounded-md border border-accent/40 bg-accent-soft px-3 py-1.5 text-[11px] font-semibold text-accent-bright hover:bg-accent/25 disabled:opacity-45"
+              >
+                Bildirimi Dene
+              </button>
+            </div>
           </div>
         </div>
       </section>
@@ -423,7 +582,7 @@ export function SettingsPage({
             <div>
               <p className="text-sm font-medium text-ink">Monitör Seçim Modu</p>
               <p className="mt-0.5 text-xs text-ink-muted">
-                Otomatik odak modunda yalnızca aktif pencere başka monitörde en az 2.5 sn sabit
+                Otomatik odak modunda yalnızca aktif pencere başka monitörde en az 1.5 sn sabit
                 kaldığında kayıt motoru yeniden başlatılır.
               </p>
             </div>
@@ -523,6 +682,11 @@ export function SettingsPage({
               })
             )}
           </div>
+
+          <p className="text-[11px] text-ink-subtle">
+            Not: Amazon Prime, Netflix gibi DRM korumalı içerikler siyah görünürse tarayıcıdaki
+            “Grafik hızlandırmayı kullan” ayarını kapatın.
+          </p>
         </div>
       </section>
 
@@ -753,7 +917,7 @@ export function SettingsPage({
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <InfoRow
               label="Sürüm"
-              value={`Clipper v${snapshot?.appVersion ?? "0.2.0"}`}
+              value={`Clipper v${snapshot?.appVersion ?? "0.2.1"}`}
             />
             <InfoRow
               label="Aktif Kodlayıcı"
@@ -762,7 +926,7 @@ export function SettingsPage({
             />
             <InfoRow
               label="Aşama"
-              value="v0.2.0 · Yayın Sürümü"
+              value="v0.2.1 · Yayın Sürümü"
               icon={CheckCircle2}
             />
           </div>

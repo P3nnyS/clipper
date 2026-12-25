@@ -21,6 +21,7 @@ export interface MonitorInfo {
 }
 
 export type QualityProfile = "balanced" | "high" | "ultra";
+export type OverlayCorner = "top-right" | "top-left";
 
 export interface AppSettings {
   clipDurationSecs: number;
@@ -36,6 +37,10 @@ export interface AppSettings {
   minimizeToTray: boolean;
   showTrayStatusBadge: boolean;
   soundEnabled: boolean;
+  soundVolumePct: number;
+  customSoundPath: string;
+  overlayEnabled: boolean;
+  overlayCorner: OverlayCorner;
   autostartEnabled: boolean;
   monitorMode: MonitorMode;
 }
@@ -54,6 +59,10 @@ export interface SettingsPatch {
   minimizeToTray?: boolean;
   showTrayStatusBadge?: boolean;
   soundEnabled?: boolean;
+  soundVolumePct?: number;
+  customSoundPath?: string;
+  overlayEnabled?: boolean;
+  overlayCorner?: OverlayCorner;
   autostartEnabled?: boolean;
   monitorMode?: MonitorMode;
 }

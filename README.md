@@ -4,16 +4,20 @@
 
 ---
 
-## Öne Çıkan Özellikler (v0.2.0)
+## Öne Çıkan Özellikler (v0.2.1)
 
 - **Her Yerde Klip Alma:** Tam ekran oyunlar, kenarlıksız pencereler ve masaüstünde arka planda kesintisiz çalışır.
-- **Çoklu Monitör (`ddagrab` DXGI) ve `auto_focus`:** Bağlı tüm monitörleri DXGI `output_idx` sırasıyla (ad, çözünürlük, Hz, birincil ekran) listeler. Sabit monitör seçebilir veya ön plandaki pencereyi **2.5 sn gecikmeyle** takip eden `auto_focus` modunu kullanabilirsiniz. Seçili monitör çıkarılırsa çökmeden otomatik birincil monitöre (`output_idx=0`) döner.
+- **Çoklu Monitör (`ddagrab` DXGI) ve `auto_focus`:** Bağlı tüm monitörleri DXGI `output_idx` sırasıyla (ad, çözünürlük, Hz, birincil ekran) listeler. Sabit monitör seçebilir veya ön plandaki pencereyi **1.5 sn gecikmeyle** takip eden `auto_focus` modunu kullanabilirsiniz. Seçili monitör çıkarılırsa çökmeden otomatik birincil monitöre (`output_idx=0`) döner.
 - **Zero-Copy Donanım Hızlandırma & Kalite Profilleri:** `ddagrab` + `h264_nvenc` zero-copy hattında **Dengeli (`CQ 24`), Yüksek (`CQ 20`, varsayılan) ve Ultra (`CQ 17`)** VBR + Spatial AQ kalite profilleri (`h264_amf`, `h264_qsv` ve `libx264` karşılıklarıyla birlikte).
 - **Yüksek Kaliteli WASAPI Ses ve Ayrı Kazanç Kontrolü:** Sanal sürücü gerekmeden sistem sesi (Loopback) ve mikrofonu **48 kHz stereo AAC 192 kbps** (Ultra profilde **256 kbps**) olarak kaydeder. Her kanal için **%0–%200** kazanç kaydırıcısı vardır; `%100` değerinde ekstra FFmpeg filtresi eklenmez.
 - **Oyun / Uygulama Adına Göre Dosya Adlandırma:** Klip alındığı anda ön plandaki pencerenin yürütülebilir adını temizleyerek dosya adına ekler (ör. `VALORANT-Win64-Shipping_2026-12-25_20-50-00.mp4`, masaüstündeyse `Desktop_...`).
 - **Otomatik Depolama Sınırı:** Klip klasörü için **Kapalı / 10 GB / 25 GB / 50 GB** sınırı tanımlanabilir; sınır aşıldığında en eski klipler ve `.thumbs` karşılıkları otomatik temizlenir.
-- **Ultra Düşük Arka Plan Yükü:**
+- **1 sn Segmentli Ultra Hızlı Klip Tepkisi & Snapshot İzolasyonu:** Tampon segmentleri ve GOP aralığı **1 sn** olarak ayarlanmıştır (aktif segment atlandığında en fazla ~0–1 sn kayıp). Kısayola basıldığı anda segmentler NTFS hardlink ile dondurulup onay sesi ve köşe bildirimi FFmpeg birleştirme bitmesini beklemeden tetiklenir.
+- **Saf Win32 Köşe Bildirimi (`WDA_EXCLUDEFROMCAPTURE`):** Yeni WebView2 açmadan `UpdateLayeredWindow` (`WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_NOACTIVATE`) ile kayıt alınan monitörün Sağ Üst / Sol Üst köşesinde ~2.2 sn gösterilir; oyun odağını çalmaz ve kayıtlara asla sızmaz.
+- **Özelleştirilebilir Onay Sesi:** %0–%200 ses seviyesi ölçekleme (kırpma korumalı) ve özel `.wav` dosya desteği ("Varsayılana Sıfırla" ve "Sesi Dene").
+- **Ultra Düşük Arka Plan ve Ön Yüz Yükü:**
   - Sürekli çalışan FFmpeg süreci `BELOW_NORMAL_PRIORITY_CLASS` önceliğinde çalışır; oyun kare sürelerini etkilemez.
+  - Pencere açıkken sürekli CSS animasyonları ve ağır `backdrop-blur` efektleri yoktur; `recorder-metrics` yalnızca segment sayısı veya durum değiştiğinde gönderilir.
   - Pencere sistem tepsisinde gizliyken telemetri olayları durdurulur, **WebView2 `ICoreWebView2_3::TrySuspend`** ile arayüz uyutulur ve **Windows Verimlilik Modu (`EcoQoS` / `ProcessPowerThrottling`)** etkinleştirilir.
 - **Anlık Kayıpsız Birleştirme, Galeri ve Kırpma:** Varsayılan **`Ctrl+Shift+F10`** kısayoluyla tamamlanmış 2 sn `.ts` segmentler (aktif son segment atlanarak) `-f concat -c copy -movflags +faststart` ile milisaniyeler içinde MP4'e dönüştürülür. Gizli `.thumbs/` küçük resimleri, yerel oynatıcı ve `-c copy` kırpma ekranı dahildir.
 - **Windows Başlangıcında Sessiz Çalışma:** `tauri-plugin-autostart` ile bilgisayar açıldığında `--minimized` argümanıyla doğrudan sistem tepsisinde başlar.
@@ -33,10 +37,10 @@
 
 ---
 
-## Kurulum ve Dağıtım (v0.2.0)
+## Kurulum ve Dağıtım (v0.2.1)
 
-1. **Kurulum paketi:** `Clipper_0.2.0_x64-setup.exe` (NSIS, Türkçe/İngilizce dil seçimi, `currentUser`, masaüstü ve Başlat Menüsü kısayolu, gömülü `ffmpeg.exe`).
-2. **Taşınabilir paket:** `Clipper_0.2.0_x64-portable.zip` (kurulumsuz `clipper.exe` + `ffmpeg.exe` aynı klasörde).
+1. **Kurulum paketi:** `Clipper_0.2.1_x64-setup.exe` (NSIS, Türkçe/İngilizce dil seçimi, `currentUser`, masaüstü ve Başlat Menüsü kısayolu, gömülü `ffmpeg.exe`).
+2. **Taşınabilir paket:** `Clipper_0.2.1_x64-portable.zip` (kurulumsuz `clipper.exe` + `ffmpeg.exe` aynı klasörde).
 
 ---
 
