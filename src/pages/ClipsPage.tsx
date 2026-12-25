@@ -290,6 +290,7 @@ export function ClipsPage({
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
           {filteredClips.map((clip) => {
             const isScreenshot = clip.mediaKind === "screenshot";
+            const isProcessing = Boolean(clip.isProcessing);
             const thumbUrl = clip.thumbnailPath ? toAssetUrl(clip.thumbnailPath) : "";
             const isConfirming = confirmDeleteId === clip.id;
             const isDeleting = deletingId === clip.id;
@@ -309,12 +310,20 @@ export function ClipsPage({
                 {/* 16:9 Thumbnail */}
                 <button
                   type="button"
+                  disabled={isProcessing}
                   onClick={() =>
                     isScreenshot ? onSetPreviewScreenshot(clip) : onOpenInEditor(clip)
                   }
-                  className="relative aspect-video w-full overflow-hidden bg-[#0a0c10] text-left"
+                  className="relative aspect-video w-full overflow-hidden bg-[#0a0c10] text-left disabled:cursor-wait"
                 >
-                  {thumbUrl ? (
+                  {isProcessing ? (
+                    <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-accent-bright">
+                      <Loader2 className="h-7 w-7 animate-spin" />
+                      <span className="text-[11px] font-medium text-ink-muted">
+                        Klip hazırlanıyor…
+                      </span>
+                    </div>
+                  ) : thumbUrl ? (
                     <img
                       src={thumbUrl}
                       alt={clip.fileName}
@@ -335,17 +344,23 @@ export function ClipsPage({
                   <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-black/20" />
 
                   {/* Play / Fullscreen overlay on hover */}
-                  <div className="absolute inset-0 flex items-center justify-center opacity-0 transition-opacity duration-200 group-hover:opacity-100">
-                    <div className="flex h-11 w-11 items-center justify-center rounded-full bg-accent text-[#141008] shadow-xl">
-                      {isScreenshot ? (
-                        <Maximize2 className="h-5 w-5" />
-                      ) : (
-                        <Play className="ml-0.5 h-5 w-5 fill-current" />
-                      )}
+                  {!isProcessing && (
+                    <div className="absolute inset-0 flex items-center justify-center opacity-0 transition-opacity duration-200 group-hover:opacity-100">
+                      <div className="flex h-11 w-11 items-center justify-center rounded-full bg-accent text-[#141008] shadow-xl">
+                        {isScreenshot ? (
+                          <Maximize2 className="h-5 w-5" />
+                        ) : (
+                          <Play className="ml-0.5 h-5 w-5 fill-current" />
+                        )}
+                      </div>
                     </div>
-                  </div>
+                  )}
 
-                  {isScreenshot ? (
+                  {isProcessing ? (
+                    <span className="absolute left-2.5 top-2.5 inline-flex items-center gap-1 rounded bg-accent/90 px-1.5 py-0.5 text-[10px] font-semibold text-[#141008]">
+                      İşleniyor
+                    </span>
+                  ) : isScreenshot ? (
                     <span className="absolute left-2.5 top-2.5 inline-flex items-center gap-1 rounded bg-accent/90 px-1.5 py-0.5 text-[10px] font-semibold text-[#141008]">
                       <ImageIcon className="h-2.5 w-2.5" />
                       Ekran Görüntüsü
@@ -384,19 +399,27 @@ export function ClipsPage({
                     <p className="mt-0.5 flex items-center gap-2 text-[11px] text-ink-subtle tabular-nums">
                       <span>{formatClipDate(clip.createdAtUnixSecs)}</span>
                       <span>·</span>
-                      <span className="font-mono">{formatBytes(clip.sizeBytes)}</span>
+                      <span className="font-mono">
+                        {isProcessing ? "Kaydediliyor…" : formatBytes(clip.sizeBytes)}
+                      </span>
                     </p>
                   </div>
 
                   <div className="mt-auto flex items-center gap-1.5 border-t border-line pt-2.5">
                     <button
                       type="button"
+                      disabled={isProcessing}
                       onClick={() =>
                         isScreenshot ? onSetPreviewScreenshot(clip) : onOpenInEditor(clip)
                       }
-                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-line-strong bg-interactive px-2.5 py-1.5 text-[11px] font-semibold text-ink transition-colors hover:border-accent/45 hover:text-accent-bright"
+                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-line-strong bg-interactive px-2.5 py-1.5 text-[11px] font-semibold text-ink transition-colors hover:border-accent/45 hover:text-accent-bright disabled:opacity-45"
                     >
-                      {isScreenshot ? (
+                      {isProcessing ? (
+                        <>
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                          Hazırlanıyor
+                        </>
+                      ) : isScreenshot ? (
                         <>
                           <Maximize2 className="h-3 w-3" />
                           Önizle
@@ -411,10 +434,11 @@ export function ClipsPage({
 
                     <button
                       type="button"
+                      disabled={isProcessing}
                       onClick={() => void handleReveal(clip)}
                       title="Klasörde göster"
                       aria-label="Klasörde göster"
-                      className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-canvas text-ink-muted transition-colors hover:bg-interactive hover:text-ink"
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-canvas text-ink-muted transition-colors hover:bg-interactive hover:text-ink disabled:opacity-40"
                     >
                       <FolderOpen className="h-3.5 w-3.5" />
                     </button>
@@ -423,7 +447,7 @@ export function ClipsPage({
                       <div className="flex items-center gap-1">
                         <button
                           type="button"
-                          disabled={isDeleting}
+                          disabled={isDeleting || isProcessing}
                           onClick={() => void handleDelete(clip)}
                           title="Silmeyi onayla"
                           className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-rec text-white hover:bg-[#ff5e6e] disabled:opacity-50"
@@ -446,10 +470,11 @@ export function ClipsPage({
                     ) : (
                       <button
                         type="button"
+                        disabled={isProcessing}
                         onClick={() => setConfirmDeleteId(clip.id)}
                         title="Klibi sil"
                         aria-label="Klibi sil"
-                        className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-canvas text-ink-muted transition-colors hover:border-[#ff4557]/40 hover:bg-rec-soft hover:text-[#ff8a96]"
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-canvas text-ink-muted transition-colors hover:border-[#ff4557]/40 hover:bg-rec-soft hover:text-[#ff8a96] disabled:opacity-40"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>

@@ -10,6 +10,8 @@ import {
   takeScreenshotNow,
   subscribeAppStateChanged,
   subscribeClipsChanged,
+  subscribeClipFailed,
+  subscribeClipReady,
   subscribeClipSaved,
   subscribeClipThumbnailReady,
   subscribeRecorderMetrics,
@@ -58,7 +60,12 @@ export function useAppState(): UseAppStateResult {
     setClipsLoading(true);
     try {
       const items = await listClips();
-      setClips(items);
+      // Preserve in-flight placeholder cards not yet finalized on disk.
+      setClips((prev) => {
+        const incomingIds = new Set(items.map((item) => item.id));
+        const pending = prev.filter((item) => item.isProcessing && !incomingIds.has(item.id));
+        return [...pending, ...items];
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -72,6 +79,8 @@ export function useAppState(): UseAppStateResult {
     let unlistenMetrics: (() => void) | undefined;
     let unlistenClips: (() => void) | undefined;
     let unlistenSaved: (() => void) | undefined;
+    let unlistenReady: (() => void) | undefined;
+    let unlistenFailed: (() => void) | undefined;
     let unlistenThumb: (() => void) | undefined;
 
     (async () => {
@@ -123,13 +132,40 @@ export function useAppState(): UseAppStateResult {
 
       unlistenSaved = await subscribeClipSaved((payload) => {
         if (active) {
-          // Instantly prepend the new clip/screenshot without rescanning the entire folder.
+          // Instantly prepend the new placeholder or screenshot card without rescanning clips_dir.
           setClips((prev) => [
             payload.clip,
             ...prev.filter((item) => item.id !== payload.clip.id),
           ]);
+          if (!payload.clip.isProcessing) {
+            setLastSavedToast(payload);
+          }
+          setError(null);
+        }
+      });
+
+      unlistenReady = await subscribeClipReady((payload) => {
+        if (active) {
+          setClips((prev) => {
+            const exists = prev.some((item) => item.id === payload.clip.id);
+            if (!exists) {
+              return [payload.clip, ...prev];
+            }
+            return prev.map((item) =>
+              item.id === payload.clip.id
+                ? { ...payload.clip, thumbnailPath: payload.clip.thumbnailPath ?? item.thumbnailPath }
+                : item,
+            );
+          });
           setLastSavedToast(payload);
           setError(null);
+        }
+      });
+
+      unlistenFailed = await subscribeClipFailed((failed) => {
+        if (active) {
+          setClips((prev) => prev.filter((item) => item.id !== failed.id));
+          setError(failed.error);
         }
       });
 
@@ -144,12 +180,22 @@ export function useAppState(): UseAppStateResult {
       });
     })();
 
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible" && active) {
+        void refreshClips();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
     return () => {
       active = false;
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       unlistenState?.();
       unlistenMetrics?.();
       unlistenClips?.();
       unlistenSaved?.();
+      unlistenReady?.();
+      unlistenFailed?.();
       unlistenThumb?.();
     };
   }, [refreshClips]);
@@ -216,11 +262,16 @@ export function useAppState(): UseAppStateResult {
     setIsSavingClip(true);
     try {
       const payload = await saveClipNow();
-      setClips((prev) => [
-        payload.clip,
-        ...prev.filter((item) => item.id !== payload.clip.id),
-      ]);
-      setLastSavedToast(payload);
+      setClips((prev) => {
+        const existing = prev.find((item) => item.id === payload.clip.id);
+        if (existing && !existing.isProcessing) {
+          return prev;
+        }
+        return [payload.clip, ...prev.filter((item) => item.id !== payload.clip.id)];
+      });
+      if (!payload.clip.isProcessing) {
+        setLastSavedToast(payload);
+      }
       setError(null);
       return payload;
     } catch (err) {

@@ -35,6 +35,8 @@ pub struct ClipItem {
     pub height: Option<u32>,
     pub fps: Option<f32>,
     pub created_at_unix_secs: u64,
+    #[serde(default)]
+    pub is_processing: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -167,7 +169,7 @@ fn ensure_thumbs_dir(clips_dir: &Path) -> Result<PathBuf, String> {
     Ok(thumbs_dir)
 }
 
-fn parse_duration_secs(text: &str) -> Option<f64> {
+pub(crate) fn parse_duration_secs(text: &str) -> Option<f64> {
     let marker = "Duration: ";
     let idx = text.find(marker)?;
     let rest = &text[idx + marker.len()..];
@@ -210,6 +212,10 @@ pub(crate) fn parse_video_stream_info(text: &str) -> (Option<u32>, Option<u32>, 
         return (width, height, fps);
     }
     (None, None, None)
+}
+
+pub(crate) fn probe_duration_secs(ffmpeg_path: &Path, media_path: &Path) -> f64 {
+    probe_media_metadata(ffmpeg_path, media_path).duration_secs
 }
 
 fn probe_media_metadata(ffmpeg_path: &Path, clip_path: &Path) -> MediaMetadata {
@@ -298,6 +304,7 @@ pub fn build_screenshot_item(screenshot_path: &Path, width: u32, height: u32) ->
         height: Some(height),
         fps: None,
         created_at_unix_secs,
+        is_processing: false,
     })
 }
 
@@ -342,6 +349,7 @@ pub fn build_clip_item_fast(
         height: media.height,
         fps: media.fps,
         created_at_unix_secs,
+        is_processing: false,
     })
 }
 
@@ -390,6 +398,7 @@ pub fn build_clip_item(
         height: media.height,
         fps: media.fps,
         created_at_unix_secs,
+        is_processing: false,
     })
 }
 
@@ -441,6 +450,7 @@ pub fn list_clips(ffmpeg_path: Option<&Path>, clips_dir: &Path) -> Vec<ClipItem>
                     height,
                     fps: None,
                     created_at_unix_secs,
+                    is_processing: false,
                 });
             }
             continue;
@@ -475,6 +485,7 @@ pub fn list_clips(ffmpeg_path: Option<&Path>, clips_dir: &Path) -> Vec<ClipItem>
                 height: None,
                 fps: None,
                 created_at_unix_secs,
+                is_processing: false,
             });
         }
     }

@@ -3,6 +3,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type {
   AppSnapshot,
+  ClipFailedEvent,
   ClipItem,
   ClipSavePayload,
   ClipThumbnailReadyEvent,
@@ -16,6 +17,8 @@ export const APP_STATE_CHANGED_EVENT = "app-state-changed";
 export const RECORDER_METRICS_EVENT = "recorder-metrics";
 export const CLIPS_CHANGED_EVENT = "clips-changed";
 export const CLIP_SAVED_EVENT = "clip-saved";
+export const CLIP_READY_EVENT = "clip-ready";
+export const CLIP_FAILED_EVENT = "clip-failed";
 export const CLIP_THUMBNAIL_READY_EVENT = "clip-thumbnail-ready";
 
 export function isTauriRuntime(): boolean {
@@ -88,7 +91,7 @@ const BROWSER_PREVIEW_SNAPSHOT: AppSnapshot = {
       micAudioAvailable: false,
     },
   },
-  appVersion: "0.2.3",
+  appVersion: "0.2.4",
   platform: "browser-preview",
   phase: 3,
   trayActive: false,
@@ -310,6 +313,28 @@ export async function subscribeClipSaved(
     return () => {};
   }
   return listen<ClipSavePayload>(CLIP_SAVED_EVENT, (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function subscribeClipReady(
+  handler: (payload: ClipSavePayload) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<ClipSavePayload>(CLIP_READY_EVENT, (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function subscribeClipFailed(
+  handler: (payload: ClipFailedEvent) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<ClipFailedEvent>(CLIP_FAILED_EVENT, (event) => {
     handler(event.payload);
   });
 }

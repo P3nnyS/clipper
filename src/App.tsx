@@ -116,7 +116,7 @@ export function App() {
 
           {activePage === "editor" && (
             <EditorPage
-              clips={clips.filter((c) => c.mediaKind !== "screenshot")}
+              clips={clips.filter((c) => c.mediaKind !== "screenshot" && !c.isProcessing)}
               selectedClip={editingClip}
               onSelectClip={setEditingClip}
               onClipUpdated={(updated) => {

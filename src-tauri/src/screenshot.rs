@@ -258,12 +258,7 @@ pub async fn capture_screenshot(app: &AppHandle) -> Result<ClipSavePayload, Stri
 
     let item = library::build_screenshot_item(&output_path, width, height)?;
     let elapsed_ms = started.elapsed().as_millis() as u64;
-    let payload = ClipSavePayload {
-        clip: item,
-        segments_used: 0,
-        elapsed_ms,
-        pruned_count: 0,
-    };
+    let payload = clipper::build_clip_saved_payload(item, 0, elapsed_ms, 0);
 
     let _ = app.emit(CLIP_SAVED_EVENT, &payload);
     Ok(payload)

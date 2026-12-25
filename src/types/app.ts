@@ -138,6 +138,12 @@ export interface ClipItem {
   height: number | null;
   fps: number | null;
   createdAtUnixSecs: number;
+  isProcessing?: boolean;
+}
+
+export interface ClipFailedEvent {
+  id: string;
+  error: string;
 }
 
 export interface ClipThumbnailReadyEvent {

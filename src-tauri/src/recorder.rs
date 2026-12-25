@@ -21,6 +21,7 @@ use crate::tray;
 use crate::window;
 
 pub const RECORDER_METRICS_EVENT: &str = "recorder-metrics";
+pub const BUFFER_SAFETY_MARGIN_SECS: u32 = 6;
 
 const PRUNE_INTERVAL: Duration = Duration::from_millis(1500);
 const GRACEFUL_STOP_TIMEOUT: Duration = Duration::from_millis(2500);
@@ -162,6 +163,13 @@ pub fn max_completed_segments_for(clip_duration_secs: u32) -> u32 {
     (clip_duration_secs / SEGMENT_DURATION_SECS).max(1)
 }
 
+/// Number of segments retained on disk including safety margin (`clipDurationSecs + 6` + active slot).
+pub fn buffer_keep_segments_for(clip_duration_secs: u32) -> usize {
+    ((clip_duration_secs.saturating_add(BUFFER_SAFETY_MARGIN_SECS)) / SEGMENT_DURATION_SECS).max(1)
+        as usize
+        + 1
+}
+
 pub fn resolve_temp_buffer_dir(app: &AppHandle) -> PathBuf {
     if let Ok(local_data) = app.path().app_local_data_dir() {
         return local_data.join("temp_buffer");
@@ -217,6 +225,7 @@ pub fn list_segments_sorted(dir: &Path) -> Vec<(PathBuf, u64)> {
 }
 
 /// Deletes oldest segments until at most `max_segments_on_disk` remain.
+#[cfg(test)]
 pub fn prune_segments_sync(dir: &Path, max_segments_on_disk: usize) -> (usize, u64) {
     let mut segments = list_segments_sorted(dir);
     let keep = max_segments_on_disk.max(1);
@@ -226,6 +235,40 @@ pub fn prune_segments_sync(dir: &Path, max_segments_on_disk: usize) -> (usize, u
         for (old_path, _) in segments.drain(0..remove_count) {
             let _ = std::fs::remove_file(old_path);
         }
+    }
+
+    let total_bytes: u64 = segments.iter().map(|(_, size)| *size).sum();
+    (segments.len(), total_bytes)
+}
+
+/// Prunes only the oldest segments when both count exceeds `min_keep_count` AND the
+/// segment is older than `min_keep_age` (guarantees the last `clipDurationSecs + 6` seconds stay intact).
+pub fn prune_segments_with_margin_sync(
+    dir: &Path,
+    min_keep_count: usize,
+    min_keep_age: Duration,
+) -> (usize, u64) {
+    let mut segments = list_segments_sorted(dir);
+    let keep = min_keep_count.max(1);
+    let now = std::time::SystemTime::now();
+
+    let mut idx = 0usize;
+    while segments.len() - idx > keep {
+        let (ref old_path, _) = segments[idx];
+        let is_old_enough = std::fs::metadata(old_path)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|modified| now.duration_since(modified).ok())
+            .is_some_and(|age| age >= min_keep_age);
+        if !is_old_enough {
+            break;
+        }
+        let _ = std::fs::remove_file(old_path);
+        idx += 1;
+    }
+
+    if idx > 0 {
+        segments.drain(0..idx);
     }
 
     let total_bytes: u64 = segments.iter().map(|(_, size)| *size).sum();
@@ -552,11 +595,14 @@ fn spawn_session(
 fn spawn_pruner_task(
     app: AppHandle,
     buffer_dir: PathBuf,
-    max_completed: usize,
+    clip_duration_secs: u32,
     mut stop_rx: watch::Receiver<bool>,
 ) {
-    // Keep one extra slot on disk for the actively written last segment so completed segments cover the full duration.
-    let keep_on_disk = max_completed + 1;
+    let max_completed = max_completed_segments_for(clip_duration_secs) as usize;
+    // Keep clipDurationSecs + 6s safety margin plus the actively written last segment.
+    let keep_on_disk = buffer_keep_segments_for(clip_duration_secs);
+    let min_keep_age =
+        Duration::from_secs(u64::from(clip_duration_secs.saturating_add(BUFFER_SAFETY_MARGIN_SECS)));
 
     tauri::async_runtime::spawn(async move {
         let mut ticker = tokio::time::interval(PRUNE_INTERVAL);
@@ -572,7 +618,7 @@ fn spawn_pruner_task(
 
                     let dir_clone = buffer_dir.clone();
                     let (count, bytes) = tokio::task::spawn_blocking(move || {
-                        prune_segments_sync(&dir_clone, keep_on_disk)
+                        prune_segments_with_margin_sync(&dir_clone, keep_on_disk, min_keep_age)
                     })
                     .await
                     .unwrap_or((0, 0));
@@ -696,7 +742,8 @@ async fn start_recording_internal(
     }
 
     let buffer_dir = recorder.temp_buffer_dir().to_path_buf();
-    let max_completed = max_completed_segments_for(settings.clip_duration_secs) as usize;
+    let clip_duration_secs = settings.clip_duration_secs;
+    let max_completed = max_completed_segments_for(clip_duration_secs) as usize;
 
     let start_result = tokio::task::spawn_blocking(move || -> Result<RunningSession, String> {
         let backends = [CaptureBackend::Ddagrab, CaptureBackend::Gdigrab];
@@ -782,7 +829,7 @@ async fn start_recording_internal(
             spawn_pruner_task(
                 app.clone(),
                 recorder.temp_buffer_dir().to_path_buf(),
-                max_completed,
+                clip_duration_secs,
                 stop_rx,
             );
 
@@ -923,6 +970,12 @@ mod tests {
         assert_eq!(remaining.first().unwrap().0.file_name().unwrap(), "seg_000005.ts");
         assert_eq!(remaining.last().unwrap().0.file_name().unwrap(), "seg_000019.ts");
 
+        // Fresh segments younger than min_keep_age must NEVER be pruned.
+        let (kept_count, _) =
+            prune_segments_with_margin_sync(&dir, 5, Duration::from_secs(36));
+        assert_eq!(kept_count, 15);
+        assert_eq!(buffer_keep_segments_for(30), 37);
+
         clear_buffer_dir_sync(&dir, true);
         assert!(!dir.exists());
     }
@@ -948,6 +1001,9 @@ mod tests {
         assert!(args.contains(&"20".to_string()));
         assert!(args.contains(&"10100k".to_string()));
         assert!(args.contains(&"-spatial-aq".to_string()));
+        assert!(args.contains(&"-forced-idr".to_string()));
+        assert!(args.contains(&"-force_key_frames".to_string()));
+        assert!(args.contains(&"expr:gte(t,n_forced*1)".to_string()));
         assert!(args.contains(&"mpegts".to_string()));
         assert!(!args.iter().any(|a| a.contains("hwdownload")));
         assert!(!args.iter().any(|a| a.contains("scale=")));

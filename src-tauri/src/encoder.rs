@@ -294,7 +294,9 @@ pub fn build_encoder_args(
     profile: QualityProfile,
     resolution: Option<(u32, u32)>,
 ) -> Vec<String> {
-    let gop = (fps.max(1) * segment_duration_secs.max(1)).to_string();
+    let seg_secs = segment_duration_secs.max(1);
+    let gop = (fps.max(1) * seg_secs).to_string();
+    let force_kf = format!("expr:gte(t,n_forced*{seg_secs})");
     let scale = resolution_bitrate_scale(resolution);
     let mut args = vec!["-c:v".to_string(), kind.ffmpeg_name().to_string()];
 
@@ -332,6 +334,10 @@ pub fn build_encoder_args(
                     &gop,
                     "-no-scenecut",
                     "1",
+                    "-forced-idr",
+                    "1",
+                    "-force_key_frames",
+                    &force_kf,
                     "-bf",
                     "0",
                 ]
@@ -368,6 +374,8 @@ pub fn build_encoder_args(
                     &gop,
                     "-keyint_min",
                     &gop,
+                    "-force_key_frames",
+                    &force_kf,
                     "-bf",
                     "0",
                 ]
@@ -400,6 +408,8 @@ pub fn build_encoder_args(
                     &gop,
                     "-keyint_min",
                     &gop,
+                    "-force_key_frames",
+                    &force_kf,
                     "-bf",
                     "0",
                 ]
@@ -435,6 +445,8 @@ pub fn build_encoder_args(
                     &gop,
                     "-sc_threshold",
                     "0",
+                    "-force_key_frames",
+                    &force_kf,
                     "-bf",
                     "0",
                 ]
