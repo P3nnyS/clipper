@@ -214,10 +214,6 @@ pub(crate) fn parse_video_stream_info(text: &str) -> (Option<u32>, Option<u32>, 
     (None, None, None)
 }
 
-pub(crate) fn probe_duration_secs(ffmpeg_path: &Path, media_path: &Path) -> f64 {
-    probe_media_metadata(ffmpeg_path, media_path).duration_secs
-}
-
 fn probe_media_metadata(ffmpeg_path: &Path, clip_path: &Path) -> MediaMetadata {
     let mut cmd = Command::new(ffmpeg_path);
     cmd.args(["-hide_banner", "-i"])

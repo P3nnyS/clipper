@@ -16,8 +16,8 @@ use crate::sound;
 use crate::state::AppState;
 
 const PROBE_BATCH_SIZE: usize = 25;
-const SELECTION_EXTRA_MARGIN_SECS: f64 = 1.0;
-const TAIL_TRIM_TOLERANCE_SECS: f64 = 0.35;
+const AUDIO_NORMALIZE_FILTER: &str =
+    "aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo";
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 struct SegmentStreamInfo {
@@ -342,51 +342,60 @@ pub fn detect_target_resolution(dims: &[Option<(u32, u32)>]) -> Option<(u32, u32
     Some(((w & !1).max(2), (h & !1).max(2)))
 }
 
-/// Selects segment indices walking newest-to-oldest until accumulated real duration
-/// reaches `>= target_duration_secs + 1.0` (or all completed segments if shorter),
-/// then returns the indices in chronological order.
+/// Walks completed segments strictly by descending numeric `seg_XXXXXX.ts` index
+/// (newest / hotkey moment first), accumulating real segment durations until reaching
+/// `target_duration_secs` (picking the closest boundary), then returns indices in ascending
+/// chronological order (`t - clipDurationSecs -> t`).
 pub fn select_segments_for_target_duration(
+    segments: &[PathBuf],
     durations: &[f64],
     target_duration_secs: f64,
 ) -> Vec<usize> {
-    let required = target_duration_secs.max(0.0) + SELECTION_EXTRA_MARGIN_SECS;
+    if segments.is_empty() || durations.is_empty() {
+        return Vec::new();
+    }
+    let target = target_duration_secs.max(0.0);
+    let mut order: Vec<usize> = (0..segments.len().min(durations.len())).collect();
+    order.sort_by(|&a, &b| {
+        match (
+            recorder::parse_segment_index(&segments[a]),
+            recorder::parse_segment_index(&segments[b]),
+        ) {
+            (Some(ia), Some(ib)) => ia.cmp(&ib),
+            _ => segments[a].file_name().cmp(&segments[b].file_name()),
+        }
+    });
+
     let mut accumulated = 0.0f64;
     let mut picked_rev = Vec::new();
 
-    for (idx, &dur) in durations.iter().enumerate().rev() {
-        let effective = if dur.is_finite() && dur > 0.0 {
-            dur
+    for &idx in order.iter().rev() {
+        let raw_dur = durations[idx];
+        let effective = if raw_dur.is_finite() && raw_dur > 0.0 {
+            raw_dur
         } else {
             SEGMENT_DURATION_SECS as f64
         };
+
+        if !picked_rev.is_empty() && accumulated + effective > target {
+            let diff_without = (target - accumulated).abs();
+            let diff_with = (accumulated + effective - target).abs();
+            if diff_without < diff_with {
+                break;
+            }
+            picked_rev.push(idx);
+            break;
+        }
+
         picked_rev.push(idx);
         accumulated += effective;
-        if accumulated >= required {
+        if accumulated >= target {
             break;
         }
     }
 
     picked_rev.reverse();
     picked_rev
-}
-
-/// Returns `Some((start_secs, end_secs))` to discard excess leading footage when
-/// the merged clip exceeds `target_duration_secs` by more than `0.35s`.
-pub fn compute_tail_trim_window(
-    total_duration_secs: f64,
-    target_duration_secs: f64,
-) -> Option<(f64, f64)> {
-    if !total_duration_secs.is_finite()
-        || !target_duration_secs.is_finite()
-        || target_duration_secs <= 0.0
-    {
-        return None;
-    }
-    if total_duration_secs > target_duration_secs + TAIL_TRIM_TOLERANCE_SECS {
-        Some(((total_duration_secs - target_duration_secs).max(0.0), total_duration_secs))
-    } else {
-        None
-    }
 }
 
 fn group_contiguous_resolution_runs(
@@ -431,6 +440,7 @@ fn normalize_run_to_ts(
     run_segments: &[PathBuf],
     run_has_audio: bool,
     any_audio: bool,
+    audio_copy: bool,
     target_w: u32,
     target_h: u32,
     encoder_kind: EncoderKind,
@@ -459,7 +469,12 @@ fn normalize_run_to_ts(
     .arg(&list_path);
 
     if any_audio && !run_has_audio {
-        cmd.args(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]);
+        cmd.args([
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=channel_layout=stereo:sample_rate=48000",
+        ]);
     }
 
     cmd.args(["-vf", &vf, "-fps_mode", "cfr"]);
@@ -483,16 +498,22 @@ fn normalize_run_to_ts(
     ));
 
     if any_audio {
-        cmd.args([
-            "-c:a",
-            "aac",
-            "-b:a",
-            profile.audio_bitrate(),
-            "-ar",
-            "48000",
-            "-ac",
-            "2",
-        ]);
+        if run_has_audio && audio_copy {
+            cmd.args(["-c:a", "copy"]);
+        } else {
+            cmd.args([
+                "-af",
+                AUDIO_NORMALIZE_FILTER,
+                "-c:a",
+                "aac",
+                "-b:a",
+                profile.audio_bitrate(),
+                "-ac",
+                "2",
+                "-ar",
+                "48000",
+            ]);
+        }
     } else {
         cmd.arg("-an");
     }
@@ -552,21 +573,42 @@ fn run_mixed_resolution_concat_ffmpeg(
         let mut failed = false;
         for (run_idx, (run_has_audio, run_segments)) in runs.iter().enumerate() {
             let out_ts = temp_dir.join(format!("norm_{run_idx:04}.ts"));
-            if let Err(err) = normalize_run_to_ts(
-                ffmpeg_path,
-                run_idx,
-                run_segments,
-                *run_has_audio,
-                any_audio,
-                target_w,
-                target_h,
-                enc,
-                fps.clamp(15, 60),
-                profile,
-                temp_dir,
-                &out_ts,
-            ) {
-                last_err = err;
+            // Prefer lossless `-c:a copy` when audio exists; retry with explicit stereo aformat if needed.
+            let audio_modes: &[bool] = if any_audio && *run_has_audio {
+                &[true, false]
+            } else {
+                &[false]
+            };
+
+            let mut run_ok = false;
+            for &audio_copy in audio_modes {
+                match normalize_run_to_ts(
+                    ffmpeg_path,
+                    run_idx,
+                    run_segments,
+                    *run_has_audio,
+                    any_audio,
+                    audio_copy,
+                    target_w,
+                    target_h,
+                    enc,
+                    fps.clamp(15, 60),
+                    profile,
+                    temp_dir,
+                    &out_ts,
+                ) {
+                    Ok(()) => {
+                        run_ok = true;
+                        break;
+                    }
+                    Err(err) => {
+                        last_err = err;
+                        let _ = std::fs::remove_file(&out_ts);
+                    }
+                }
+            }
+
+            if !run_ok {
                 failed = true;
                 break;
             }
@@ -606,7 +648,16 @@ fn run_concat_ffmpeg(
         "-i",
     ])
     .arg(&list_path)
-    .args(["-c", "copy", "-movflags", "+faststart"])
+    .args([
+        "-c",
+        "copy",
+        "-fflags",
+        "+genpts",
+        "-avoid_negative_ts",
+        "make_zero",
+        "-movflags",
+        "+faststart",
+    ])
     .arg(&part_output)
     .stdin(Stdio::null())
     .stdout(Stdio::null())
@@ -656,7 +707,11 @@ fn freeze_segment_snapshot(
 
     let mut frozen = Vec::with_capacity(selected.len());
     for (idx, src) in selected.iter().enumerate() {
-        let dest = snap_dir.join(format!("seg_{idx:06}.ts"));
+        // Preserve original `seg_XXXXXX.ts` filenames so numeric index ordering stays exact.
+        let dest = match src.file_name() {
+            Some(name) => snap_dir.join(name),
+            None => snap_dir.join(format!("seg_{idx:06}.ts")),
+        };
         let linked = std::fs::hard_link(src, &dest);
         if linked.is_err() {
             if let Err(err) = std::fs::copy(src, &dest) {
@@ -670,113 +725,10 @@ fn freeze_segment_snapshot(
     Ok((snap_dir, frozen))
 }
 
-#[allow(clippy::too_many_arguments)]
-fn trim_mp4_to_exact_tail(
-    ffmpeg_path: &Path,
-    source_mp4: &Path,
-    final_output: &Path,
-    start_secs: f64,
-    end_secs: f64,
-    target_resolution: Option<(u32, u32)>,
-    preferred_encoder: EncoderKind,
-    fps: u32,
-    profile: QualityProfile,
-) -> Result<(), String> {
-    let duration_secs = (end_secs - start_secs).max(0.2);
-    let start_str = format!("{start_secs:.3}");
-    let dur_str = format!("{duration_secs:.3}");
-    let part_output = final_output.with_extension("trim.part.mp4");
-    let has_audio = probe_segments_info(ffmpeg_path, &[source_mp4.to_path_buf()])
-        .first()
-        .is_some_and(|i| i.has_audio);
-
-    let mut attempts = vec![preferred_encoder];
-    if preferred_encoder != EncoderKind::Libx264 {
-        attempts.push(EncoderKind::Libx264);
-    }
-
-    let mut last_err = String::new();
-    for enc in attempts {
-        let _ = std::fs::remove_file(&part_output);
-        let pix_fmt = if matches!(enc, EncoderKind::Libx264) {
-            "yuv420p"
-        } else {
-            "nv12"
-        };
-        let mut cmd = Command::new(ffmpeg_path);
-        cmd.args([
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-y",
-            "-ss",
-            &start_str,
-            "-i",
-        ])
-        .arg(source_mp4)
-        .args(["-t", &dur_str, "-map", "0:v:0"]);
-        if has_audio {
-            cmd.args(["-map", "0:a:0"]);
-        }
-        cmd.args(["-vf", &format!("format={pix_fmt}"), "-fps_mode", "cfr"]);
-        cmd.args(crate::encoder::build_encoder_args(
-            enc,
-            fps.clamp(15, 60),
-            SEGMENT_DURATION_SECS,
-            profile,
-            target_resolution,
-        ));
-        if has_audio {
-            cmd.args([
-                "-c:a",
-                "aac",
-                "-b:a",
-                profile.audio_bitrate(),
-                "-ar",
-                "48000",
-                "-ac",
-                "2",
-            ]);
-        } else {
-            cmd.arg("-an");
-        }
-        cmd.args(["-movflags", "+faststart"])
-            .arg(&part_output)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped());
-        configure_background_command(&mut cmd);
-
-        match cmd.output() {
-            Ok(output) if output.status.success() => {
-                std::fs::rename(&part_output, final_output).map_err(|err| {
-                    let _ = std::fs::remove_file(&part_output);
-                    format!("Kırpılmış klip taşınamadı: {err}")
-                })?;
-                return Ok(());
-            }
-            Ok(output) => {
-                let stderr = String::from_utf8_lossy(&output.stderr);
-                let detail = stderr.trim();
-                last_err = if detail.is_empty() {
-                    format!("FFmpeg süre kırpma hatası: {}", output.status)
-                } else {
-                    format!("FFmpeg süre kırpma hatası: {detail}")
-                };
-            }
-            Err(err) => {
-                last_err = format!("FFmpeg süre kırpma başlatılamadı: {err}");
-            }
-        }
-    }
-
-    let _ = std::fs::remove_file(&part_output);
-    Err(last_err)
-}
-
 /// Immediately freezes all completed ring-buffer segments via NTFS hardlinks, fires sound +
 /// capture-excluded Win32 corner badge, emits an `isProcessing: true` placeholder card via
-/// `clip-saved` in milliseconds, then performs duration-exact concat + tail trim + async thumbnail.
+/// `clip-saved` in milliseconds, then performs numeric duration-exact lossless concat (or
+/// mixed-res GPU normalize) and async thumbnail generation.
 pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, String> {
     let state = app.state::<AppState>();
     if state
@@ -814,7 +766,7 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
     let app_prefix = foreground_app_prefix();
 
     // Step 1: Synchronously freeze ALL completed segments (0 = no fixed count truncation)
-    // so duration-based selection inspects the full safety-margined buffer safely.
+    // preserving original `seg_XXXXXX.ts` names for exact descending numeric selection.
     let raw_segments = recorder::list_segments_sorted(&buffer_dir);
     let selected = select_completed_segments(raw_segments, is_recording, 0);
     if selected.is_empty() {
@@ -876,7 +828,8 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
     }
     let _ = app.emit(CLIP_SAVED_EVENT, &placeholder_payload);
 
-    // Step 3: Perform duration-exact selection, concat, optional tail trim, and thumbnail asynchronously.
+    // Step 3: Perform fast numeric duration-exact selection, lossless concat (or GPU mixed-res normalize),
+    // and async thumbnail generation without slow full-clip tail re-encoding.
     let app_bg = app.clone();
     let placeholder_id = file_name;
     tauri::async_runtime::spawn(async move {
@@ -885,24 +838,39 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
         let output_for_concat = output_path.clone();
 
         let result = tokio::task::spawn_blocking(move || -> Result<(ClipItem, usize, usize), String> {
-            let merged_tmp = output_for_concat.with_extension("merged.part.mp4");
             let work = (|| -> Result<(ClipItem, usize, usize), String> {
                 let all_infos = probe_segments_info(&ffmpeg_for_concat, &frozen_segments);
-                let durations: Vec<f64> = all_infos.iter().map(|i| i.duration_secs).collect();
-                let picked_indices =
-                    select_segments_for_target_duration(&durations, target_duration_secs);
+                // Filter out corrupt, 0-byte, or video-less segments automatically.
+                let mut valid_segments = Vec::with_capacity(frozen_segments.len());
+                let mut valid_infos = Vec::with_capacity(all_infos.len());
+                for (seg, info) in frozen_segments.into_iter().zip(all_infos) {
+                    let non_empty = std::fs::metadata(&seg).map(|m| m.len() > 0).unwrap_or(false);
+                    if non_empty && info.dims.is_some() {
+                        valid_segments.push(seg);
+                        valid_infos.push(info);
+                    }
+                }
+                if valid_segments.is_empty() {
+                    return Err("Geçerli video segmenti bulunamadı (bozuk veya boş tampon).".to_string());
+                }
+
+                let durations: Vec<f64> = valid_infos.iter().map(|i| i.duration_secs).collect();
+                let picked_indices = select_segments_for_target_duration(
+                    &valid_segments,
+                    &durations,
+                    target_duration_secs,
+                );
 
                 let picked_segments: Vec<PathBuf> = picked_indices
                     .iter()
-                    .map(|&idx| frozen_segments[idx].clone())
+                    .map(|&idx| valid_segments[idx].clone())
                     .collect();
                 let picked_infos: Vec<SegmentStreamInfo> =
-                    picked_indices.iter().map(|&idx| all_infos[idx]).collect();
+                    picked_indices.iter().map(|&idx| valid_infos[idx]).collect();
                 let segs_used = picked_segments.len();
 
                 let dims: Vec<Option<(u32, u32)>> = picked_infos.iter().map(|i| i.dims).collect();
-                let mixed_target = detect_target_resolution(&dims);
-                if let Some((target_w, target_h)) = mixed_target {
+                if let Some((target_w, target_h)) = detect_target_resolution(&dims) {
                     run_mixed_resolution_concat_ffmpeg(
                         &ffmpeg_for_concat,
                         &picked_segments,
@@ -913,35 +881,15 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
                         fps,
                         quality_profile,
                         &snap_dir,
-                        &merged_tmp,
-                    )?;
-                } else {
-                    run_concat_ffmpeg(&ffmpeg_for_concat, &picked_segments, &snap_dir, &merged_tmp)?;
-                }
-
-                // Exact tail trim: if > clipDurationSecs + 0.35s, keep only [total - target, total].
-                let total_duration = library::probe_duration_secs(&ffmpeg_for_concat, &merged_tmp);
-                if let Some((start_secs, end_secs)) =
-                    compute_tail_trim_window(total_duration, target_duration_secs)
-                {
-                    let trim_res = mixed_target
-                        .or_else(|| picked_infos.last().and_then(|i| i.dims));
-                    trim_mp4_to_exact_tail(
-                        &ffmpeg_for_concat,
-                        &merged_tmp,
                         &output_for_concat,
-                        start_secs,
-                        end_secs,
-                        trim_res,
-                        active_encoder,
-                        fps,
-                        quality_profile,
                     )?;
-                    let _ = std::fs::remove_file(&merged_tmp);
                 } else {
-                    std::fs::rename(&merged_tmp, &output_for_concat).map_err(|err| {
-                        format!("Klip dosyası son konuma taşınamadı: {err}")
-                    })?;
+                    run_concat_ffmpeg(
+                        &ffmpeg_for_concat,
+                        &picked_segments,
+                        &snap_dir,
+                        &output_for_concat,
+                    )?;
                 }
 
                 let item = library::build_clip_item_fast(
@@ -956,7 +904,6 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
                 );
                 Ok((item, segs_used, pruned))
             })();
-            let _ = std::fs::remove_file(&merged_tmp);
             let _ = std::fs::remove_dir_all(&snap_dir);
             work
         })
@@ -1341,98 +1288,109 @@ mod tests {
     }
 
     #[test]
-    fn selects_newest_to_oldest_segments_covering_target_duration_and_computes_tail_trim() {
-        // 36 segments of 1.0s each; target = 30.0 -> needs >= 31.0s -> picks last 31 in chronological order.
-        let durs_36 = vec![1.0; 36];
-        let picked = select_segments_for_target_duration(&durs_36, 30.0);
-        assert_eq!(picked.len(), 31);
-        assert_eq!(picked.first(), Some(&5));
-        assert_eq!(picked.last(), Some(&35));
+    fn selects_exact_last_30_numeric_segments_chronologically_from_buffer() {
+        // seg_000010 .. seg_000050 (41 segments of 1.0s each) -> MUST pick seg_000021 .. seg_000050!
+        let mut segs: Vec<PathBuf> = (10u64..=50)
+            .map(|i| PathBuf::from(format!("seg_{i:06}.ts")))
+            .collect();
+        let durs_41 = vec![1.0; segs.len()];
+        let picked = select_segments_for_target_duration(&segs, &durs_41, 30.0);
+        let picked_names: Vec<String> = picked
+            .iter()
+            .map(|&i| segs[i].file_name().unwrap().to_str().unwrap().to_string())
+            .collect();
+        assert_eq!(picked_names.len(), 30);
+        assert_eq!(picked_names.first().map(String::as_str), Some("seg_000021.ts"));
+        assert_eq!(picked_names.last().map(String::as_str), Some("seg_000050.ts"));
 
-        // Shorter buffer takes all completed segments.
-        let durs_short = vec![0.95; 10];
-        let picked_short = select_segments_for_target_duration(&durs_short, 30.0);
-        assert_eq!(picked_short, (0..10).collect::<Vec<_>>());
+        // Even if input slice order is reversed/unsorted, numeric sorting still returns ascending seg_000021..seg_000050.
+        segs.reverse();
+        let picked_unsorted = select_segments_for_target_duration(&segs, &durs_41, 30.0);
+        let unsorted_names: Vec<String> = picked_unsorted
+            .iter()
+            .map(|&i| segs[i].file_name().unwrap().to_str().unwrap().to_string())
+            .collect();
+        assert_eq!(unsorted_names, picked_names);
 
-        // Variable segment lengths (e.g. 0.8s + 1.4s): accumulates real durations from newest.
-        let var_durs = vec![2.0, 2.0, 0.8, 1.4, 1.1];
-        let picked_var = select_segments_for_target_duration(&var_durs, 3.0);
-        // From newest: 1.1 + 1.4 + 0.8 = 3.3 (< 4.0) + 2.0 = 5.3 (>= 4.0) -> indices [1, 2, 3, 4]
-        assert_eq!(picked_var, vec![1, 2, 3, 4]);
-
-        // Tail trim window only triggers when excess > 0.35s.
-        assert_eq!(compute_tail_trim_window(30.30, 30.0), None);
-        let win = compute_tail_trim_window(31.80, 30.0).expect("should trim excess head");
-        assert!((win.0 - 1.80).abs() < 1e-6);
-        assert!((win.1 - 31.80).abs() < 1e-6);
+        // Closest-boundary rounding check: 29.9s vs 30.9s stops at 29.9s.
+        let close_segs: Vec<PathBuf> = (0..32)
+            .map(|i| PathBuf::from(format!("seg_{i:06}.ts")))
+            .collect();
+        let mut close_durs = vec![1.0; 32];
+        close_durs[2] = 0.9; // newest 30 total 29.9s, adding index 1 gives 30.9s
+        let picked_close = select_segments_for_target_duration(&close_segs, &close_durs, 30.0);
+        assert_eq!(picked_close.len(), 30);
     }
 
     #[test]
-    fn trims_merged_mp4_to_exact_tail_window_using_sidecar_ffmpeg() {
+    fn merges_mixed_resolution_ts_with_missing_audio_layout_without_crashing() {
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!("clipper_tail_trim_test_{nonce}"));
+        let dir = std::env::temp_dir().join(format!("clipper_audio_layout_test_{nonce}"));
         std::fs::create_dir_all(&dir).unwrap();
         let ffmpeg_path = crate::ffmpeg::verify_ffmpeg()
             .binary_path()
             .expect("sidecar FFmpeg required");
 
-        let src = dir.join("merged.mp4");
-        let dst = dir.join("exact.mp4");
-        let status = Command::new(&ffmpeg_path)
+        // Segment 0: 640x360 WITH stereo AAC audio
+        let seg0 = dir.join("seg_000000.ts");
+        let s0 = Command::new(&ffmpeg_path)
             .args([
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-y",
-                "-f",
-                "lavfi",
-                "-i",
-                "color=c=purple:s=320x180:r=30:d=4.5",
-                "-f",
-                "lavfi",
-                "-i",
-                "anullsrc=r=48000:cl=stereo",
-                "-t",
-                "4.5",
-                "-c:v",
-                "libx264",
-                "-preset",
-                "ultrafast",
-                "-pix_fmt",
-                "yuv420p",
-                "-c:a",
-                "aac",
+                "-hide_banner", "-loglevel", "error", "-y",
+                "-f", "lavfi", "-i", "color=c=navy:s=640x360:r=30:d=1",
+                "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000",
+                "-t", "1", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-ac", "2", "-ar", "48000", "-f", "mpegts",
             ])
-            .arg(&src)
+            .arg(&seg0)
             .status()
             .unwrap();
-        assert!(status.success());
+        assert!(s0.success());
 
-        let (start, end) = compute_tail_trim_window(4.5, 3.0).unwrap();
-        let enc = crate::encoder::detect_best_encoder(&ffmpeg_path)
+        // Segment 1: 320x240 VIDEO-ONLY (simulates missing/empty audio stream across monitor switch)
+        let seg1 = dir.join("seg_000001.ts");
+        let s1 = Command::new(&ffmpeg_path)
+            .args([
+                "-hide_banner", "-loglevel", "error", "-y",
+                "-f", "lavfi", "-i", "color=c=teal:s=320x240:r=30:d=1",
+                "-t", "1", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                "-an", "-f", "mpegts",
+            ])
+            .arg(&seg1)
+            .status()
+            .unwrap();
+        assert!(s1.success());
+
+        let segs = vec![seg0, seg1];
+        let infos = probe_segments_info(&ffmpeg_path, &segs);
+        assert!(infos[0].has_audio);
+        assert!(!infos[1].has_audio);
+
+        let encoder_kind = crate::encoder::detect_best_encoder(&ffmpeg_path)
             .active_kind()
             .unwrap_or(EncoderKind::Libx264);
-        trim_mp4_to_exact_tail(
+
+        let out_mp4 = dir.join("Mixed_Audio_Fallback.mp4");
+        run_mixed_resolution_concat_ffmpeg(
             &ffmpeg_path,
-            &src,
-            &dst,
-            start,
-            end,
-            Some((320, 180)),
-            enc,
+            &segs,
+            &infos,
+            320,
+            240,
+            encoder_kind,
             30,
             QualityProfile::High,
+            &dir,
+            &out_mp4,
         )
         .unwrap();
 
-        let trimmed_dur = library::probe_duration_secs(&ffmpeg_path, &dst);
-        assert!(
-            (trimmed_dur - 3.0).abs() < 0.25,
-            "expected ~3.0s, got {trimmed_dur}s"
-        );
+        let item = library::build_clip_item(&ffmpeg_path, &dir, &out_mp4, false).unwrap();
+        assert_eq!(item.width, Some(320));
+        assert_eq!(item.height, Some(240));
+        assert!(item.duration_secs >= 1.7 && item.duration_secs <= 2.4);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

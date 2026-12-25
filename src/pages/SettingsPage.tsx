@@ -942,7 +942,7 @@ export function SettingsPage({
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <InfoRow
               label="Sürüm"
-              value={`Clipper v${snapshot?.appVersion ?? "0.2.4"}`}
+              value={`Clipper v${snapshot?.appVersion ?? "0.2.5"}`}
             />
             <InfoRow
               label="Aktif Kodlayıcı"
@@ -951,7 +951,7 @@ export function SettingsPage({
             />
             <InfoRow
               label="Aşama"
-              value="v0.2.4 · Yayın Sürümü"
+              value="v0.2.5 · Yayın Sürümü"
               icon={CheckCircle2}
             />
           </div>

@@ -91,7 +91,7 @@ const BROWSER_PREVIEW_SNAPSHOT: AppSnapshot = {
       micAudioAvailable: false,
     },
   },
-  appVersion: "0.2.4",
+  appVersion: "0.2.5",
   platform: "browser-preview",
   phase: 3,
   trayActive: false,
