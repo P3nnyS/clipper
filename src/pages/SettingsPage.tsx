@@ -243,6 +243,25 @@ export function SettingsPage({
             />
           </div>
 
+          <div className="flex items-center justify-between gap-6 px-5 py-4">
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-ink">
+                Ekran Görüntüsünü Panoya Kopyala
+              </p>
+              <p className="mt-0.5 text-xs text-ink-muted">
+                Alınan ekran görüntüsünü Discord veya diğer uygulamalarda doğrudan Ctrl+V ile yapıştırabilmeniz için panoya kopyalar.
+              </p>
+            </div>
+            <ToggleSwitch
+              label="Ekran Görüntüsünü Panoya Kopyala"
+              checked={settings?.copyScreenshotToClipboard ?? true}
+              disabled={isBusy || !snapshot}
+              onChange={(next) =>
+                void onPatchSettings({ copyScreenshotToClipboard: next })
+              }
+            />
+          </div>
+
           <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
             <div>
               <p className="text-sm font-medium text-ink">Varsayılan Klip Süresi</p>
@@ -339,7 +358,7 @@ export function SettingsPage({
               <div>
                 <p className="text-sm font-medium text-ink">Sistem Sesi (WASAPI Loopback)</p>
                 <p className="mt-0.5 text-xs text-ink-muted">
-                  Oyun ve masaüstü ses çıkışını kaydeder (100% değerinde ekstra filtre eklenmez).
+                  Oyun ve masaüstü ses çıkışını kaydeder (%100 değerinde ekstra filtre eklenmez).
                 </p>
               </div>
               <ToggleSwitch
@@ -372,7 +391,7 @@ export function SettingsPage({
                 className="flex-1 accent-amber-500 disabled:opacity-40"
               />
               <span className="w-12 text-right font-mono text-xs tabular-nums text-ink">
-                {draftSysVol}%
+                %{draftSysVol}
               </span>
             </div>
           </div>
@@ -382,7 +401,7 @@ export function SettingsPage({
               <div>
                 <p className="text-sm font-medium text-ink">Mikrofon Kaydı</p>
                 <p className="mt-0.5 text-xs text-ink-muted">
-                  Varsayılan mikrofonu klibe ekler (100% değerinde ekstra filtre eklenmez).
+                  Varsayılan mikrofonu klibe ekler (%100 değerinde ekstra filtre eklenmez).
                 </p>
               </div>
               <ToggleSwitch
@@ -415,7 +434,7 @@ export function SettingsPage({
                 className="flex-1 accent-amber-500 disabled:opacity-40"
               />
               <span className="w-12 text-right font-mono text-xs tabular-nums text-ink">
-                {draftMicVol}%
+                %{draftMicVol}
               </span>
             </div>
           </div>
@@ -462,7 +481,7 @@ export function SettingsPage({
                 className="flex-1 accent-amber-500 disabled:opacity-40"
               />
               <span className="w-12 text-right font-mono text-xs tabular-nums text-ink">
-                {draftSoundVol}%
+                %{draftSoundVol}
               </span>
             </div>
 
@@ -942,7 +961,7 @@ export function SettingsPage({
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <InfoRow
               label="Sürüm"
-              value={`Clipper v${snapshot?.appVersion ?? "0.2.5"}`}
+              value={`Clipper v${snapshot?.appVersion ?? "0.2.6"}`}
             />
             <InfoRow
               label="Aktif Kodlayıcı"
@@ -951,7 +970,7 @@ export function SettingsPage({
             />
             <InfoRow
               label="Aşama"
-              value="v0.2.5 · Yayın Sürümü"
+              value="v0.2.6 · Yayın Sürümü"
               icon={CheckCircle2}
             />
           </div>

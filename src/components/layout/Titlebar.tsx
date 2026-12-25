@@ -18,6 +18,7 @@ interface TitlebarProps {
 
 const PAGE_TITLES: Record<NavPage, string> = {
   clips: "Kliplerim",
+  screenshots: "Ekran Görüntüleri",
   capture: "Kayıt Stüdyosu",
   editor: "Video Düzenleyici",
   settings: "Ayarlar",

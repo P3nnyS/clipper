@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { AlertCircle, CheckCircle2, Maximize2, Scissors, X } from "lucide-react";
 import { Titlebar } from "./components/layout/Titlebar";
 import { Sidebar } from "./components/layout/Sidebar";
 import { useAppState } from "./hooks/useAppState";
 import { ClipsPage } from "./pages/ClipsPage";
+import { ScreenshotsPage } from "./pages/ScreenshotsPage";
 import { CapturePage } from "./pages/CapturePage";
 import { EditorPage } from "./pages/EditorPage";
 import { SettingsPage } from "./pages/SettingsPage";
@@ -37,6 +38,15 @@ export function App() {
     exitApp,
   } = useAppState();
 
+  const videoClips = useMemo(
+    () => clips.filter((item) => item.mediaKind !== "screenshot"),
+    [clips],
+  );
+  const screenshots = useMemo(
+    () => clips.filter((item) => item.mediaKind === "screenshot"),
+    [clips],
+  );
+
   const handleOpenInEditor = (clip: ClipItem) => {
     setEditingClip(clip);
     setActivePage("editor");
@@ -55,7 +65,8 @@ export function App() {
           activePage={activePage}
           onSelectPage={setActivePage}
           snapshot={snapshot}
-          clipsCount={clips.length}
+          clipsCount={videoClips.length}
+          screenshotsCount={screenshots.length}
           isBusy={isBusy}
           isSavingClip={isSavingClip}
           onToggleRecording={() => void toggleRecording()}
@@ -83,18 +94,28 @@ export function App() {
           {activePage === "clips" && (
             <ClipsPage
               snapshot={snapshot}
-              clips={clips}
+              clips={videoClips}
               clipsLoading={clipsLoading}
               isSavingClip={isSavingClip}
-              isTakingScreenshot={isTakingScreenshot}
-              previewScreenshot={previewScreenshot}
-              onSetPreviewScreenshot={setPreviewScreenshot}
               onCaptureClipNow={() => void captureClipNow()}
-              onTakeScreenshotNow={() => void captureScreenshotNow()}
               onRefreshClips={() => void refreshClips()}
               onClipDeleted={removeClipLocal}
               onOpenInEditor={handleOpenInEditor}
               onNavigate={setActivePage}
+            />
+          )}
+
+          {activePage === "screenshots" && (
+            <ScreenshotsPage
+              snapshot={snapshot}
+              screenshots={screenshots}
+              loading={clipsLoading}
+              isTakingScreenshot={isTakingScreenshot}
+              previewScreenshot={previewScreenshot}
+              onSetPreviewScreenshot={setPreviewScreenshot}
+              onTakeScreenshotNow={() => void captureScreenshotNow()}
+              onRefresh={() => void refreshClips()}
+              onDeleted={removeClipLocal}
             />
           )}
 
@@ -116,7 +137,7 @@ export function App() {
 
           {activePage === "editor" && (
             <EditorPage
-              clips={clips.filter((c) => c.mediaKind !== "screenshot" && !c.isProcessing)}
+              clips={videoClips.filter((c) => !c.isProcessing)}
               selectedClip={editingClip}
               onSelectClip={setEditingClip}
               onClipUpdated={(updated) => {
@@ -159,7 +180,7 @@ export function App() {
                 onClick={() => {
                   if (lastSavedToast.clip.mediaKind === "screenshot") {
                     setPreviewScreenshot(lastSavedToast.clip);
-                    setActivePage("clips");
+                    setActivePage("screenshots");
                   } else {
                     handleOpenInEditor(lastSavedToast.clip);
                   }

@@ -1,5 +1,6 @@
 import {
   Film,
+  Image as ImageIcon,
   Radio,
   Scissors,
   Settings,
@@ -20,6 +21,7 @@ interface SidebarProps {
   onSelectPage: (page: NavPage) => void;
   snapshot: AppSnapshot | null;
   clipsCount: number;
+  screenshotsCount: number;
   isBusy: boolean;
   isSavingClip: boolean;
   onToggleRecording: () => void;
@@ -35,6 +37,7 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   { id: "clips", label: "Kliplerim", icon: Film },
+  { id: "screenshots", label: "Ekran Görüntüleri", icon: ImageIcon },
   { id: "capture", label: "Kayıt", icon: Radio },
   { id: "editor", label: "Düzenleyici", icon: Scissors },
   { id: "settings", label: "Ayarlar", icon: Settings },
@@ -45,6 +48,7 @@ export function Sidebar({
   onSelectPage,
   snapshot,
   clipsCount,
+  screenshotsCount,
   isBusy,
   isSavingClip,
   onToggleRecording,
@@ -201,6 +205,11 @@ export function Sidebar({
               {item.id === "clips" && clipsCount > 0 && (
                 <span className="rounded bg-canvas px-1.5 py-0.5 font-mono text-[10px] font-medium text-ink-muted">
                   {clipsCount}
+                </span>
+              )}
+              {item.id === "screenshots" && screenshotsCount > 0 && (
+                <span className="rounded bg-canvas px-1.5 py-0.5 font-mono text-[10px] font-medium text-ink-muted">
+                  {screenshotsCount}
                 </span>
               )}
             </button>

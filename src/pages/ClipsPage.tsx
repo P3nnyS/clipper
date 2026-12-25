@@ -1,13 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
-  Camera,
   Check,
   Clapperboard,
   Film,
   FolderOpen,
-  Image as ImageIcon,
   Loader2,
-  Maximize2,
   Play,
   RefreshCw,
   Scissors,
@@ -27,11 +24,7 @@ interface ClipsPageProps {
   clips: ClipItem[];
   clipsLoading: boolean;
   isSavingClip: boolean;
-  isTakingScreenshot: boolean;
-  previewScreenshot: ClipItem | null;
-  onSetPreviewScreenshot: (item: ClipItem | null) => void;
   onCaptureClipNow: () => void;
-  onTakeScreenshotNow: () => void;
   onRefreshClips: () => void;
   onClipDeleted: (id: string) => void;
   onOpenInEditor: (clip: ClipItem) => void;
@@ -43,11 +36,7 @@ export function ClipsPage({
   clips,
   clipsLoading,
   isSavingClip,
-  isTakingScreenshot,
-  previewScreenshot,
-  onSetPreviewScreenshot,
   onCaptureClipNow,
-  onTakeScreenshotNow,
   onRefreshClips,
   onClipDeleted,
   onOpenInEditor,
@@ -63,18 +52,6 @@ export function ClipsPage({
   const isActive = status === "active";
   const completedCount = snapshot?.recorder.completedSegmentCount ?? 0;
   const hotkey = snapshot?.settings.hotkey ?? "Ctrl+Shift+F10";
-  const screenshotHotkey = snapshot?.settings.screenshotHotkey ?? "Ctrl+Shift+F11";
-
-  useEffect(() => {
-    if (!previewScreenshot) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        onSetPreviewScreenshot(null);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [previewScreenshot, onSetPreviewScreenshot]);
 
   const filteredClips = useMemo(() => {
     const q = query.trim().toLocaleLowerCase("tr-TR");
@@ -87,7 +64,10 @@ export function ClipsPage({
     } else if (sortMode === "largest") {
       list.sort((a, b) => b.sizeBytes - a.sizeBytes);
     } else {
-      list.sort((a, b) => b.createdAtUnixSecs - a.createdAtUnixSecs);
+      list.sort(
+        (a, b) =>
+          b.createdAtUnixSecs - a.createdAtUnixSecs || b.fileName.localeCompare(a.fileName),
+      );
     }
     return list;
   }, [clips, query, sortMode]);
@@ -103,9 +83,6 @@ export function ClipsPage({
     try {
       await deleteClip(clip.path);
       setConfirmDeleteId(null);
-      if (previewScreenshot?.id === clip.id) {
-        onSetPreviewScreenshot(null);
-      }
       onClipDeleted(clip.id);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err));
@@ -166,21 +143,6 @@ export function ClipsPage({
 
           <button
             type="button"
-            disabled={isTakingScreenshot}
-            onClick={onTakeScreenshotNow}
-            title={`Aktif monitörden ekran görüntüsü al (${screenshotHotkey})`}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line-strong bg-elevated px-3 text-xs font-medium text-ink transition-colors hover:bg-interactive disabled:opacity-50"
-          >
-            {isTakingScreenshot ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Camera className="h-3.5 w-3.5 text-accent-bright" />
-            )}
-            <span>Ekran Görüntüsü Al</span>
-          </button>
-
-          <button
-            type="button"
             disabled={isSavingClip || completedCount === 0}
             onClick={onCaptureClipNow}
             className="inline-flex h-9 items-center gap-2 rounded-lg bg-accent px-4 text-xs font-semibold text-[#141008] transition-colors hover:bg-accent-bright disabled:cursor-not-allowed disabled:opacity-45"
@@ -200,7 +162,7 @@ export function ClipsPage({
 
       {/* Search & Sort Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="relative flex-1 min-w-[200px] max-w-sm">
+        <div className="relative min-w-[200px] max-w-sm flex-1">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-subtle" />
           <input
             type="text"
@@ -281,7 +243,7 @@ export function ClipsPage({
                 onClick={() => onNavigate("capture")}
                 className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line-strong bg-elevated px-4 text-xs font-medium text-ink transition-colors hover:bg-interactive"
               >
-                Tampon Durumu ({completedCount}/{snapshot?.recorder.maxSegments ?? 15})
+                Tampon Durumu ({completedCount}/{snapshot?.recorder.maxSegments ?? 30})
               </button>
             </div>
           )}
@@ -289,18 +251,11 @@ export function ClipsPage({
       ) : (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
           {filteredClips.map((clip) => {
-            const isScreenshot = clip.mediaKind === "screenshot";
             const isProcessing = Boolean(clip.isProcessing);
             const thumbUrl = clip.thumbnailPath ? toAssetUrl(clip.thumbnailPath) : "";
             const isConfirming = confirmDeleteId === clip.id;
             const isDeleting = deletingId === clip.id;
-            const resolutionBadge = isScreenshot
-              ? clip.width && clip.height
-                ? `${clip.width}×${clip.height}`
-                : "PNG"
-              : clip.height
-                ? `${clip.height}p`
-                : null;
+            const resolutionBadge = clip.height ? `${clip.height}p` : null;
 
             return (
               <article
@@ -311,9 +266,7 @@ export function ClipsPage({
                 <button
                   type="button"
                   disabled={isProcessing}
-                  onClick={() =>
-                    isScreenshot ? onSetPreviewScreenshot(clip) : onOpenInEditor(clip)
-                  }
+                  onClick={() => onOpenInEditor(clip)}
                   className="relative aspect-video w-full overflow-hidden bg-[#0a0c10] text-left disabled:cursor-wait"
                 >
                   {isProcessing ? (
@@ -333,25 +286,18 @@ export function ClipsPage({
                   ) : (
                     <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 text-ink-subtle">
                       <Film className="h-7 w-7 opacity-40" />
-                      {!isScreenshot && (
-                        <span className="text-[10px] font-medium text-ink-subtle/80">
-                          Önizleme hazırlanıyor…
-                        </span>
-                      )}
+                      <span className="text-[10px] font-medium text-ink-subtle/80">
+                        Önizleme hazırlanıyor…
+                      </span>
                     </div>
                   )}
 
                   <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-black/20" />
 
-                  {/* Play / Fullscreen overlay on hover */}
                   {!isProcessing && (
                     <div className="absolute inset-0 flex items-center justify-center opacity-0 transition-opacity duration-200 group-hover:opacity-100">
                       <div className="flex h-11 w-11 items-center justify-center rounded-full bg-accent text-[#141008] shadow-xl">
-                        {isScreenshot ? (
-                          <Maximize2 className="h-5 w-5" />
-                        ) : (
-                          <Play className="ml-0.5 h-5 w-5 fill-current" />
-                        )}
+                        <Play className="ml-0.5 h-5 w-5 fill-current" />
                       </div>
                     </div>
                   )}
@@ -359,11 +305,6 @@ export function ClipsPage({
                   {isProcessing ? (
                     <span className="absolute left-2.5 top-2.5 inline-flex items-center gap-1 rounded bg-accent/90 px-1.5 py-0.5 text-[10px] font-semibold text-[#141008]">
                       İşleniyor
-                    </span>
-                  ) : isScreenshot ? (
-                    <span className="absolute left-2.5 top-2.5 inline-flex items-center gap-1 rounded bg-accent/90 px-1.5 py-0.5 text-[10px] font-semibold text-[#141008]">
-                      <ImageIcon className="h-2.5 w-2.5" />
-                      Ekran Görüntüsü
                     </span>
                   ) : (
                     resolutionBadge && (
@@ -374,17 +315,9 @@ export function ClipsPage({
                     )
                   )}
 
-                  {isScreenshot ? (
-                    resolutionBadge && (
-                      <span className="absolute bottom-2.5 right-2.5 rounded bg-black/80 px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-white">
-                        {resolutionBadge}
-                      </span>
-                    )
-                  ) : (
-                    <span className="absolute bottom-2.5 right-2.5 rounded bg-black/80 px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-white">
-                      {formatDuration(clip.durationSecs)}
-                    </span>
-                  )}
+                  <span className="absolute bottom-2.5 right-2.5 rounded bg-black/80 px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-white">
+                    {formatDuration(clip.durationSecs)}
+                  </span>
                 </button>
 
                 {/* Metadata & Actions */}
@@ -394,9 +327,9 @@ export function ClipsPage({
                       className="truncate text-xs font-semibold text-ink"
                       title={clip.fileName}
                     >
-                      {clip.fileName.replace(/\.(mp4|png)$/i, "")}
+                      {clip.fileName.replace(/\.mp4$/i, "")}
                     </p>
-                    <p className="mt-0.5 flex items-center gap-2 text-[11px] text-ink-subtle tabular-nums">
+                    <p className="mt-0.5 flex items-center gap-2 text-[11px] tabular-nums text-ink-subtle">
                       <span>{formatClipDate(clip.createdAtUnixSecs)}</span>
                       <span>·</span>
                       <span className="font-mono">
@@ -409,20 +342,13 @@ export function ClipsPage({
                     <button
                       type="button"
                       disabled={isProcessing}
-                      onClick={() =>
-                        isScreenshot ? onSetPreviewScreenshot(clip) : onOpenInEditor(clip)
-                      }
+                      onClick={() => onOpenInEditor(clip)}
                       className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-line-strong bg-interactive px-2.5 py-1.5 text-[11px] font-semibold text-ink transition-colors hover:border-accent/45 hover:text-accent-bright disabled:opacity-45"
                     >
                       {isProcessing ? (
                         <>
                           <Loader2 className="h-3 w-3 animate-spin" />
                           Hazırlanıyor
-                        </>
-                      ) : isScreenshot ? (
-                        <>
-                          <Maximize2 className="h-3 w-3" />
-                          Önizle
                         </>
                       ) : (
                         <>
@@ -484,72 +410,6 @@ export function ClipsPage({
               </article>
             );
           })}
-        </div>
-      )}
-
-      {/* Fullscreen Screenshot Preview Modal */}
-      {previewScreenshot && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          onClick={() => onSetPreviewScreenshot(null)}
-          className="fixed inset-0 z-50 flex flex-col bg-black/90 p-5"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface/95 px-4 py-2.5"
-          >
-            <div className="min-w-0">
-              <p className="truncate text-sm font-semibold text-ink">
-                {previewScreenshot.fileName}
-              </p>
-              <p className="text-[11px] text-ink-subtle tabular-nums">
-                {previewScreenshot.width && previewScreenshot.height
-                  ? `${previewScreenshot.width}×${previewScreenshot.height} · `
-                  : ""}
-                {formatBytes(previewScreenshot.sizeBytes)} ·{" "}
-                {formatClipDate(previewScreenshot.createdAtUnixSecs)}
-              </p>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => void handleReveal(previewScreenshot)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line-strong bg-elevated px-3 text-xs font-medium text-ink hover:bg-interactive"
-              >
-                <FolderOpen className="h-3.5 w-3.5" />
-                Klasörde Göster
-              </button>
-              <button
-                type="button"
-                disabled={deletingId === previewScreenshot.id}
-                onClick={() => void handleDelete(previewScreenshot)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#ff4557]/35 bg-rec-soft px-3 text-xs font-medium text-[#ff8a96] hover:bg-[#ff4557]/25 disabled:opacity-50"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                Sil
-              </button>
-              <button
-                type="button"
-                onClick={() => onSetPreviewScreenshot(null)}
-                aria-label="Kapat"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line-strong bg-elevated text-ink-muted hover:text-ink"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-          </div>
-
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-xl border border-line bg-[#080a0d] p-2"
-          >
-            <img
-              src={toAssetUrl(previewScreenshot.path)}
-              alt={previewScreenshot.fileName}
-              className="max-h-full max-w-full rounded object-contain"
-            />
-          </div>
         </div>
       )}
     </div>
