@@ -1,5 +1,10 @@
 English | [Türkçe](README.tr.md)
 
+<p align="center">
+  <img src="src-tauri/icons/icon.png" width="84" alt="Clipper logo" />
+</p>
+
+
 # Clipper
 
 A **100% local-first**, open-source Windows clipping studio for games and desktop workflows. No cloud account required, no subscriptions, no separate FFmpeg install needed.
