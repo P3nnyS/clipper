@@ -123,6 +123,10 @@ pub struct SettingsPatch {
 
 impl SettingsPatch {
     pub fn requires_recorder_restart(&self) -> bool {
+        self.requires_buffer_reset() || self.monitor_mode.is_some()
+    }
+
+    pub fn requires_buffer_reset(&self) -> bool {
         self.clip_duration_secs.is_some()
             || self.fps.is_some()
             || self.mic_enabled.is_some()
@@ -130,7 +134,6 @@ impl SettingsPatch {
             || self.system_audio_volume_pct.is_some()
             || self.mic_volume_pct.is_some()
             || self.quality_profile.is_some()
-            || self.monitor_mode.is_some()
     }
 }
 

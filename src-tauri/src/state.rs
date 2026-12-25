@@ -450,6 +450,14 @@ mod tests {
             ..Default::default()
         };
         assert!(capture_change.requires_recorder_restart());
+        assert!(capture_change.requires_buffer_reset());
+
+        let monitor_only = SettingsPatch {
+            monitor_mode: Some(crate::monitor::MonitorMode::AutoFocus),
+            ..Default::default()
+        };
+        assert!(monitor_only.requires_recorder_restart());
+        assert!(!monitor_only.requires_buffer_reset());
 
         let (_status, updated) = state.apply_settings_patch(capture_change, &fallback).unwrap();
         assert_eq!(updated.clip_duration_secs, 61);

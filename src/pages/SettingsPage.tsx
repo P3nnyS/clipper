@@ -582,8 +582,8 @@ export function SettingsPage({
             <div>
               <p className="text-sm font-medium text-ink">Monitör Seçim Modu</p>
               <p className="mt-0.5 text-xs text-ink-muted">
-                Otomatik odak modunda yalnızca aktif pencere başka monitörde en az 1.5 sn sabit
-                kaldığında kayıt motoru yeniden başlatılır.
+                Otomatik odak modunda fare tıklamasıyla 200 ms, Alt+Tab geçişlerinde 350 ms içinde
+                aktif monitöre geçer (600 ms soğuma süresi).
               </p>
             </div>
             <div className="flex items-center gap-1.5 rounded-lg border border-line bg-canvas p-1">
@@ -917,7 +917,7 @@ export function SettingsPage({
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <InfoRow
               label="Sürüm"
-              value={`Clipper v${snapshot?.appVersion ?? "0.2.1"}`}
+              value={`Clipper v${snapshot?.appVersion ?? "0.2.2"}`}
             />
             <InfoRow
               label="Aktif Kodlayıcı"
@@ -926,7 +926,7 @@ export function SettingsPage({
             />
             <InfoRow
               label="Aşama"
-              value="v0.2.1 · Yayın Sürümü"
+              value="v0.2.2 · Yayın Sürümü"
               icon={CheckCircle2}
             />
           </div>

@@ -60,6 +60,7 @@ pub async fn update_settings(
     patch: SettingsPatch,
 ) -> Result<AppSnapshot, AppError> {
     let needs_restart = patch.requires_recorder_restart();
+    let reset_buffer = patch.requires_buffer_reset();
     let new_hotkey = patch.hotkey.clone();
     let new_clips_dir = patch.clips_dir.clone();
     let new_autostart = patch.autostart_enabled;
@@ -99,7 +100,12 @@ pub async fn update_settings(
     tray::sync_tray(&app, status, updated.show_tray_status_badge);
 
     if needs_restart {
-        if let Err(err) = recorder::restart_if_running(&app).await {
+        let restart_res = if reset_buffer {
+            recorder::restart_if_running(&app).await
+        } else {
+            recorder::restart_preserving_buffer(&app).await
+        };
+        if let Err(err) = restart_res {
             return Err(AppError::Recorder(err));
         }
     }
