@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
+use crate::i18n;
 use crate::monitor::MonitorMode;
 
 pub const SETTINGS_FILE_NAME: &str = "settings.json";
@@ -41,6 +42,8 @@ impl QualityProfile {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppSettings {
+    /// UI / tray / overlay language code (default `"en"`, validated against 22 supported locales).
+    pub language: String,
     /// Target clip length in seconds (e.g., 15, 30, 60).
     pub clip_duration_secs: u32,
     /// Capture frame rate (30 or 60 FPS).
@@ -79,6 +82,7 @@ pub struct AppSettings {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
+            language: i18n::DEFAULT_LANGUAGE.to_string(),
             clip_duration_secs: DEFAULT_CLIP_DURATION_SECS,
             fps: 30,
             hotkey: DEFAULT_HOTKEY.to_string(),
@@ -107,6 +111,7 @@ impl Default for AppSettings {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SettingsPatch {
+    pub language: Option<String>,
     pub clip_duration_secs: Option<u32>,
     pub fps: Option<u32>,
     pub hotkey: Option<String>,
@@ -180,6 +185,7 @@ pub fn sanitize_volume_pct(pct: u32) -> u32 {
 }
 
 pub fn normalize_settings(mut settings: AppSettings, fallback_clips_dir: &Path) -> AppSettings {
+    settings.language = i18n::normalize_language(&settings.language).to_string();
     settings.clip_duration_secs = sanitize_clip_duration(settings.clip_duration_secs);
     settings.fps = sanitize_fps(settings.fps);
     settings.system_audio_volume_pct = sanitize_volume_pct(settings.system_audio_volume_pct);
@@ -255,6 +261,7 @@ mod tests {
         let fallback = PathBuf::from("C:\\Videos\\Clipper");
 
         let prefs = AppSettings {
+            language: "tr".to_string(),
             clip_duration_secs: 61,
             fps: 60,
             hotkey: "Ctrl+Shift+F9".to_string(),
@@ -282,6 +289,7 @@ mod tests {
         assert!(file.exists());
 
         let reloaded = load_settings(&file, &fallback);
+        assert_eq!(reloaded.language, "tr");
         assert_eq!(reloaded.clip_duration_secs, 61);
         assert_eq!(reloaded.fps, 60);
         assert_eq!(reloaded.hotkey, "Ctrl+Shift+F9");
@@ -345,6 +353,7 @@ mod tests {
         let fallback = PathBuf::from("C:\\Users\\Demo\\Videos\\Clipper");
 
         let loaded = load_settings(&file, &fallback);
+        assert_eq!(loaded.language, "en");
         assert_eq!(loaded.hotkey, "Ctrl+Shift+F10");
         assert_eq!(loaded.screenshot_hotkey, DEFAULT_SCREENSHOT_HOTKEY);
         assert!(loaded.copy_screenshot_to_clipboard);

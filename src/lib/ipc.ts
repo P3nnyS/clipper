@@ -35,6 +35,7 @@ export function toAssetUrl(filePath: string): string {
 const BROWSER_PREVIEW_SNAPSHOT: AppSnapshot = {
   recordingStatus: "paused",
   settings: {
+    language: "en",
     clipDurationSecs: 30,
     fps: 30,
     hotkey: "Ctrl+Shift+F10",

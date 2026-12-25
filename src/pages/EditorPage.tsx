@@ -10,6 +10,7 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
+import { useI18n } from "../i18n";
 import { toAssetUrl, trimClip } from "../lib/ipc";
 import { cn, formatBytes, formatDuration, formatTimePrecise } from "../lib/utils";
 import type { ClipItem, NavPage } from "../types/app";
@@ -31,6 +32,7 @@ export function EditorPage({
   onClipUpdated,
   onNavigate,
 }: EditorPageProps) {
+  const { t } = useI18n();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const timelineRef = useRef<HTMLDivElement | null>(null);
   const activeDragRef = useRef<"start" | "end" | "playhead" | null>(null);
@@ -197,8 +199,8 @@ export function EditorPage({
       onClipUpdated(result);
       setStatusMessage(
         overwrite
-          ? `${result.fileName} üzerine kayıpsız kırpılarak kaydedildi.`
-          : `Yeni klip oluşturuldu: ${result.fileName}`,
+          ? t("editor.savedOverwrite", { name: result.fileName })
+          : t("editor.savedNew", { name: result.fileName }),
       );
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : String(err));
@@ -215,17 +217,15 @@ export function EditorPage({
           <Scissors className="h-7 w-7" />
         </div>
         <div>
-          <h1 className="text-lg font-semibold text-ink">Düzenlenecek klip bulunmuyor</h1>
-          <p className="mt-1 max-w-sm text-xs text-ink-muted">
-            Önce bir klip kaydet veya galeriden bir klip seçerek kayıpsız kırpma ekranını aç.
-          </p>
+          <h1 className="text-lg font-semibold text-ink">{t("editor.emptyTitle")}</h1>
+          <p className="mt-1 max-w-sm text-xs text-ink-muted">{t("editor.emptyDesc")}</p>
         </div>
         <button
           type="button"
           onClick={() => onNavigate("clips")}
           className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-accent px-4 text-xs font-semibold text-[#141008] hover:bg-accent-bright"
         >
-          Kliplerime Dön
+          {t("editor.backToClips")}
         </button>
       </div>
     );
@@ -247,7 +247,7 @@ export function EditorPage({
           <p className="mt-0.5 text-xs text-ink-muted tabular-nums">
             {clip.width && clip.height ? `${clip.width}×${clip.height} · ` : ""}
             {clip.fps ? `${Math.round(clip.fps)} FPS · ` : ""}
-            {formatBytes(clip.sizeBytes)} · Kayıpsız FFmpeg kesimi (<span className="font-mono">-c copy</span>)
+            {formatBytes(clip.sizeBytes)} · {t("editor.losslessTag")}
           </p>
         </div>
 
@@ -256,7 +256,7 @@ export function EditorPage({
           onClick={() => onNavigate("clips")}
           className="inline-flex h-8 items-center rounded-lg border border-line-strong bg-elevated px-3 text-xs font-medium text-ink hover:bg-interactive"
         >
-          Galeriye Dön
+          {t("editor.backToGallery")}
         </button>
       </div>
 
@@ -305,12 +305,12 @@ export function EditorPage({
                 type="button"
                 onClick={togglePlay}
                 className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-accent text-[#141008] transition-colors hover:bg-accent-bright"
-                aria-label={isPlaying ? "Duraklat" : "Oynat"}
+                aria-label={isPlaying ? t("editor.pause") : t("editor.play")}
               >
                 {isPlaying ? (
                   <Pause className="h-4 w-4" />
                 ) : (
-                  <Play className="ml-0.5 h-4 w-4 fill-current" />
+                  <Play className="ms-0.5 h-4 w-4 fill-current" />
                 )}
               </button>
 
@@ -318,7 +318,7 @@ export function EditorPage({
                 type="button"
                 onClick={() => setMuted((m) => !m)}
                 className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-line-strong bg-elevated text-ink-muted hover:text-ink"
-                aria-label={muted ? "Sesi aç" : "Sesi kapat"}
+                aria-label={muted ? t("editor.unmute") : t("editor.mute")}
               >
                 {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
               </button>
@@ -338,7 +338,7 @@ export function EditorPage({
                 }}
                 className="rounded-lg border border-line-strong bg-elevated px-2.5 py-1.5 text-[11px] font-medium text-ink hover:bg-interactive"
               >
-                Başlangıç: Şu An
+                {t("editor.setStart")}
               </button>
               <button
                 type="button"
@@ -348,14 +348,14 @@ export function EditorPage({
                 }}
                 className="rounded-lg border border-line-strong bg-elevated px-2.5 py-1.5 text-[11px] font-medium text-ink hover:bg-interactive"
               >
-                Bitiş: Şu An
+                {t("editor.setEnd")}
               </button>
               <button
                 type="button"
                 onClick={handlePreviewSelection}
                 className="rounded-lg border border-accent/35 bg-accent-soft px-2.5 py-1.5 text-[11px] font-semibold text-accent-bright hover:bg-accent/25"
               >
-                Aralığı Önizle
+                {t("editor.previewRange")}
               </button>
               <button
                 type="button"
@@ -363,7 +363,7 @@ export function EditorPage({
                   setTrimStart(0);
                   setTrimEnd(duration);
                 }}
-                title="Seçimi sıfırla"
+                title={t("editor.resetSelection")}
                 className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-line-strong bg-elevated text-ink-muted hover:text-ink"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
@@ -444,15 +444,14 @@ export function EditorPage({
             </div>
 
             <div className="flex items-center justify-between font-mono text-[11px] tabular-nums text-ink-muted">
-              <span>Başlangıç: {formatTimePrecise(trimStart)}</span>
+              <span>{t("editor.startLabel", { time: formatTimePrecise(trimStart) })}</span>
               <span className="font-semibold text-accent-bright">
-                Seçili Süre: {formatTimePrecise(selectedLen)}
+                {t("editor.selectedLen", { time: formatTimePrecise(selectedLen) })}
               </span>
-              <span>Bitiş: {formatTimePrecise(trimEnd)}</span>
+              <span>{t("editor.endLabel", { time: formatTimePrecise(trimEnd) })}</span>
             </div>
           </div>
 
-          {/* Save Row */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
             <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-ink-muted select-none">
               <input
@@ -461,7 +460,7 @@ export function EditorPage({
                 onChange={(e) => setOverwrite(e.target.checked)}
                 className="h-3.5 w-3.5 accent-amber-500"
               />
-              Orijinal klibin üzerine yaz (işaretli değilse <span className="font-mono text-ink">_trim.mp4</span> olarak yeni dosya oluşturur)
+              {t("editor.overwrite")}
             </label>
 
             <button
@@ -475,7 +474,7 @@ export function EditorPage({
               ) : (
                 <Scissors className="h-3.5 w-3.5" />
               )}
-              {isTrimming ? "Kırpılıyor…" : "Kırp ve Kaydet"}
+              {isTrimming ? t("editor.trimming") : t("editor.trimAndSave")}
             </button>
           </div>
 
@@ -498,7 +497,7 @@ export function EditorPage({
       {clips.length > 1 && (
         <div className="space-y-2">
           <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-subtle">
-            Diğer Klipler
+            {t("editor.otherClips")}
           </p>
           <div className="flex gap-2.5 overflow-x-auto pb-1">
             {clips.map((item) => {

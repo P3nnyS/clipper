@@ -26,6 +26,7 @@ export type OverlayCorner = "top-right" | "top-left";
 export type MediaKind = "video" | "screenshot";
 
 export interface AppSettings {
+  language: string;
   clipDurationSecs: number;
   fps: number;
   hotkey: string;
@@ -50,6 +51,7 @@ export interface AppSettings {
 }
 
 export interface SettingsPatch {
+  language?: string;
   clipDurationSecs?: number;
   fps?: number;
   hotkey?: string;

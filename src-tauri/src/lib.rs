@@ -5,6 +5,7 @@ mod encoder;
 mod error;
 mod ffmpeg;
 mod hotkey;
+mod i18n;
 mod library;
 mod monitor;
 mod overlay;

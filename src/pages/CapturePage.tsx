@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { StatusBadge } from "../components/ui/StatusBadge";
 import { ToggleSwitch } from "../components/ui/ToggleSwitch";
+import { useI18n } from "../i18n";
 import { cn, formatBytes } from "../lib/utils";
 import type { AppSnapshot, EncoderProbeResult, SettingsPatch } from "../types/app";
 
@@ -54,6 +55,7 @@ export function CapturePage({
   onHideToTray,
   onQuitApp,
 }: CapturePageProps) {
+  const { t } = useI18n();
   const status = snapshot?.recordingStatus ?? "paused";
   const isActive = status === "active";
   const isStarting = status === "starting";
@@ -65,34 +67,31 @@ export function CapturePage({
   const activeEncoder = encoderReport?.active;
 
   const completedCount = recorder?.completedSegmentCount ?? 0;
-  const maxSegs = recorder?.maxSegments ?? 15;
+  const maxSegs = recorder?.maxSegments ?? 30;
   const fillPct = maxSegs > 0 ? Math.min(100, Math.round((completedCount / maxSegs) * 100)) : 0;
   const hotkey = settings?.hotkey ?? "Ctrl+Shift+F10";
 
   return (
     <div className="flex h-full flex-col gap-5 overflow-y-auto p-6">
-      {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2.5">
-            <h1 className="text-xl font-bold tracking-tight text-ink">Kayıt Stüdyosu</h1>
+            <h1 className="text-xl font-bold tracking-tight text-ink">{t("title.capture")}</h1>
             <StatusBadge
               tone={isActive ? "rec" : isStarting ? "amber" : isError ? "rec" : "neutral"}
               label={
                 isActive
-                  ? "Ring Buffer Aktif"
+                  ? t("status.ringBufferActive")
                   : isStarting
-                    ? "Başlatılıyor…"
+                    ? t("status.startingEllipsis")
                     : isError
-                      ? "Motor Hatası"
-                      : "Duraklatıldı"
+                      ? t("status.error")
+                      : t("status.paused")
               }
               pulse={isActive}
             />
           </div>
-          <p className="mt-1 text-xs text-ink-muted">
-            Tamamlanmış 1 saniyelik segmentler global kısayol (<span className="font-mono text-ink">{hotkey}</span>) ile yeniden kodlamadan MP4’e birleştirilir.
-          </p>
+          <p className="mt-1 text-xs text-ink-muted">{t("capture.subtitle", { hotkey })}</p>
         </div>
 
         <div className="flex items-center gap-2">
@@ -107,7 +106,7 @@ export function CapturePage({
             ) : (
               <Camera className="h-3.5 w-3.5 text-accent-bright" />
             )}
-            Ekran Görüntüsü Al
+            {t("screenshots.takeNow")}
           </button>
 
           <button
@@ -121,7 +120,7 @@ export function CapturePage({
             ) : (
               <Clapperboard className="h-3.5 w-3.5" />
             )}
-            {isSavingClip ? "Kaydediliyor…" : "Şimdi Klip Al"}
+            {isSavingClip ? t("sidebar.saving") : t("sidebar.clipNow")}
           </button>
 
           <button
@@ -137,7 +136,11 @@ export function CapturePage({
             ) : (
               <Play className="h-3.5 w-3.5 fill-current" />
             )}
-            {isStarting ? "Başlatılıyor…" : isActive ? "Kaydı Duraklat" : "Kayda Devam Et"}
+            {isStarting
+              ? t("status.startingEllipsis")
+              : isActive
+                ? t("capture.pauseRec")
+                : t("capture.resumeRec")}
           </button>
         </div>
       </div>
@@ -153,24 +156,23 @@ export function CapturePage({
         <div className="flex items-start gap-2.5 rounded-xl border border-[#ff4557]/35 bg-rec-soft p-3.5 text-xs text-[#ff9aa4]">
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
           <div className="min-w-0 flex-1">
-            <p className="font-semibold text-[#ffb3ba]">Kayıt motoru uyarısı</p>
+            <p className="font-semibold text-[#ffb3ba]">{t("capture.warningTitle")}</p>
             <p className="mt-0.5 break-words font-mono text-[11px]">{recorder.lastError}</p>
           </div>
         </div>
       )}
 
-      {/* Ring Buffer + Tray Sync */}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
         <section className="rounded-2xl border border-line bg-surface p-5 xl:col-span-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Activity className="h-4 w-4 text-accent" />
-              <h2 className="text-sm font-semibold text-ink">Döngüsel Tampon (Ring Buffer)</h2>
+              <h2 className="text-sm font-semibold text-ink">{t("capture.ringBuffer")}</h2>
             </div>
             <span className="font-mono text-[11px] text-ink-subtle">
               {recorder?.isFfmpegRunning
-                ? `FFmpeg PID: ${recorder.ffmpegPid ?? "—"}`
-                : "FFmpeg durduruldu (0% CPU/GPU)"}
+                ? t("capture.ffmpegPid", { pid: recorder.ffmpegPid ?? "—" })
+                : t("capture.ffmpegStopped")}
             </span>
           </div>
 
@@ -182,14 +184,14 @@ export function CapturePage({
                   <span className="text-base font-medium text-ink-subtle"> / {maxSegs}</span>
                 </p>
                 <p className="mt-0.5 text-[11px] text-ink-muted">
-                  Tamamlanmış segment (aktif son segment birleştirmede güvenle atlanır · hedef: {settings?.clipDurationSecs ?? 30} sn)
+                  {t("capture.completedHint", { secs: settings?.clipDurationSecs ?? 30 })}
                 </p>
               </div>
-              <div className="text-right">
+              <div className="text-end">
                 <p className="font-mono text-base font-semibold tabular-nums text-ink">
                   {formatBytes(recorder?.bufferBytes ?? 0)}
                 </p>
-                <p className="text-[11px] text-ink-subtle">Disk tampon kullanımı</p>
+                <p className="text-[11px] text-ink-subtle">{t("capture.diskUsage")}</p>
               </div>
             </div>
 
@@ -206,42 +208,41 @@ export function CapturePage({
 
           <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
             <MiniStat
-              label="Görüntü Yakalama"
-              value={recorder?.captureBackendLabel ?? "Beklemede"}
+              label={t("capture.videoSource")}
+              value={recorder?.captureBackendLabel ?? t("capture.standby")}
               icon={Monitor}
             />
             <MiniStat
-              label="Ses Kanalları"
+              label={t("capture.audioChannels")}
               value={recorder?.audioModeLabel ?? "—"}
               icon={settings?.systemAudioEnabled ? Volume2 : VolumeX}
             />
             <MiniStat
-              label="Kare Hızı"
-              value={`${settings?.fps ?? 30} FPS`}
+              label={t("capture.frameRate")}
+              value={t("common.fps", { n: settings?.fps ?? 30 })}
               icon={Zap}
             />
           </div>
 
           <div className="mt-3 flex items-center gap-2 rounded-lg border border-line bg-canvas/60 px-3 py-2">
             <HardDrive className="h-3.5 w-3.5 shrink-0 text-ink-subtle" />
-            <span className="truncate font-mono text-[11px] text-ink-muted" title={recorder?.tempBufferDir}>
+            <span
+              className="truncate font-mono text-[11px] text-ink-muted"
+              title={recorder?.tempBufferDir}
+            >
               {recorder?.tempBufferDir ?? "…"}
             </span>
           </div>
-          <p className="mt-2.5 text-[11px] text-ink-subtle">
-            Not: Amazon Prime, Netflix gibi DRM korumalı içerikler siyah görünürse tarayıcıdaki
-            “Grafik hızlandırmayı kullan” ayarını kapatın.
-          </p>
+          <p className="mt-2.5 text-[11px] text-ink-subtle">{t("capture.drmNote")}</p>
         </section>
 
-        {/* Tray Right-Click Sync Card */}
         <section className="flex flex-col justify-between rounded-2xl border border-accent/25 bg-[linear-gradient(155deg,rgba(245,166,35,0.08),rgba(18,21,27,0.96))] p-4">
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-wider text-accent-bright">
-              Tepsi Senkronizasyonu
+              {t("capture.traySync")}
             </p>
             <p className="mt-1 text-xs leading-relaxed text-ink-muted">
-              Uygulama tepsideyken de <span className="font-mono text-ink">{hotkey}</span> kısayolu çalışmaya devam eder.
+              {t("capture.traySyncDesc", { hotkey })}
             </p>
           </div>
 
@@ -249,16 +250,16 @@ export function CapturePage({
             <button
               type="button"
               onClick={onHideToTray}
-              className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs font-medium text-ink transition-colors hover:bg-interactive"
+              className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-start text-xs font-medium text-ink transition-colors hover:bg-interactive"
             >
-              <span>Arayüzü Aç</span>
-              <span className="text-[10px] text-ink-subtle">Tepsiye gizle</span>
+              <span>{t("capture.openUi")}</span>
+              <span className="text-[10px] text-ink-subtle">{t("sidebar.hideToTray")}</span>
             </button>
             <button
               type="button"
               disabled={isBusy || isStarting || !activeEncoder}
               onClick={onToggleRecording}
-              className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs font-medium text-ink transition-colors hover:bg-interactive disabled:opacity-50"
+              className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-start text-xs font-medium text-ink transition-colors hover:bg-interactive disabled:opacity-50"
             >
               <span className="inline-flex items-center gap-2">
                 {isActive ? (
@@ -266,40 +267,37 @@ export function CapturePage({
                 ) : (
                   <Play className="h-3.5 w-3.5 fill-current text-ok" />
                 )}
-                {isActive ? "Kaydı Duraklat" : "Kayda Devam Et"}
+                {isActive ? t("capture.pauseRec") : t("capture.resumeRec")}
               </span>
-              <span
-                className={cn("h-2 w-2 rounded-full", isActive ? "bg-rec" : "bg-accent")}
-              />
+              <span className={cn("h-2 w-2 rounded-full", isActive ? "bg-rec" : "bg-accent")} />
             </button>
             <div className="my-1 h-px bg-line" />
             <button
               type="button"
               onClick={onQuitApp}
-              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-[#ff8a96] transition-colors hover:bg-rec-soft"
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-start text-xs font-medium text-[#ff8a96] transition-colors hover:bg-rec-soft"
             >
               <Power className="h-3.5 w-3.5" />
-              Çıkış
+              {t("capture.quit")}
             </button>
           </div>
         </section>
       </div>
 
-      {/* Hardware Encoder Card */}
       <section className="rounded-2xl border border-line bg-surface">
         <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3.5">
           <div className="flex items-center gap-2.5">
             <Cpu className="h-4 w-4 text-accent" />
-            <h2 className="text-sm font-semibold text-ink">Donanım Kodlayıcı (GPU Encoder)</h2>
+            <h2 className="text-sm font-semibold text-ink">{t("capture.encoderTitle")}</h2>
             {encoderReport?.state === "detecting" ? (
-              <StatusBadge tone="amber" label="Test ediliyor…" />
+              <StatusBadge tone="amber" label={t("capture.encoderTesting")} />
             ) : activeEncoder ? (
               <StatusBadge
                 tone={activeEncoder.isHardware ? "ok" : "amber"}
-                label={`Aktif: ${activeEncoder.displayName}`}
+                label={t("capture.encoderActive", { name: activeEncoder.displayName })}
               />
             ) : (
-              <StatusBadge tone="rec" label="Kodlayıcı Yok" />
+              <StatusBadge tone="rec" label={t("capture.encoderNone")} />
             )}
           </div>
 
@@ -310,7 +308,7 @@ export function CapturePage({
             className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line-strong bg-elevated px-3 text-xs font-medium text-ink transition-colors hover:bg-interactive disabled:opacity-50"
           >
             <RefreshCw className={cn("h-3.5 w-3.5", isBusy && "animate-spin")} />
-            Yeniden Tara
+            {t("capture.rescan")}
           </button>
         </header>
 
@@ -321,33 +319,29 @@ export function CapturePage({
                 key={probe.kind}
                 probe={probe}
                 selected={activeEncoder?.kind === probe.kind}
+                selectedLabel={t("capture.selected")}
               />
             ))
           ) : (
             <div className="col-span-full flex items-center gap-2 text-xs text-ink-muted">
               <Loader2 className="h-4 w-4 animate-spin text-accent" />
-              Kodlayıcılar doğrulanıyor…
+              {t("capture.probing")}
             </div>
           )}
         </div>
       </section>
 
-      {/* Capture Parameters */}
       <section className="rounded-2xl border border-line bg-surface">
         <header className="border-b border-line px-5 py-3.5">
-          <h2 className="text-sm font-semibold text-ink">Kayıt ve Ses Ayarları</h2>
-          <p className="mt-0.5 text-[11px] text-ink-subtle">
-            Tüm değişiklikler <span className="font-mono text-ink">settings.json</span> dosyasına kalıcı olarak kaydedilir.
-          </p>
+          <h2 className="text-sm font-semibold text-ink">{t("capture.paramsTitle")}</h2>
+          <p className="mt-0.5 text-[11px] text-ink-subtle">{t("capture.paramsDesc")}</p>
         </header>
 
         <div className="divide-y divide-line">
           <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
             <div>
-              <p className="text-sm font-medium text-ink">Klip Süresi</p>
-              <p className="text-xs text-ink-muted">
-                Kısayola basıldığında kaydedilecek son saniye aralığı.
-              </p>
+              <p className="text-sm font-medium text-ink">{t("capture.clipDuration")}</p>
+              <p className="text-xs text-ink-muted">{t("capture.clipDurationDesc")}</p>
             </div>
             <div className="flex items-center gap-1.5 rounded-lg border border-line bg-canvas p-1">
               {BUFFER_PRESETS.map((secs) => {
@@ -365,7 +359,7 @@ export function CapturePage({
                         : "text-ink-muted hover:bg-elevated hover:text-ink",
                     )}
                   >
-                    {secs} sn
+                    {t("common.sec", { n: secs })}
                   </button>
                 );
               })}
@@ -374,10 +368,8 @@ export function CapturePage({
 
           <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
             <div>
-              <p className="text-sm font-medium text-ink">Kare Hızı (FPS)</p>
-              <p className="text-xs text-ink-muted">
-                30 FPS daha az yer kaplar; 60 FPS akıcı oyun klipleri içindir.
-              </p>
+              <p className="text-sm font-medium text-ink">{t("capture.frameRate")}</p>
+              <p className="text-xs text-ink-muted">{t("capture.fpsDesc")}</p>
             </div>
             <div className="flex items-center gap-1.5 rounded-lg border border-line bg-canvas p-1">
               {FPS_OPTIONS.map((fps) => {
@@ -395,7 +387,7 @@ export function CapturePage({
                         : "text-ink-muted hover:bg-elevated hover:text-ink",
                     )}
                   >
-                    {fps} FPS
+                    {t("common.fps", { n: fps })}
                   </button>
                 );
               })}
@@ -412,14 +404,12 @@ export function CapturePage({
                 )}
               </div>
               <div>
-                <p className="text-sm font-medium text-ink">Sistem Sesi (WASAPI Loopback)</p>
-                <p className="text-xs text-ink-muted">
-                  Oyun ve masaüstü seslerini sanal sürücü gerekmeden yakalar.
-                </p>
+                <p className="text-sm font-medium text-ink">{t("capture.sysAudio")}</p>
+                <p className="text-xs text-ink-muted">{t("capture.sysAudioDesc")}</p>
               </div>
             </div>
             <ToggleSwitch
-              label="Sistem Sesi"
+              label={t("capture.sysAudio")}
               checked={settings?.systemAudioEnabled ?? true}
               disabled={isBusy || isStarting || !snapshot}
               onChange={(next) => void onPatchSettings({ systemAudioEnabled: next })}
@@ -436,14 +426,12 @@ export function CapturePage({
                 )}
               </div>
               <div>
-                <p className="text-sm font-medium text-ink">Mikrofon (WASAPI)</p>
-                <p className="text-xs text-ink-muted">
-                  Varsayılan mikrofonu sistem sesiyle gerçek zamanlı miksler.
-                </p>
+                <p className="text-sm font-medium text-ink">{t("capture.mic")}</p>
+                <p className="text-xs text-ink-muted">{t("capture.micDesc")}</p>
               </div>
             </div>
             <ToggleSwitch
-              label="Mikrofon"
+              label={t("capture.mic")}
               checked={settings?.micEnabled ?? true}
               disabled={isBusy || isStarting || !snapshot}
               onChange={(next) => void onPatchSettings({ micEnabled: next })}
@@ -476,9 +464,10 @@ function MiniStat({ label, value, icon: Icon }: MiniStatProps) {
 interface EncoderTileProps {
   probe: EncoderProbeResult;
   selected: boolean;
+  selectedLabel: string;
 }
 
-function EncoderTile({ probe, selected }: EncoderTileProps) {
+function EncoderTile({ probe, selected, selectedLabel }: EncoderTileProps) {
   return (
     <div
       className={cn(
@@ -494,7 +483,7 @@ function EncoderTile({ probe, selected }: EncoderTileProps) {
         <span className="text-[11px] font-medium text-ink-subtle">{probe.vendorLabel}</span>
         {selected ? (
           <span className="inline-flex items-center gap-1 rounded bg-accent-soft px-1.5 py-0.5 text-[10px] font-semibold text-accent-bright">
-            Seçili
+            {selectedLabel}
           </span>
         ) : probe.available ? (
           <CheckCircle2 className="h-3.5 w-3.5 text-ok" />
@@ -505,7 +494,10 @@ function EncoderTile({ probe, selected }: EncoderTileProps) {
       <p className="mt-1.5 truncate text-xs font-semibold text-ink">{probe.shortLabel}</p>
       <p className="mt-0.5 font-mono text-[10px] text-ink-subtle">{probe.ffmpegName}</p>
       {!probe.available && probe.error && (
-        <p className="mt-1.5 line-clamp-2 text-[10px] leading-snug text-ink-subtle" title={probe.error}>
+        <p
+          className="mt-1.5 line-clamp-2 text-[10px] leading-snug text-ink-subtle"
+          title={probe.error}
+        >
           {probe.error}
         </p>
       )}

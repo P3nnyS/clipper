@@ -823,8 +823,14 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
         sound::play_clip_saved_chime(settings.sound_volume_pct, &settings.custom_sound_path);
     }
     if settings.overlay_enabled {
-        let subtitle = format!("{} sn · {app_prefix}", settings.clip_duration_secs);
-        overlay::show_clip_saved_overlay(active_output_idx, settings.overlay_corner, subtitle);
+        let subtitle = format!("{} s · {app_prefix}", settings.clip_duration_secs);
+        let title = crate::i18n::strings(&settings.language).clip_saved_title;
+        overlay::show_overlay_badge(
+            active_output_idx,
+            settings.overlay_corner,
+            title.to_string(),
+            subtitle,
+        );
     }
     let _ = app.emit(CLIP_SAVED_EVENT, &placeholder_payload);
 
@@ -923,15 +929,19 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
                     let _ = app_bg.emit(CLIPS_CHANGED_EVENT, ());
                 }
 
+                let toast_title = app_bg
+                    .try_state::<AppState>()
+                    .map(|st| crate::i18n::strings(&st.current_settings().language).toast_clip_title)
+                    .unwrap_or("Clipper — Clip Saved");
                 let body = format!(
-                    "{} ({:.0} sn) kaydedildi.",
+                    "{} ({:.0} s)",
                     clip_item.file_name,
                     clip_item.duration_secs.round()
                 );
                 let _ = app_bg
                     .notification()
                     .builder()
-                    .title("Clipper — Klip Kaydedildi")
+                    .title(toast_title)
                     .body(body)
                     .show();
 

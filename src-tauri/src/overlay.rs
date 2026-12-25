@@ -439,12 +439,6 @@ pub fn show_overlay_badge(
     imp::spawn_overlay_thread(target, corner, title, subtitle, generation);
 }
 
-/// Displays the non-activating, capture-excluded Win32 corner notification for ~2.2 seconds
-/// on the currently recorded DXGI monitor.
-pub fn show_clip_saved_overlay(active_output_idx: u32, corner: OverlayCorner, subtitle: String) {
-    show_overlay_badge(active_output_idx, corner, "Klip Alındı".to_string(), subtitle);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

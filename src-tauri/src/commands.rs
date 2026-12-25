@@ -291,8 +291,14 @@ pub fn preview_sound(
 pub fn preview_overlay(app: AppHandle) {
     let state = app.state::<AppState>();
     let settings = state.current_settings();
-    let subtitle = format!("{} sn · Önizleme", settings.clip_duration_secs);
-    overlay::show_clip_saved_overlay(state.active_output_idx(), settings.overlay_corner, subtitle);
+    let s = crate::i18n::strings(&settings.language);
+    let subtitle = format!("{} s · {}", settings.clip_duration_secs, s.preview_label);
+    overlay::show_overlay_badge(
+        state.active_output_idx(),
+        settings.overlay_corner,
+        s.clip_saved_title.to_string(),
+        subtitle,
+    );
 }
 
 #[tauri::command]
