@@ -6,7 +6,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::clipper::{self, ClipSavePayload, CLIP_SAVED_EVENT};
 use crate::library;
-use crate::monitor::{self, MonitorInfo, MonitorMode};
+use crate::monitor::{self, MonitorInfo};
 use crate::overlay;
 use crate::sound;
 use crate::state::AppState;
@@ -290,32 +290,34 @@ mod imp {
     }
 }
 
-fn select_target_monitor(mode: &MonitorMode, monitors: &[MonitorInfo]) -> Option<MonitorInfo> {
+/// Always selects the monitor the user is currently on, independent of the video recording
+/// `monitorMode` setting: cursor monitor (`GetCursorPos`) first, then foreground window monitor
+/// (shell/taskbar classes excluded), falling back to the primary display (`#0`).
+pub(crate) fn select_active_monitor(
+    monitors: &[MonitorInfo],
+    cursor_idx: Option<u32>,
+    foreground_idx: Option<u32>,
+) -> Option<MonitorInfo> {
     if monitors.is_empty() {
         return None;
     }
-    let idx = match mode {
-        MonitorMode::Fixed { output_idx } => *output_idx,
-        MonitorMode::AutoFocus => monitor::foreground_monitor_output_idx(monitors)
-            .or_else(|| imp::cursor_monitor_output_idx(monitors))
-            .unwrap_or(0),
-    };
-    monitors
-        .iter()
-        .find(|m| m.output_idx == idx)
+    cursor_idx
+        .and_then(|idx| monitors.iter().find(|m| m.output_idx == idx))
+        .or_else(|| foreground_idx.and_then(|idx| monitors.iter().find(|m| m.output_idx == idx)))
         .or_else(|| monitors.iter().find(|m| m.is_primary))
+        .or_else(|| monitors.iter().find(|m| m.output_idx == 0))
         .or_else(|| monitors.first())
         .cloned()
 }
 
 /// Captures the active monitor directly via Win32 GDI `BitBlt` (no FFmpeg spawn),
-/// saves `{App}_{YYYY-MM-DD}_{HH-MM-SS}.png` into `clipsDir`, fires sound + capture-excluded
+/// independent of the video recording `monitorMode` setting, saves
+/// `{App}_{YYYY-MM-DD}_{HH-MM-SS}.png` into `clipsDir`, fires sound + capture-excluded
 /// Win32 badge (`Screenshot Saved`), and emits `clip-saved` so the gallery updates immediately.
 pub async fn capture_screenshot(app: &AppHandle) -> Result<ClipSavePayload, String> {
     let state = app.state::<AppState>();
     let settings = state.current_settings();
     let clips_dir = PathBuf::from(&settings.clips_dir);
-    let monitor_mode = settings.monitor_mode.clone();
     let copy_to_clipboard = settings.copy_screenshot_to_clipboard;
     let started = Instant::now();
     let app_prefix = clipper::foreground_app_prefix();
@@ -323,7 +325,9 @@ pub async fn capture_screenshot(app: &AppHandle) -> Result<ClipSavePayload, Stri
     let (target_idx, width, height, output_path) =
         tokio::task::spawn_blocking(move || -> Result<(u32, u32, u32, PathBuf), String> {
             let monitors = monitor::list_monitors();
-            let mon = select_target_monitor(&monitor_mode, &monitors)
+            let cursor_idx = imp::cursor_monitor_output_idx(&monitors);
+            let fg_idx = monitor::foreground_monitor_output_idx(&monitors);
+            let mon = select_active_monitor(&monitors, cursor_idx, fg_idx)
                 .ok_or_else(|| "No active monitor found.".to_string())?;
             let w = (mon.right - mon.left).max(1);
             let h = (mon.bottom - mon.top).max(1);
@@ -434,6 +438,47 @@ mod tests {
         // Bottom-up row 0 in DIB must be original row 1 (blue first, alpha forced 255).
         assert_eq!(&dib[40..44], &[255, 0, 0, 255]);
         assert_eq!(&dib[48..52], &[0, 0, 255, 255]);
+    }
+
+    #[test]
+    fn selects_active_monitor_by_cursor_then_foreground_then_primary() {
+        let monitors = vec![
+            MonitorInfo {
+                output_idx: 0,
+                device_name: "\\\\.\\DISPLAY1".to_string(),
+                display_name: "Display 1".to_string(),
+                width: 2560,
+                height: 1440,
+                refresh_hz: 180,
+                is_primary: true,
+                left: 0,
+                top: 0,
+                right: 2560,
+                bottom: 1440,
+            },
+            MonitorInfo {
+                output_idx: 1,
+                device_name: "\\\\.\\DISPLAY2".to_string(),
+                display_name: "Display 2".to_string(),
+                width: 1920,
+                height: 1080,
+                refresh_hz: 60,
+                is_primary: false,
+                left: 2560,
+                top: 0,
+                right: 4480,
+                bottom: 1080,
+            },
+        ];
+
+        // Cursor monitor takes highest priority over foreground window.
+        assert_eq!(select_active_monitor(&monitors, Some(1), Some(0)).unwrap().output_idx, 1);
+        // If cursor is unavailable or invalid, fall back to foreground window monitor.
+        assert_eq!(select_active_monitor(&monitors, None, Some(1)).unwrap().output_idx, 1);
+        assert_eq!(select_active_monitor(&monitors, Some(99), Some(1)).unwrap().output_idx, 1);
+        // If neither cursor nor non-shell foreground window resolves, fall back to primary (#0).
+        assert_eq!(select_active_monitor(&monitors, None, None).unwrap().output_idx, 0);
+        assert!(select_active_monitor(&[], Some(0), Some(1)).is_none());
     }
 
     #[cfg(windows)]

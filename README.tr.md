@@ -11,12 +11,12 @@
 
 ---
 
-## Öne Çıkan Özellikler (v0.2.6)
+## Öne Çıkan Özellikler (v0.2.7)
 
 - **Her Yerde Klip Alma:** Tam ekran oyunlar, kenarlıksız pencereler ve masaüstünde arka planda kesintisiz çalışır.
 - **22 Yerleşik Dil (RTL ve Yerel Biçimlendirme):** Arayüz, sistem tepsisi menüsü ve Win32 köşe bildirimleri yeniden başlatma gerekmeden anında değişir:
   `English (US)`, `Español`, `Português (Brasil)`, `Deutsch`, `한국어`, `العربية` (RTL), `Français`, `Bahasa Indonesia`, `Polski`, `Tagalog`, `ไทย`, `Türkçe`, `简体中文`, `繁體中文`, `Italiano`, `Русский`, `日本語`, `Nederlands`, `Tiếng Việt`, `Română`, `Ελληνικά`, `Български`.
-- **Ayrı Ekran Görüntüleri Sekmesi & Otomatik Pano Kopyalama (`Ctrl+Shift+F11`):** Sol menüde kendi öğe rozetiyle ayrı **Ekran Görüntüleri** sekmesi yalnızca `.png` kayıtlarını, **Kliplerim** sekmesi yalnızca `.mp4` kliplerini listeler. Ekran görüntüsü FFmpeg başlatmadan Win32 GDI `BitBlt` (`SRCCOPY`, `CAPTUREBLT` olmadan) ile alınır ve varsayılan açık olan `copyScreenshotToClipboard` ayarıyla `CF_DIB` olarak panoya kopyalanır (Discord vb. uygulamalarda doğrudan `Ctrl+V`).
+- **Ayrı Ekran Görüntüleri Sekmesi & Otomatik Pano Kopyalama (`Ctrl+Shift+F11`):** Sol menüde kendi öğe rozetiyle ayrı **Ekran Görüntüleri** sekmesi yalnızca `.png` kayıtlarını, **Kliplerim** sekmesi yalnızca `.mp4` kliplerini listeler. Ekran görüntüsü video kayıt `monitorMode` ayarından bağımsız olarak her zaman bulunduğun monitörden (öncelik fare imleci `GetCursorPos`, ardından shell/görev çubuğu hariç ön plan penceresi, yedek birincil monitör `#0`) FFmpeg başlatmadan Win32 GDI `BitBlt` (`SRCCOPY`, `CAPTUREBLT` olmadan) ile alınır ve varsayılan açık olan `copyScreenshotToClipboard` ayarıyla `CF_DIB` olarak panoya kopyalanır (Discord vb. uygulamalarda doğrudan `Ctrl+V`).
 - **Tam Süreli Kayıt Garantisi ve Güvenlik Paylı Tampon:** FFmpeg segmentleri sabit 1.0 sn anahtar kare zorlamasıyla (`-force_key_frames "expr:gte(t,n_forced*1)"` + NVENC `-forced-idr 1`) kesilir ve tamponda `clipDurationSecs + 6` sn güvenlik payı tutulur. Klip alınırken bozuk/boş/videosuz segmentler elenir; sayısal `seg_XXXXXX.ts` indeksine göre en yeniden en eskiye süre toplanıp en yakın `clipDurationSecs` sınırından kronolojik (`t-30 sn → t`) sırayla doğrudan `-c copy -fflags +genpts -avoid_negative_ts make_zero -movflags +faststart` ile milisaniyeler içinde birleştirilir.
 - **Karışık Çözünürlük ve Ses Düzeni Koruması:** Snapshot içindeki tüm segmentler aynı çözünürlükteyse kayıpsız `-c copy` yolu korunur. Birden fazla çözünürlük tespit edilirse en yeni segmentin çözünürlüğü hedef alınıp aktif GPU kodlayıcısıyla (`scale`/`pad`/`setsar=1`) ve varsayılan `-c:a copy` (gerektiğinde `aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo` + `anullsrc` yedeği) ile sorunsuz birleştirilir.
 - **Anında Galeri Güncellemesi (`isProcessing`) & Asenkron Küçük Resimler:** Snapshot alındığı milisaniyede `clip-saved` olayıyla `isProcessing: true` kartı klasör taranmadan galerinin en üstüne eklenir; birleştirme bitince aynı ID `clip-ready` ile güncellenir, küçük resim (`.thumbs/*.jpg`, `-ss 0.2 -frames:v 1 -q:v 4`) hazır olunca `clip-thumbnail-ready` ile yalnızca o kart yenilenir. Tepsiden WebView2 `Resume` ile uyanıldığında da galeri otomatik senkronize edilir.
@@ -44,10 +44,10 @@
 
 ---
 
-## Kurulum ve Dağıtım (v0.2.6)
+## Kurulum ve Dağıtım (v0.2.7)
 
-1. **Kurulum paketi:** `Clipper_0.2.6_x64-setup.exe` (NSIS, Türkçe/İngilizce dil seçimi, `currentUser`, masaüstü ve Başlat Menüsü kısayolu, gömülü `ffmpeg.exe`, kurulum öncesi otomatik `clipper.exe` / `ffmpeg.exe` kapatma).
-2. **Taşınabilir paket:** `Clipper_0.2.6_x64-portable.zip` (kurulumsuz `clipper.exe` + `ffmpeg.exe` aynı klasörde).
+1. **Kurulum paketi:** `Clipper_0.2.7_x64-setup.exe` (NSIS, dil seçicisiz doğrudan İngilizce kurulum sihirbazı, `currentUser`, masaüstü ve Başlat Menüsü kısayolu, gömülü `ffmpeg.exe`, kurulum öncesi otomatik `clipper.exe` / `ffmpeg.exe` kapatma; uygulama içi 22 dil desteği aynen korunur).
+2. **Taşınabilir paket:** `Clipper_0.2.7_x64-portable.zip` (kurulumsuz `clipper.exe` + `ffmpeg.exe` aynı klasörde).
 
 ---
 

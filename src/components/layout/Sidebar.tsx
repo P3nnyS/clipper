@@ -78,7 +78,7 @@ export function Sidebar({
           <div className="flex items-center gap-2">
             <span className="text-[15px] font-bold tracking-tight text-ink">Clipper</span>
             <span className="rounded bg-accent-soft px-1.5 py-0.5 text-[10px] font-semibold text-accent-bright">
-              v{snapshot?.appVersion ?? "0.2.6"}
+              v{snapshot?.appVersion ?? "0.2.7"}
             </span>
           </div>
           <p className="truncate text-[11px] text-ink-subtle">{t("app.tagline")}</p>
