@@ -166,7 +166,7 @@
   "editor.saveFrame": "حفظ الإطار (PNG)",
   "editor.savingFrame": "جارٍ حفظ الإطار…",
   "editor.frameSaved": "تم حفظ الإطار في اللقطات: {name}",
-  "editor.shortcutsHint": "اختصارات: Space تشغيل/إيقاف · I/O بداية/نهاية · ←/→ ±0.1 ث (Shift ±1.0 ث) · M كتم",
+  "editor.shortcutsHint": "Space تشغيل/إيقاف · I/O بداية/نهاية · S تقسيم · Del حذف/استعادة · Ctrl+Z تراجع · ←/→ ±0.1 ث (Shift ±1.0 ث) · M كتم",
   "editor.shortcutsTitle": "اختصارات لوحة المفاتيح",
   "editor.loadingTimeline": "جارٍ تحميل شريط المعاينة…",
   "editor.noAudio": "لا يوجد مسار صوتي",
@@ -261,5 +261,12 @@
   "toast.pruned": "تم حذف {count} قديمة",
   "viewer.prevClip": "المقطع السابق",
   "viewer.nextClip": "المقطع التالي",
-  "viewer.loop": "تكرار"
+  "viewer.loop": "تكرار",
+  "editor.split": "تقسيم",
+  "editor.cutOut": "حذف الجزء",
+  "editor.restoreSegment": "استعادة",
+  "editor.undo": "تراجع",
+  "editor.muteAudio": "إزالة الصوت",
+  "editor.muteAudioTooltip": "يزيل مسار الصوت (-an) من المقطع المصدّر.",
+  "editor.autoSwitchedAccurate": "تتطلب المقاطع المتعددة وضع الدقة بالإطار لمزامنة الصوت والصورة؛ تم التبديل تلقائيًا."
 }

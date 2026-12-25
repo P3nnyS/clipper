@@ -166,7 +166,7 @@
   "editor.saveFrame": "Simpan Frame (PNG)",
   "editor.savingFrame": "Menyimpan frame…",
   "editor.frameSaved": "Frame disimpan ke Screenshot: {name}",
-  "editor.shortcutsHint": "Pintasan: Spasi putar/jeda · I/O awal/akhir · ←/→ ±0.1 dtk (Shift ±1.0 dtk) · M bisu",
+  "editor.shortcutsHint": "Spasi putar/jeda · I/O awal/akhir · S bagi · Del hapus/pulihkan · Ctrl+Z urung · ←/→ ±0.1 dtk (Shift ±1.0 dtk) · M bisu",
   "editor.shortcutsTitle": "Pintasan Keyboard",
   "editor.loadingTimeline": "Memuat pratinjau strip…",
   "editor.noAudio": "Tidak ada trek audio",
@@ -261,5 +261,12 @@
   "toast.pruned": "{count} lama dihapus",
   "viewer.prevClip": "Klip sebelumnya",
   "viewer.nextClip": "Klip berikutnya",
-  "viewer.loop": "Ulang"
+  "viewer.loop": "Ulang",
+  "editor.split": "Bagi",
+  "editor.cutOut": "Hapus Bagian",
+  "editor.restoreSegment": "Pulihkan",
+  "editor.undo": "Urungkan",
+  "editor.muteAudio": "Bisukan Audio",
+  "editor.muteAudioTooltip": "Menghapus trek audio (-an) dari klip yang diekspor.",
+  "editor.autoSwitchedAccurate": "Potongan multi-segmen memerlukan mode Presisi Frame agar A/V sinkron; dialihkan otomatis."
 }

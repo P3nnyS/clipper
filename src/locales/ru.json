@@ -166,7 +166,7 @@
   "editor.saveFrame": "Сохранить кадр (PNG)",
   "editor.savingFrame": "Сохранение кадра…",
   "editor.frameSaved": "Кадр сохранён в Скриншотах: {name}",
-  "editor.shortcutsHint": "Клавиши: Space пуск/пауза · I/O начало/конец · ←/→ ±0.1 с (Shift ±1.0 с) · M без звука",
+  "editor.shortcutsHint": "Space пуск/пауза · I/O начало/конец · S разделить · Del вырезать/вернуть · Ctrl+Z отменить · ←/→ ±0.1 с (Shift ±1.0 с) · M тихо",
   "editor.shortcutsTitle": "Горячие клавиши",
   "editor.loadingTimeline": "Загрузка ленты кадров…",
   "editor.noAudio": "Нет аудиодорожки",
@@ -261,5 +261,12 @@
   "toast.pruned": "удалено старых: {count}",
   "viewer.prevClip": "Предыдущий клип",
   "viewer.nextClip": "Следующий клип",
-  "viewer.loop": "Повтор"
+  "viewer.loop": "Повтор",
+  "editor.split": "Разделить",
+  "editor.cutOut": "Вырезать",
+  "editor.restoreSegment": "Восстановить",
+  "editor.undo": "Отменить",
+  "editor.muteAudio": "Без звука",
+  "editor.muteAudioTooltip": "Удаляет аудиодорожку (-an) из экспортируемого клипа.",
+  "editor.autoSwitchedAccurate": "Вырезка нескольких фрагментов требует покадрового режима для синхронизации A/V; переключено автоматически."
 }

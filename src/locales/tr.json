@@ -166,7 +166,7 @@
   "editor.saveFrame": "Bu Kareyi PNG Kaydet",
   "editor.savingFrame": "Kare kaydediliyor…",
   "editor.frameSaved": "Kare Ekran Görüntüleri’ne kaydedildi: {name}",
-  "editor.shortcutsHint": "Kısayollar: Space oynat/duraklat · I/O başlangıç/bitiş · ←/→ ±0.1 sn (Shift ±1.0 sn) · M sessiz",
+  "editor.shortcutsHint": "Space oynat/duraklat · I/O başlangıç/bitiş · S böl · Del çıkar/geri al · Ctrl+Z geri al · ←/→ ±0.1 sn (Shift ±1.0 sn) · M sessiz",
   "editor.shortcutsTitle": "Klavye Kısayolları",
   "editor.loadingTimeline": "Önizleme şeridi yükleniyor…",
   "editor.noAudio": "Ses akışı yok",
@@ -261,5 +261,12 @@
   "toast.pruned": "{count} eski silindi",
   "viewer.prevClip": "Önceki klip",
   "viewer.nextClip": "Sonraki klip",
-  "viewer.loop": "Döngü"
+  "viewer.loop": "Döngü",
+  "editor.split": "Böl",
+  "editor.cutOut": "Çıkar",
+  "editor.restoreSegment": "Geri Al",
+  "editor.undo": "Geri Al (Ctrl+Z)",
+  "editor.muteAudio": "Sesi Kapat",
+  "editor.muteAudioTooltip": "Dışa aktarılan klipten ses akışını (-an) kaldırır.",
+  "editor.autoSwitchedAccurate": "Çok parçalı kesimler ses/görüntü senkronu için Kare Hassasiyetli mod gerektirir; otomatik geçildi."
 }

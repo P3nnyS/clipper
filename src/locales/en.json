@@ -166,7 +166,7 @@
   "editor.saveFrame": "Save Frame (PNG)",
   "editor.savingFrame": "Saving frame…",
   "editor.frameSaved": "Frame saved to Screenshots: {name}",
-  "editor.shortcutsHint": "Shortcuts: Space play/pause · I/O set start/end · ←/→ ±0.1 s (Shift ±1.0 s) · M mute",
+  "editor.shortcutsHint": "Space play/pause · I/O start/end · S split · Del cut/restore · Ctrl+Z undo · ←/→ ±0.1 s (Shift ±1.0 s) · M mute",
   "editor.shortcutsTitle": "Keyboard Shortcuts",
   "editor.loadingTimeline": "Loading preview strip…",
   "editor.noAudio": "No audio track",
@@ -261,5 +261,12 @@
   "toast.pruned": "{count} old removed",
   "viewer.prevClip": "Previous clip",
   "viewer.nextClip": "Next clip",
-  "viewer.loop": "Loop"
+  "viewer.loop": "Loop",
+  "editor.split": "Split",
+  "editor.cutOut": "Cut Out",
+  "editor.restoreSegment": "Restore",
+  "editor.undo": "Undo",
+  "editor.muteAudio": "Mute Audio",
+  "editor.muteAudioTooltip": "Removes the audio track (-an) from the exported clip.",
+  "editor.autoSwitchedAccurate": "Multi-segment cuts require Frame-Accurate mode for A/V sync; switched automatically."
 }

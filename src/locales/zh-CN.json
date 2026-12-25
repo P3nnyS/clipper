@@ -166,7 +166,7 @@
   "editor.saveFrame": "保存当前帧 (PNG)",
   "editor.savingFrame": "正在保存帧…",
   "editor.frameSaved": "已保存到截图: {name}",
-  "editor.shortcutsHint": "快捷键: Space 播放/暂停 · I/O 设置起止 · ←/→ ±0.1秒 (Shift ±1.0秒) · M 静音",
+  "editor.shortcutsHint": "Space 播放/暂停 · I/O 起止点 · S 分割 · Del 删除/恢复 · Ctrl+Z 撤销 · ←/→ ±0.1秒 (Shift ±1.0秒) · M 静音",
   "editor.shortcutsTitle": "键盘快捷键",
   "editor.loadingTimeline": "正在加载预览条…",
   "editor.noAudio": "无音轨",
@@ -261,5 +261,12 @@
   "toast.pruned": "已清理 {count} 个旧文件",
   "viewer.prevClip": "上一个剪辑",
   "viewer.nextClip": "下一个剪辑",
-  "viewer.loop": "循环"
+  "viewer.loop": "循环",
+  "editor.split": "分割",
+  "editor.cutOut": "删除片段",
+  "editor.restoreSegment": "恢复",
+  "editor.undo": "撤销",
+  "editor.muteAudio": "静音导出",
+  "editor.muteAudioTooltip": "在导出剪辑时移除音轨 (-an)。",
+  "editor.autoSwitchedAccurate": "多片段剪切需要帧精确模式以保持音画同步；已自动切换。"
 }

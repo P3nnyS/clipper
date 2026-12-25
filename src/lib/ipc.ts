@@ -12,6 +12,7 @@ import type {
   RecorderMetricsEvent,
   RecordingStatus,
   SettingsPatch,
+  TimeRange,
   TrimMode,
 } from "../types/app";
 
@@ -265,6 +266,8 @@ export async function trimClip(params: {
   endSecs: number;
   overwrite: boolean;
   trimMode?: TrimMode;
+  segments?: TimeRange[];
+  muteAudio?: boolean;
 }): Promise<ClipItem> {
   if (!isTauriRuntime()) {
     throw new Error("Trimming only works in the desktop app.");

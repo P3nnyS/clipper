@@ -166,7 +166,7 @@
   "editor.saveFrame": "บันทึกเฟรม (PNG)",
   "editor.savingFrame": "กำลังบันทึกเฟรม…",
   "editor.frameSaved": "บันทึกเฟรมลงภาพหน้าจอแล้ว: {name}",
-  "editor.shortcutsHint": "คีย์ลัด: Space เล่น/หยุด · I/O ตั้งจุดเริ่ม/จบ · ←/→ ±0.1 วินาที (Shift ±1.0 วินาที) · M ปิดเสียง",
+  "editor.shortcutsHint": "Space เล่น/หยุด · I/O เริ่ม/จบ · S แบ่ง · Del ตัด/กู้คืน · Ctrl+Z เลิกทำ · ←/→ ±0.1 วิ (Shift ±1.0 วิ) · M ปิดเสียง",
   "editor.shortcutsTitle": "แป้นพิมพ์ลัด",
   "editor.loadingTimeline": "กำลังโหลดแถบตัวอย่าง…",
   "editor.noAudio": "ไม่มีแทร็กเสียง",
@@ -261,5 +261,12 @@
   "toast.pruned": "ลบไฟล์เก่า {count} รายการ",
   "viewer.prevClip": "คลิปก่อนหน้า",
   "viewer.nextClip": "คลิปถัดไป",
-  "viewer.loop": "วนซ้ำ"
+  "viewer.loop": "วนซ้ำ",
+  "editor.split": "แบ่ง",
+  "editor.cutOut": "ตัดออก",
+  "editor.restoreSegment": "กู้คืน",
+  "editor.undo": "เลิกทำ",
+  "editor.muteAudio": "ปิดเสียงออก",
+  "editor.muteAudioTooltip": "ลบแทร็กเสียง (-an) ออกจากคลิปที่ส่งออก",
+  "editor.autoSwitchedAccurate": "การตัดหลายช่วงต้องใช้โหมดแม่นยำระดับเฟรมเพื่อให้ภาพและเสียงตรงกัน ระบบสลับให้อัตโนมัติ"
 }

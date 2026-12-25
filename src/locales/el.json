@@ -166,7 +166,7 @@
   "editor.saveFrame": "Αποθήκευση καρέ (PNG)",
   "editor.savingFrame": "Αποθήκευση καρέ…",
   "editor.frameSaved": "Το καρέ αποθηκεύτηκε στα Στιγμιότυπα: {name}",
-  "editor.shortcutsHint": "Συντομεύσεις: Space αναπαραγωγή/παύση · I/O αρχή/τέλος · ←/→ ±0.1 δ. (Shift ±1.0 δ.) · M σίγαση",
+  "editor.shortcutsHint": "Space αναπαραγωγή/παύση · I/O αρχή/τέλος · S διαχωρισμός · Del αφαίρεση/επαναφορά · Ctrl+Z αναίρεση · ←/→ ±0.1 δ. (Shift ±1.0 δ.) · M σίγαση",
   "editor.shortcutsTitle": "Συντομεύσεις πληκτρολογίου",
   "editor.loadingTimeline": "Φόρτωση λωρίδας προεπισκόπησης…",
   "editor.noAudio": "Χωρίς ήχο",
@@ -261,5 +261,12 @@
   "toast.pruned": "διαγράφηκαν {count} παλιά",
   "viewer.prevClip": "Προηγούμενο κλιπ",
   "viewer.nextClip": "Επόμενο κλιπ",
-  "viewer.loop": "Επανάληψη"
+  "viewer.loop": "Επανάληψη",
+  "editor.split": "Διαχωρισμός",
+  "editor.cutOut": "Αφαίρεση",
+  "editor.restoreSegment": "Επαναφορά",
+  "editor.undo": "Αναίρεση",
+  "editor.muteAudio": "Χωρίς ήχο",
+  "editor.muteAudioTooltip": "Αφαιρεί το κανάλι ήχου (-an) από το εξαγόμενο κλιπ.",
+  "editor.autoSwitchedAccurate": "Οι πολλαπλές αποκοπές απαιτούν Ακρίβεια καρέ για συγχρονισμό A/V· έγινε αυτόματη εναλλαγή."
 }

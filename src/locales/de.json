@@ -166,7 +166,7 @@
   "editor.saveFrame": "Bild speichern (PNG)",
   "editor.savingFrame": "Bild wird gespeichert…",
   "editor.frameSaved": "Bild in Screenshots gespeichert: {name}",
-  "editor.shortcutsHint": "Tasten: Leertaste Start/Pause · I/O Start/Ende · ←/→ ±0.1 s (Shift ±1.0 s) · M stumm",
+  "editor.shortcutsHint": "Leertaste Start/Pause · I/O Start/Ende · S teilen · Entf entfernen · Strg+Z rückgängig · ←/→ ±0.1 s (Shift ±1.0 s) · M stumm",
   "editor.shortcutsTitle": "Tastenkürzel",
   "editor.loadingTimeline": "Vorschauleiste wird geladen…",
   "editor.noAudio": "Keine Audiospur",
@@ -261,5 +261,12 @@
   "toast.pruned": "{count} alte entfernt",
   "viewer.prevClip": "Vorheriger Clip",
   "viewer.nextClip": "Nächster Clip",
-  "viewer.loop": "Schleife"
+  "viewer.loop": "Schleife",
+  "editor.split": "Teilen",
+  "editor.cutOut": "Ausschneiden",
+  "editor.restoreSegment": "Wiederherstellen",
+  "editor.undo": "Rückgängig",
+  "editor.muteAudio": "Ton entfernen",
+  "editor.muteAudioTooltip": "Entfernt die Audiospur (-an) aus dem exportierten Clip.",
+  "editor.autoSwitchedAccurate": "Schnitte mit mehreren Segmenten erfordern den Modus Bildgenau für A/V-Sync; automatisch umgeschaltet."
 }

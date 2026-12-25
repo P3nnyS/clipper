@@ -166,7 +166,7 @@
   "editor.saveFrame": "Lưu khung hình (PNG)",
   "editor.savingFrame": "Đang lưu khung hình…",
   "editor.frameSaved": "Đã lưu khung hình vào Ảnh chụp: {name}",
-  "editor.shortcutsHint": "Phím tắt: Space phát/tạm dừng · I/O đầu/cuối · ←/→ ±0.1 g (Shift ±1.0 g) · M tắt tiếng",
+  "editor.shortcutsHint": "Space phát/dừng · I/O đầu/cuối · S tách · Del cắt/khôi phục · Ctrl+Z hoàn tác · ←/→ ±0.1 g (Shift ±1.0 g) · M tắt tiếng",
   "editor.shortcutsTitle": "Phím tắt bàn phím",
   "editor.loadingTimeline": "Đang tải dải xem trước…",
   "editor.noAudio": "Không có âm thanh",
@@ -261,5 +261,12 @@
   "toast.pruned": "đã xóa {count} cũ",
   "viewer.prevClip": "Clip trước",
   "viewer.nextClip": "Clip tiếp theo",
-  "viewer.loop": "Lặp"
+  "viewer.loop": "Lặp",
+  "editor.split": "Tách",
+  "editor.cutOut": "Cắt bỏ",
+  "editor.restoreSegment": "Khôi phục",
+  "editor.undo": "Hoàn tác",
+  "editor.muteAudio": "Tắt âm thanh",
+  "editor.muteAudioTooltip": "Loại bỏ rãnh âm thanh (-an) khỏi clip xuất ra.",
+  "editor.autoSwitchedAccurate": "Cắt nhiều đoạn cần chế độ Chính xác khung hình để đồng bộ hình/tiếng; đã tự động chuyển."
 }

@@ -166,7 +166,7 @@
   "editor.saveFrame": "Zapisz klatkę (PNG)",
   "editor.savingFrame": "Zapisywanie klatki…",
   "editor.frameSaved": "Zapisano klatkę w Zrzutach: {name}",
-  "editor.shortcutsHint": "Skróty: Spacja odtwórz/pauza · I/O początek/koniec · ←/→ ±0.1 s (Shift ±1.0 s) · M wycisz",
+  "editor.shortcutsHint": "Spacja odtwórz/pauza · I/O start/koniec · S podziel · Del wytnij/przywróć · Ctrl+Z cofnij · ←/→ ±0.1 s (Shift ±1.0 s) · M wycisz",
   "editor.shortcutsTitle": "Skróty klawiaturowe",
   "editor.loadingTimeline": "Ładowanie podglądu klatek…",
   "editor.noAudio": "Brak ścieżki audio",
@@ -261,5 +261,12 @@
   "toast.pruned": "usunięto {count} starych",
   "viewer.prevClip": "Poprzedni klip",
   "viewer.nextClip": "Następny klip",
-  "viewer.loop": "Pętla"
+  "viewer.loop": "Pętla",
+  "editor.split": "Podziel",
+  "editor.cutOut": "Wytnij",
+  "editor.restoreSegment": "Przywróć",
+  "editor.undo": "Cofnij",
+  "editor.muteAudio": "Usuń dźwięk",
+  "editor.muteAudioTooltip": "Usuwa ścieżkę audio (-an) z eksportowanego klipu.",
+  "editor.autoSwitchedAccurate": "Cięcia wielosegmentowe wymagają trybu Co do klatki dla synchronizacji A/V; przełączono automatycznie."
 }

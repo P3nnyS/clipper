@@ -166,7 +166,7 @@
   "editor.saveFrame": "Frame opslaan (PNG)",
   "editor.savingFrame": "Frame opslaan…",
   "editor.frameSaved": "Frame opgeslagen in Screenshots: {name}",
-  "editor.shortcutsHint": "Sneltoetsen: Spatie afspelen/pauze · I/O begin/eind · ←/→ ±0.1 s (Shift ±1.0 s) · M dempen",
+  "editor.shortcutsHint": "Spatie afspelen/pauze · I/O begin/eind · S splitsen · Del knip/herstel · Ctrl+Z ongedaan · ←/→ ±0.1 s (Shift ±1.0 s) · M dempen",
   "editor.shortcutsTitle": "Sneltoetsen",
   "editor.loadingTimeline": "Voorbeeldstrook laden…",
   "editor.noAudio": "Geen audiospoor",
@@ -261,5 +261,12 @@
   "toast.pruned": "{count} oude verwijderd",
   "viewer.prevClip": "Vorige clip",
   "viewer.nextClip": "Volgende clip",
-  "viewer.loop": "Herhalen"
+  "viewer.loop": "Herhalen",
+  "editor.split": "Splitsen",
+  "editor.cutOut": "Verwijderen",
+  "editor.restoreSegment": "Herstellen",
+  "editor.undo": "Ongedaan maken",
+  "editor.muteAudio": "Audio dempen",
+  "editor.muteAudioTooltip": "Verwijdert het audiospoor (-an) uit de geëxporteerde clip.",
+  "editor.autoSwitchedAccurate": "Meerdere segmenten vereisen Frame-nauwkeurig voor A/V-sync; automatisch gewisseld."
 }

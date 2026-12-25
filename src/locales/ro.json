@@ -166,7 +166,7 @@
   "editor.saveFrame": "Salvează cadrul (PNG)",
   "editor.savingFrame": "Se salvează cadrul…",
   "editor.frameSaved": "Cadru salvat în Capturi: {name}",
-  "editor.shortcutsHint": "Scurtături: Space redare/pauză · I/O început/sfârșit · ←/→ ±0.1 s (Shift ±1.0 s) · M mut",
+  "editor.shortcutsHint": "Space redare/pauză · I/O început/sfârșit · S împarte · Del elimină/restaurează · Ctrl+Z anulează · ←/→ ±0.1 s (Shift ±1.0 s) · M mut",
   "editor.shortcutsTitle": "Comenzi rapide",
   "editor.loadingTimeline": "Se încarcă banda de previzualizare…",
   "editor.noAudio": "Fără pistă audio",
@@ -261,5 +261,12 @@
   "toast.pruned": "{count} vechi șterse",
   "viewer.prevClip": "Clipul anterior",
   "viewer.nextClip": "Clipul următor",
-  "viewer.loop": "Buclă"
+  "viewer.loop": "Buclă",
+  "editor.split": "Împarte",
+  "editor.cutOut": "Elimină",
+  "editor.restoreSegment": "Restaurează",
+  "editor.undo": "Anulează",
+  "editor.muteAudio": "Fără audio",
+  "editor.muteAudioTooltip": "Elimină pista audio (-an) din clipul exportat.",
+  "editor.autoSwitchedAccurate": "Tăierile multiple necesită modul Precis la cadru pentru sincronizare A/V; schimbat automat."
 }

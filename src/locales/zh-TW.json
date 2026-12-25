@@ -166,7 +166,7 @@
   "editor.saveFrame": "儲存目前影格 (PNG)",
   "editor.savingFrame": "正在儲存影格…",
   "editor.frameSaved": "已儲存至截圖: {name}",
-  "editor.shortcutsHint": "快捷鍵: Space 播放/暫停 · I/O 設定起迄 · ←/→ ±0.1秒 (Shift ±1.0秒) · M 靜音",
+  "editor.shortcutsHint": "Space 播放/暫停 · I/O 起迄點 · S 分割 · Del 移除/還原 · Ctrl+Z 復原 · ←/→ ±0.1秒 (Shift ±1.0秒) · M 靜音",
   "editor.shortcutsTitle": "鍵盤快捷鍵",
   "editor.loadingTimeline": "正在載入預覽條…",
   "editor.noAudio": "無音軌",
@@ -261,5 +261,12 @@
   "toast.pruned": "已清除 {count} 個舊檔",
   "viewer.prevClip": "上一個剪輯",
   "viewer.nextClip": "下一個剪輯",
-  "viewer.loop": "循環"
+  "viewer.loop": "循環",
+  "editor.split": "分割",
+  "editor.cutOut": "移除片段",
+  "editor.restoreSegment": "還原",
+  "editor.undo": "復原",
+  "editor.muteAudio": "靜音匯出",
+  "editor.muteAudioTooltip": "匯出剪輯時移除音軌 (-an)。",
+  "editor.autoSwitchedAccurate": "多片段剪輯需要影格精確模式以保持影音同步；已自動切換。"
 }

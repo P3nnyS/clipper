@@ -166,7 +166,7 @@
   "editor.saveFrame": "I-save ang Frame (PNG)",
   "editor.savingFrame": "Sine-save ang frame…",
   "editor.frameSaved": "Na-save ang frame sa Screenshots: {name}",
-  "editor.shortcutsHint": "Shortcuts: Space play/pause · I/O simula/dulo · ←/→ ±0.1 s (Shift ±1.0 s) · M mute",
+  "editor.shortcutsHint": "Space play/pause · I/O simula/dulo · S split · Del cut/restore · Ctrl+Z undo · ←/→ ±0.1 s (Shift ±1.0 s) · M mute",
   "editor.shortcutsTitle": "Mga Keyboard Shortcut",
   "editor.loadingTimeline": "Nilo-load ang preview strip…",
   "editor.noAudio": "Walang audio track",
@@ -261,5 +261,12 @@
   "toast.pruned": "{count} luma tinanggal",
   "viewer.prevClip": "Nakaraang clip",
   "viewer.nextClip": "Susunod na clip",
-  "viewer.loop": "Loop"
+  "viewer.loop": "Loop",
+  "editor.split": "Hatiin",
+  "editor.cutOut": "Tanggalin",
+  "editor.restoreSegment": "Ibalik",
+  "editor.undo": "I-undo",
+  "editor.muteAudio": "Alisin ang Audio",
+  "editor.muteAudioTooltip": "Tinatanggal ang audio track (-an) sa na-export na clip.",
+  "editor.autoSwitchedAccurate": "Kailangan ng Frame-Accurate mode para sa maraming putol at A/V sync; awtomatikong lumipat."
 }

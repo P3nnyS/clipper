@@ -166,7 +166,7 @@
   "editor.saveFrame": "Salvar quadro (PNG)",
   "editor.savingFrame": "Salvando quadro…",
   "editor.frameSaved": "Quadro salvo em Capturas: {name}",
-  "editor.shortcutsHint": "Atalhos: Espaço reproduzir/pausa · I/O início/fim · ←/→ ±0.1 s (Shift ±1.0 s) · M mudo",
+  "editor.shortcutsHint": "Espaço reproduzir/pausa · I/O início/fim · S dividir · Del remover/restaurar · Ctrl+Z desfazer · ←/→ ±0.1 s (Shift ±1.0 s) · M mudo",
   "editor.shortcutsTitle": "Atalhos de teclado",
   "editor.loadingTimeline": "Carregando faixa de prévia…",
   "editor.noAudio": "Sem faixa de áudio",
@@ -261,5 +261,12 @@
   "toast.pruned": "{count} antigos removidos",
   "viewer.prevClip": "Clipe anterior",
   "viewer.nextClip": "Próximo clipe",
-  "viewer.loop": "Repetir"
+  "viewer.loop": "Repetir",
+  "editor.split": "Dividir",
+  "editor.cutOut": "Remover",
+  "editor.restoreSegment": "Restaurar",
+  "editor.undo": "Desfazer",
+  "editor.muteAudio": "Sem áudio",
+  "editor.muteAudioTooltip": "Remove a faixa de áudio (-an) do clipe exportado.",
+  "editor.autoSwitchedAccurate": "Cortes múltiplos exigem o modo Precisão de quadro para sincronizar áudio/vídeo; alternado automaticamente."
 }

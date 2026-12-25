@@ -166,7 +166,7 @@
   "editor.saveFrame": "フレームをPNG保存",
   "editor.savingFrame": "フレーム保存中…",
   "editor.frameSaved": "スクリーンショットに保存: {name}",
-  "editor.shortcutsHint": "操作: Space 再生/停止 · I/O 開始/終了 · ←/→ ±0.1秒 (Shift ±1.0秒) · M 消音",
+  "editor.shortcutsHint": "Space 再生/停止 · I/O 開始/終了 · S 分割 · Del 除外/戻す · Ctrl+Z 戻す · ←/→ ±0.1秒 (Shift ±1.0秒) · M 消音",
   "editor.shortcutsTitle": "キーボードショートカット",
   "editor.loadingTimeline": "プレビュー帯を読み込み中…",
   "editor.noAudio": "音声トラックなし",
@@ -261,5 +261,12 @@
   "toast.pruned": "古い{count}件を削除",
   "viewer.prevClip": "前のクリップ",
   "viewer.nextClip": "次のクリップ",
-  "viewer.loop": "ループ"
+  "viewer.loop": "ループ",
+  "editor.split": "分割",
+  "editor.cutOut": "カット除外",
+  "editor.restoreSegment": "戻す",
+  "editor.undo": "元に戻す",
+  "editor.muteAudio": "音声を削除",
+  "editor.muteAudioTooltip": "書き出しクリップから音声トラック (-an) を削除します。",
+  "editor.autoSwitchedAccurate": "複数区間のカットは音ズレ防止のためフレーム精度モードへ自動切り替えしました。"
 }

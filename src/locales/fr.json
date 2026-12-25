@@ -166,7 +166,7 @@
   "editor.saveFrame": "Enregistrer l’image (PNG)",
   "editor.savingFrame": "Enregistrement…",
   "editor.frameSaved": "Image enregistrée dans Captures : {name}",
-  "editor.shortcutsHint": "Raccourcis : Espace lecture/pause · I/O début/fin · ←/→ ±0.1 s (Shift ±1.0 s) · M muet",
+  "editor.shortcutsHint": "Espace lecture/pause · I/O début/fin · S diviser · Suppr retirer/restaurer · Ctrl+Z annuler · ←/→ ±0.1 s (Shift ±1.0 s) · M muet",
   "editor.shortcutsTitle": "Raccourcis clavier",
   "editor.loadingTimeline": "Chargement de la pellicule…",
   "editor.noAudio": "Aucune piste audio",
@@ -261,5 +261,12 @@
   "toast.pruned": "{count} anciens supprimés",
   "viewer.prevClip": "Clip précédent",
   "viewer.nextClip": "Clip suivant",
-  "viewer.loop": "Boucle"
+  "viewer.loop": "Boucle",
+  "editor.split": "Diviser",
+  "editor.cutOut": "Retirer",
+  "editor.restoreSegment": "Restaurer",
+  "editor.undo": "Annuler",
+  "editor.muteAudio": "Sans audio",
+  "editor.muteAudioTooltip": "Supprime la piste audio (-an) du clip exporté.",
+  "editor.autoSwitchedAccurate": "Les coupes multiples exigent le mode Précis à l’image pour la synchro A/V ; bascule automatique."
 }

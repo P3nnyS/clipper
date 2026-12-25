@@ -166,7 +166,7 @@
   "editor.saveFrame": "Salva fotogramma (PNG)",
   "editor.savingFrame": "Salvataggio fotogramma…",
   "editor.frameSaved": "Fotogramma salvato in Screenshot: {name}",
-  "editor.shortcutsHint": "Tasti: Spazio play/pausa · I/O inizio/fine · ←/→ ±0.1 s (Shift ±1.0 s) · M muto",
+  "editor.shortcutsHint": "Spazio play/pausa · I/O inizio/fine · S dividi · Canc rimuovi/ripristina · Ctrl+Z annulla · ←/→ ±0.1 s (Shift ±1.0 s) · M muto",
   "editor.shortcutsTitle": "Scorciatoie da tastiera",
   "editor.loadingTimeline": "Caricamento striscia anteprima…",
   "editor.noAudio": "Nessuna traccia audio",
@@ -261,5 +261,12 @@
   "toast.pruned": "{count} vecchie rimosse",
   "viewer.prevClip": "Clip precedente",
   "viewer.nextClip": "Clip successiva",
-  "viewer.loop": "Loop"
+  "viewer.loop": "Loop",
+  "editor.split": "Dividi",
+  "editor.cutOut": "Rimuovi",
+  "editor.restoreSegment": "Ripristina",
+  "editor.undo": "Annulla",
+  "editor.muteAudio": "Rimuovi audio",
+  "editor.muteAudioTooltip": "Rimuove la traccia audio (-an) dalla clip esportata.",
+  "editor.autoSwitchedAccurate": "I tagli multi-segmento richiedono la modalità Preciso al fotogramma per la sincronia A/V; attivata automaticamente."
 }

@@ -166,7 +166,7 @@
   "editor.saveFrame": "Guardar fotograma (PNG)",
   "editor.savingFrame": "Guardando fotograma…",
   "editor.frameSaved": "Fotograma guardado en Capturas: {name}",
-  "editor.shortcutsHint": "Atajos: Espacio reproducir/pausa · I/O inicio/fin · ←/→ ±0.1 s (Shift ±1.0 s) · M silenciar",
+  "editor.shortcutsHint": "Espacio reproducir/pausa · I/O inicio/fin · S dividir · Supr quitar/restaurar · Ctrl+Z deshacer · ←/→ ±0.1 s (Shift ±1.0 s) · M silenciar",
   "editor.shortcutsTitle": "Atajos de teclado",
   "editor.loadingTimeline": "Cargando vista previa…",
   "editor.noAudio": "Sin pista de audio",
@@ -261,5 +261,12 @@
   "toast.pruned": "{count} antiguos eliminados",
   "viewer.prevClip": "Clip anterior",
   "viewer.nextClip": "Siguiente clip",
-  "viewer.loop": "Bucle"
+  "viewer.loop": "Bucle",
+  "editor.split": "Dividir",
+  "editor.cutOut": "Quitar",
+  "editor.restoreSegment": "Restaurar",
+  "editor.undo": "Deshacer",
+  "editor.muteAudio": "Sin audio",
+  "editor.muteAudioTooltip": "Elimina la pista de audio (-an) del clip exportado.",
+  "editor.autoSwitchedAccurate": "Los cortes múltiples requieren modo Precisión de fotograma para sincronizar audio/video; se cambió automáticamente."
 }
