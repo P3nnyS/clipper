@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::Ordering;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_notification::NotificationExt;
 
@@ -35,6 +35,108 @@ impl SegmentStreamInfo {
 pub const CLIP_SAVED_EVENT: &str = "clip-saved";
 pub const CLIP_READY_EVENT: &str = "clip-ready";
 pub const CLIP_FAILED_EVENT: &str = "clip-failed";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrimMode {
+    #[default]
+    LosslessCopy,
+    FrameAccurate,
+}
+
+/// Builds FFmpeg CLI arguments for either fast lossless (`-c copy`) or frame-accurate
+/// re-encoded trimming (active GPU encoder with `libx264` fallback).
+#[allow(clippy::too_many_arguments)]
+pub fn build_trim_ffmpeg_args(
+    source_path: &Path,
+    output_path: &Path,
+    start_secs: f64,
+    end_secs: f64,
+    mode: TrimMode,
+    encoder_kind: EncoderKind,
+    fps: u32,
+    profile: QualityProfile,
+    resolution: Option<(u32, u32)>,
+) -> Vec<String> {
+    let start_str = format!("{start_secs:.3}");
+    let end_str = format!("{end_secs:.3}");
+    let duration_str = format!("{:.3}", (end_secs - start_secs).max(0.2));
+    let mut args = vec![
+        "-hide_banner".to_string(),
+        "-loglevel".to_string(),
+        "error".to_string(),
+        "-y".to_string(),
+    ];
+
+    match mode {
+        TrimMode::LosslessCopy => {
+            args.extend(
+                [
+                    "-ss",
+                    &start_str,
+                    "-to",
+                    &end_str,
+                    "-i",
+                ]
+                .into_iter()
+                .map(str::to_string),
+            );
+            args.push(source_path.to_string_lossy().into_owned());
+            args.extend(
+                [
+                    "-c",
+                    "copy",
+                    "-avoid_negative_ts",
+                    "make_zero",
+                    "-movflags",
+                    "+faststart",
+                ]
+                .into_iter()
+                .map(str::to_string),
+            );
+        }
+        TrimMode::FrameAccurate => {
+            // Place `-ss` and `-t` after `-i` for exact millisecond frame-accurate seeking.
+            args.push("-i".to_string());
+            args.push(source_path.to_string_lossy().into_owned());
+            args.extend(
+                ["-ss", &start_str, "-t", &duration_str]
+                    .into_iter()
+                    .map(str::to_string),
+            );
+            args.extend(crate::encoder::build_encoder_args(
+                encoder_kind,
+                fps.max(1),
+                2,
+                profile,
+                resolution,
+            ));
+            if encoder_kind.is_hardware() {
+                args.push("-pix_fmt".to_string());
+                args.push("nv12".to_string());
+            }
+            args.extend(
+                [
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    profile.audio_bitrate(),
+                    "-ar",
+                    "48000",
+                    "-ac",
+                    "2",
+                    "-movflags",
+                    "+faststart",
+                ]
+                .into_iter()
+                .map(str::to_string),
+            );
+        }
+    }
+
+    args.push(output_path.to_string_lossy().into_owned());
+    args
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1403,5 +1505,61 @@ mod tests {
         assert!(item.duration_secs >= 1.7 && item.duration_secs <= 2.4);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn builds_lossless_and_frame_accurate_trim_ffmpeg_args() {
+        let src = Path::new("C:/Clips/Game.mp4");
+        let dst = Path::new("C:/Clips/Game_trim.mp4");
+
+        let copy_args = build_trim_ffmpeg_args(
+            src,
+            dst,
+            2.25,
+            10.75,
+            TrimMode::LosslessCopy,
+            EncoderKind::Nvenc,
+            60,
+            QualityProfile::High,
+            Some((1920, 1080)),
+        );
+        let ss_pos = copy_args.iter().position(|a| a == "-ss").unwrap();
+        let i_pos = copy_args.iter().position(|a| a == "-i").unwrap();
+        assert!(ss_pos < i_pos);
+        assert!(copy_args.windows(2).any(|w| w == ["-c", "copy"]));
+
+        let acc_nvenc = build_trim_ffmpeg_args(
+            src,
+            dst,
+            2.25,
+            10.75,
+            TrimMode::FrameAccurate,
+            EncoderKind::Nvenc,
+            60,
+            QualityProfile::Ultra,
+            Some((1920, 1080)),
+        );
+        let acc_ss_pos = acc_nvenc.iter().position(|a| a == "-ss").unwrap();
+        let acc_i_pos = acc_nvenc.iter().position(|a| a == "-i").unwrap();
+        assert!(acc_ss_pos > acc_i_pos);
+        assert!(acc_nvenc.windows(2).any(|w| w == ["-c:v", "h264_nvenc"]));
+        assert!(acc_nvenc.windows(2).any(|w| w == ["-c:a", "aac"]));
+        assert!(acc_nvenc.windows(2).any(|w| w == ["-b:a", "256k"]));
+        assert!(acc_nvenc.windows(2).any(|w| w == ["-t", "8.500"]));
+
+        let acc_cpu = build_trim_ffmpeg_args(
+            src,
+            dst,
+            1.0,
+            4.5,
+            TrimMode::FrameAccurate,
+            EncoderKind::Libx264,
+            30,
+            QualityProfile::Balanced,
+            Some((1280, 720)),
+        );
+        assert!(acc_cpu.windows(2).any(|w| w == ["-c:v", "libx264"]));
+        assert!(acc_cpu.windows(2).any(|w| w == ["-pix_fmt", "yuv420p"]));
+        assert!(acc_cpu.windows(2).any(|w| w == ["-b:a", "192k"]));
     }
 }

@@ -7,10 +7,12 @@ import type {
   ClipItem,
   ClipSavePayload,
   ClipThumbnailReadyEvent,
+  EditorTimelineAssets,
   MonitorInfo,
   RecorderMetricsEvent,
   RecordingStatus,
   SettingsPatch,
+  TrimMode,
 } from "../types/app";
 
 export const APP_STATE_CHANGED_EVENT = "app-state-changed";
@@ -238,11 +240,31 @@ export async function previewOverlay(): Promise<void> {
   await invoke("preview_overlay");
 }
 
+export async function getEditorTimelineAssets(
+  sourcePath: string,
+): Promise<EditorTimelineAssets> {
+  if (!isTauriRuntime()) {
+    return { filmstripPath: null, waveformPeaks: [] };
+  }
+  return invoke<EditorTimelineAssets>("get_editor_timeline_assets", { sourcePath });
+}
+
+export async function saveVideoFramePng(params: {
+  sourcePath: string;
+  timeSecs: number;
+}): Promise<ClipSavePayload> {
+  if (!isTauriRuntime()) {
+    throw new Error("Saving frames only works in the desktop app.");
+  }
+  return invoke<ClipSavePayload>("save_video_frame_png", params);
+}
+
 export async function trimClip(params: {
   sourcePath: string;
   startSecs: number;
   endSecs: number;
   overwrite: boolean;
+  trimMode?: TrimMode;
 }): Promise<ClipItem> {
   if (!isTauriRuntime()) {
     throw new Error("Trimming only works in the desktop app.");

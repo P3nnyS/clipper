@@ -7,11 +7,32 @@ use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
 
+use crate::clipper::{self, TrimMode};
+use crate::encoder::EncoderKind;
 use crate::ffmpeg::configure_background_command;
+use crate::settings::QualityProfile;
 
 pub const CLIPS_CHANGED_EVENT: &str = "clips-changed";
 pub const CLIP_THUMBNAIL_READY_EVENT: &str = "clip-thumbnail-ready";
 pub const THUMBS_DIR_NAME: &str = ".thumbs";
+pub const WAVEFORM_POINTS: usize = 120;
+const FILMSTRIP_FRAMES: usize = 10;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorTimelineAssets {
+    pub filmstrip_path: Option<String>,
+    pub waveform_peaks: Vec<f32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WaveformCacheFile {
+    size_bytes: u64,
+    modified_nanos: u128,
+    has_strip: bool,
+    waveform_peaks: Vec<f32>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -53,6 +74,7 @@ struct MediaMetadata {
     width: Option<u32>,
     height: Option<u32>,
     fps: Option<f32>,
+    has_audio: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -158,6 +180,280 @@ pub fn thumbnail_path_for(clips_dir: &Path, clip_path: &Path) -> PathBuf {
     clips_dir.join(THUMBS_DIR_NAME).join(format!("{stem}.jpg"))
 }
 
+pub fn filmstrip_path_for(clips_dir: &Path, clip_path: &Path) -> PathBuf {
+    let stem = clip_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("clip");
+    clips_dir
+        .join(THUMBS_DIR_NAME)
+        .join(format!("{stem}_strip.jpg"))
+}
+
+pub fn waveform_cache_path_for(clips_dir: &Path, clip_path: &Path) -> PathBuf {
+    let stem = clip_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("clip");
+    clips_dir
+        .join(THUMBS_DIR_NAME)
+        .join(format!("{stem}_wave.json"))
+}
+
+fn remove_cached_sidecars(clips_dir: &Path, clip_path: &Path) {
+    for candidate in [
+        thumbnail_path_for(clips_dir, clip_path),
+        filmstrip_path_for(clips_dir, clip_path),
+        waveform_cache_path_for(clips_dir, clip_path),
+    ] {
+        if candidate.is_file() {
+            let _ = std::fs::remove_file(candidate);
+        }
+    }
+}
+
+/// Downsamples raw 16-bit little-endian mono PCM bytes into `buckets` normalized peaks (`0.0..=1.0`).
+/// Returns all zeros cleanly for empty or silent audio streams.
+pub fn normalize_waveform_peaks(pcm_bytes: &[u8], buckets: usize) -> Vec<f32> {
+    if buckets == 0 {
+        return Vec::new();
+    }
+    let sample_count = pcm_bytes.len() / 2;
+    if sample_count == 0 {
+        return vec![0.0; buckets];
+    }
+
+    let mut raw_peaks = vec![0.0f32; buckets];
+    let mut max_peak = 0.0f32;
+
+    for sample_idx in 0..sample_count {
+        let byte_idx = sample_idx * 2;
+        let sample = i16::from_le_bytes([pcm_bytes[byte_idx], pcm_bytes[byte_idx + 1]]);
+        let abs = (sample as f32).abs();
+        let bucket = (sample_idx * buckets) / sample_count;
+        if abs > raw_peaks[bucket] {
+            raw_peaks[bucket] = abs;
+        }
+        if abs > max_peak {
+            max_peak = abs;
+        }
+    }
+
+    if max_peak <= f32::EPSILON {
+        return vec![0.0; buckets];
+    }
+
+    for value in &mut raw_peaks {
+        *value = (*value / max_peak).clamp(0.0, 1.0);
+    }
+    raw_peaks
+}
+
+/// Returns cached or freshly generated 10-frame horizontal filmstrip JPEG (`.thumbs/<stem>_strip.jpg`)
+/// and 120-point normalized audio waveform peaks (`.thumbs/<stem>_wave.json`) using a single FFmpeg pass.
+pub fn get_or_build_editor_timeline_assets(
+    ffmpeg_path: &Path,
+    clips_dir: &Path,
+    source_path: &Path,
+) -> Result<EditorTimelineAssets, String> {
+    let canonical = ensure_path_within_dir(clips_dir, source_path)?;
+    let meta = std::fs::metadata(&canonical)
+        .map_err(|err| format!("Failed to read file metadata: {err}"))?;
+    let size_bytes = meta.len();
+    let modified_nanos = file_modified_nanos(&meta);
+
+    let thumbs_dir = ensure_thumbs_dir(clips_dir)?;
+    let strip_path = filmstrip_path_for(clips_dir, &canonical);
+    let wave_cache_path = waveform_cache_path_for(clips_dir, &canonical);
+
+    if let Ok(raw) = std::fs::read_to_string(&wave_cache_path) {
+        if let Ok(cached) = serde_json::from_str::<WaveformCacheFile>(&raw) {
+            let strip_ok = !cached.has_strip || strip_path.is_file();
+            if cached.size_bytes == size_bytes
+                && cached.modified_nanos == modified_nanos
+                && cached.waveform_peaks.len() == WAVEFORM_POINTS
+                && strip_ok
+            {
+                return Ok(EditorTimelineAssets {
+                    filmstrip_path: cached
+                        .has_strip
+                        .then(|| strip_path.to_string_lossy().into_owned()),
+                    waveform_peaks: cached.waveform_peaks,
+                });
+            }
+        }
+    }
+
+    let media = probe_media_metadata_cached(ffmpeg_path, &canonical, size_bytes, modified_nanos);
+    let safe_dur = media.duration_secs.max(0.5);
+    let fps_expr = ((FILMSTRIP_FRAMES as f64) / safe_dur).clamp(0.05, 30.0);
+    let strip_filter = format!(
+        "fps={fps_expr:.4},scale=160:90:force_original_aspect_ratio=increase,crop=160:90,tile={FILMSTRIP_FRAMES}x1,format=yuvj420p"
+    );
+    let strip_part = thumbs_dir.join(format!(
+        "{}_strip.part.jpg",
+        canonical
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("clip")
+    ));
+
+    // Single FFmpeg invocation decodes once: writes tiled JPEG filmstrip and, when an audio
+    // track is present, pipes 8 kHz mono PCM to stdout in the same pass.
+    let mut cmd = Command::new(ffmpeg_path);
+    cmd.args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+        .arg(&canonical)
+        .args([
+            "-map",
+            "0:v:0",
+            "-vf",
+            &strip_filter,
+            "-frames:v",
+            "1",
+            "-q:v",
+            "5",
+        ])
+        .arg(&strip_part);
+
+    if media.has_audio {
+        cmd.args([
+            "-map",
+            "0:a:0",
+            "-vn",
+            "-ac",
+            "1",
+            "-ar",
+            "8000",
+            "-f",
+            "s16le",
+            "pipe:1",
+        ])
+        .stdout(Stdio::piped());
+    } else {
+        cmd.stdout(Stdio::null());
+    }
+
+    cmd.stdin(Stdio::null()).stderr(Stdio::piped());
+    configure_background_command(&mut cmd);
+
+    let output = cmd.output().map_err(|err| {
+        let _ = std::fs::remove_file(&strip_part);
+        format!("Failed to build timeline preview: {err}")
+    })?;
+
+    if !output.status.success() {
+        let _ = std::fs::remove_file(&strip_part);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let detail = stderr.trim();
+        return Err(if detail.is_empty() {
+            format!("FFmpeg timeline preview error: {}", output.status)
+        } else {
+            format!("FFmpeg timeline preview error: {detail}")
+        });
+    }
+
+    let has_strip = if strip_part.is_file()
+        && std::fs::metadata(&strip_part).map(|m| m.len() > 0).unwrap_or(false)
+    {
+        if std::fs::rename(&strip_part, &strip_path).is_ok() {
+            true
+        } else {
+            let _ = std::fs::remove_file(&strip_part);
+            false
+        }
+    } else {
+        let _ = std::fs::remove_file(&strip_part);
+        false
+    };
+
+    let waveform_peaks = normalize_waveform_peaks(&output.stdout, WAVEFORM_POINTS);
+    let cache_entry = WaveformCacheFile {
+        size_bytes,
+        modified_nanos,
+        has_strip,
+        waveform_peaks: waveform_peaks.clone(),
+    };
+    if let Ok(json) = serde_json::to_string(&cache_entry) {
+        let tmp_wave = wave_cache_path.with_extension("json.tmp");
+        if std::fs::write(&tmp_wave, json).is_ok() {
+            let _ = std::fs::rename(&tmp_wave, &wave_cache_path);
+        }
+    }
+
+    Ok(EditorTimelineAssets {
+        filmstrip_path: has_strip.then(|| strip_path.to_string_lossy().into_owned()),
+        waveform_peaks,
+    })
+}
+
+/// Extracts a lossless PNG frame at `time_secs` from `source_path` into `clips_dir`.
+pub fn save_video_frame_png(
+    ffmpeg_path: &Path,
+    clips_dir: &Path,
+    source_path: &Path,
+    time_secs: f64,
+) -> Result<ClipItem, String> {
+    let canonical = ensure_path_within_dir(clips_dir, source_path)?;
+    let safe_time = if time_secs.is_finite() {
+        time_secs.max(0.0)
+    } else {
+        0.0
+    };
+    let stem = canonical
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("Frame");
+    let prefix = clipper::sanitize_app_prefix(stem);
+
+    std::fs::create_dir_all(clips_dir)
+        .map_err(|err| format!("Failed to create clips folder: {err}"))?;
+    let output_path = clipper::generate_unique_media_path(clips_dir, &prefix, "png");
+    let part_path = output_path.with_extension("part.png");
+    let time_str = format!("{safe_time:.3}");
+
+    let mut cmd = Command::new(ffmpeg_path);
+    cmd.args([
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-ss",
+        &time_str,
+        "-i",
+    ])
+    .arg(&canonical)
+    .args(["-frames:v", "1", "-compression_level", "3"])
+    .arg(&part_path)
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::piped());
+    configure_background_command(&mut cmd);
+
+    let output = cmd.output().map_err(|err| {
+        let _ = std::fs::remove_file(&part_path);
+        format!("Failed to extract video frame: {err}")
+    })?;
+
+    if !output.status.success() {
+        let _ = std::fs::remove_file(&part_path);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let detail = stderr.trim();
+        return Err(if detail.is_empty() {
+            format!("FFmpeg frame export error: {}", output.status)
+        } else {
+            format!("FFmpeg frame export error: {detail}")
+        });
+    }
+
+    std::fs::rename(&part_path, &output_path).map_err(|err| {
+        let _ = std::fs::remove_file(&part_path);
+        format!("Failed to save PNG frame: {err}")
+    })?;
+
+    let (width, height) = parse_png_dimensions(&output_path).unwrap_or((0, 0));
+    build_screenshot_item(&output_path, width, height)
+}
+
 fn ensure_thumbs_dir(clips_dir: &Path) -> Result<PathBuf, String> {
     let thumbs_dir = clips_dir.join(THUMBS_DIR_NAME);
     let newly_created = !thumbs_dir.exists();
@@ -229,11 +525,13 @@ fn probe_media_metadata(ffmpeg_path: &Path, clip_path: &Path) -> MediaMetadata {
     let stderr = String::from_utf8_lossy(&output.stderr);
     let duration_secs = parse_duration_secs(&stderr).unwrap_or(0.0);
     let (width, height, fps) = parse_video_stream_info(&stderr);
+    let has_audio = stderr.lines().any(|line| line.contains("Stream #") && line.contains("Audio:"));
     MediaMetadata {
         duration_secs,
         width,
         height,
         fps,
+        has_audio,
     }
 }
 
@@ -496,12 +794,9 @@ pub fn list_clips(ffmpeg_path: Option<&Path>, clips_dir: &Path) -> Vec<ClipItem>
 
 pub fn delete_clip(clips_dir: &Path, target_path: &Path) -> Result<(), String> {
     let canonical = ensure_path_within_dir(clips_dir, target_path)?;
-    let thumb = thumbnail_path_for(clips_dir, &canonical);
     std::fs::remove_file(&canonical)
         .map_err(|err| format!("Failed to delete clip: {err}"))?;
-    if thumb.is_file() {
-        let _ = std::fs::remove_file(thumb);
-    }
+    remove_cached_sidecars(clips_dir, &canonical);
     if let Ok(mut cache) = metadata_cache().lock() {
         cache.remove(&canonical);
         cache.remove(target_path);
@@ -581,11 +876,8 @@ pub fn enforce_storage_limit_bytes(
                 }
             }
         }
-        let thumb = thumbnail_path_for(clips_dir, &path);
         if std::fs::remove_file(&path).is_ok() {
-            if thumb.is_file() {
-                let _ = std::fs::remove_file(thumb);
-            }
+            remove_cached_sidecars(clips_dir, &path);
             total_bytes = total_bytes.saturating_sub(size);
             removed += 1;
         }
@@ -635,14 +927,20 @@ fn generate_trimmed_path(clips_dir: &Path, source_path: &Path) -> PathBuf {
     clips_dir.join(format!("{stem}_trim_new.mp4"))
 }
 
-/// Losslessly trims a clip (`-c copy`) to `[start_secs, end_secs]`.
-pub fn trim_clip(
+/// Trims a clip to `[start_secs, end_secs]` using either fast lossless copy (`-c copy`)
+/// or frame-accurate re-encoding (active GPU encoder with `libx264` fallback).
+#[allow(clippy::too_many_arguments)]
+pub fn trim_clip_with_mode(
     ffmpeg_path: &Path,
     clips_dir: &Path,
     source_path: &Path,
     start_secs: f64,
     end_secs: f64,
     overwrite: bool,
+    trim_mode: TrimMode,
+    encoder_kind: EncoderKind,
+    fps: u32,
+    profile: QualityProfile,
 ) -> Result<ClipItem, String> {
     if !start_secs.is_finite() || !end_secs.is_finite() || start_secs < 0.0 || end_secs - start_secs < 0.2 {
         return Err("Invalid trim range (select at least 0.2 seconds).".to_string());
@@ -663,34 +961,37 @@ pub fn trim_clip(
             .unwrap_or("clip")
     ));
 
-    let start_str = format!("{start_secs:.3}");
-    let end_str = format!("{end_secs:.3}");
+    let resolution = if matches!(trim_mode, TrimMode::FrameAccurate) {
+        std::fs::metadata(&canonical_source).ok().and_then(|meta| {
+            let info = probe_media_metadata_cached(
+                ffmpeg_path,
+                &canonical_source,
+                meta.len(),
+                file_modified_nanos(&meta),
+            );
+            info.width.zip(info.height)
+        })
+    } else {
+        None
+    };
+
+    let args = clipper::build_trim_ffmpeg_args(
+        &canonical_source,
+        &tmp_output,
+        start_secs,
+        end_secs,
+        trim_mode,
+        encoder_kind,
+        fps,
+        profile,
+        resolution,
+    );
 
     let mut cmd = Command::new(ffmpeg_path);
-    cmd.args([
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-y",
-        "-ss",
-        &start_str,
-        "-to",
-        &end_str,
-        "-i",
-    ])
-    .arg(&canonical_source)
-    .args([
-        "-c",
-        "copy",
-        "-avoid_negative_ts",
-        "make_zero",
-        "-movflags",
-        "+faststart",
-    ])
-    .arg(&tmp_output)
-    .stdin(Stdio::null())
-    .stdout(Stdio::null())
-    .stderr(Stdio::piped());
+    cmd.args(&args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
     configure_background_command(&mut cmd);
 
     let output = cmd.output().map_err(|err| {
@@ -721,6 +1022,7 @@ pub fn trim_clip(
             return Err(format!("Failed to save trimmed clip: {err}"));
         }
         let _ = std::fs::remove_file(&backup);
+        remove_cached_sidecars(clips_dir, &dest_path);
     } else {
         std::fs::rename(&tmp_output, &dest_path).map_err(|err| {
             let _ = std::fs::remove_file(&tmp_output);
@@ -729,6 +1031,29 @@ pub fn trim_clip(
     }
 
     build_clip_item(ffmpeg_path, clips_dir, &dest_path, true)
+}
+
+#[cfg(test)]
+pub fn trim_clip(
+    ffmpeg_path: &Path,
+    clips_dir: &Path,
+    source_path: &Path,
+    start_secs: f64,
+    end_secs: f64,
+    overwrite: bool,
+) -> Result<ClipItem, String> {
+    trim_clip_with_mode(
+        ffmpeg_path,
+        clips_dir,
+        source_path,
+        start_secs,
+        end_secs,
+        overwrite,
+        TrimMode::LosslessCopy,
+        EncoderKind::Libx264,
+        30,
+        QualityProfile::High,
+    )
 }
 
 #[cfg(test)]
@@ -773,6 +1098,143 @@ mod tests {
         assert!(!thumbs.join("Clip_2026-01-01_00-00-00.jpg").exists());
         assert!(mid_clip.exists());
         assert!(new_clip.exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn normalizes_120_point_waveform_and_handles_silent_audio() {
+        // Empty audio yields 120 zeros.
+        let empty = normalize_waveform_peaks(&[], WAVEFORM_POINTS);
+        assert_eq!(empty.len(), WAVEFORM_POINTS);
+        assert!(empty.iter().all(|&v| v == 0.0));
+
+        // Silent PCM yields 120 zeros.
+        let silent = vec![0u8; 2400];
+        let silent_peaks = normalize_waveform_peaks(&silent, WAVEFORM_POINTS);
+        assert_eq!(silent_peaks.len(), WAVEFORM_POINTS);
+        assert!(silent_peaks.iter().all(|&v| v == 0.0));
+
+        // 240 samples (2 per bucket): bucket 0 has half-scale, bucket 60 has full i16::MIN.
+        let mut pcm = Vec::with_capacity(480);
+        for i in 0..240 {
+            let sample: i16 = if i == 120 {
+                i16::MIN
+            } else if i == 0 {
+                16_384
+            } else {
+                0
+            };
+            pcm.extend_from_slice(&sample.to_le_bytes());
+        }
+        let peaks = normalize_waveform_peaks(&pcm, WAVEFORM_POINTS);
+        assert_eq!(peaks.len(), WAVEFORM_POINTS);
+        assert!(peaks.iter().all(|&v| (0.0..=1.0).contains(&v)));
+        assert!((peaks[60] - 1.0).abs() < 0.001);
+        assert!((peaks[0] - 0.5).abs() < 0.001);
+        assert_eq!(peaks[10], 0.0);
+    }
+
+    #[test]
+    fn builds_and_caches_filmstrip_and_waveform_for_silent_and_audio_mp4() {
+        let Some(ffmpeg_path) = crate::ffmpeg::verify_ffmpeg().binary_path() else {
+            return;
+        };
+        let nonce = std::time::SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("clipper_editor_assets_test_{nonce}"));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // Generate a tiny silent (no audio track) 2s video clip.
+        let silent_mp4 = dir.join("SilentClip.mp4");
+        let status = Command::new(&ffmpeg_path)
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=blue:s=320x180:r=15:d=2",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-pix_fmt",
+                "yuv420p",
+            ])
+            .arg(&silent_mp4)
+            .status()
+            .unwrap();
+        assert!(status.success());
+
+        let assets = get_or_build_editor_timeline_assets(&ffmpeg_path, &dir, &silent_mp4).unwrap();
+        assert_eq!(assets.waveform_peaks.len(), WAVEFORM_POINTS);
+        assert!(assets.waveform_peaks.iter().all(|&v| v == 0.0));
+        assert!(assets.filmstrip_path.is_some());
+        let strip = PathBuf::from(assets.filmstrip_path.unwrap());
+        assert!(strip.is_file());
+        assert!(waveform_cache_path_for(&dir, &silent_mp4).is_file());
+
+        // Second call hits cache cleanly.
+        let cached = get_or_build_editor_timeline_assets(&ffmpeg_path, &dir, &silent_mp4).unwrap();
+        assert_eq!(cached.waveform_peaks.len(), WAVEFORM_POINTS);
+        assert!(cached.filmstrip_path.is_some());
+
+        // Frame PNG export produces a valid PNG inside clips_dir.
+        let frame = save_video_frame_png(&ffmpeg_path, &dir, &silent_mp4, 0.5).unwrap();
+        assert_eq!(frame.media_kind, MediaKind::Screenshot);
+        assert_eq!(frame.width, Some(320));
+        assert_eq!(frame.height, Some(180));
+        assert!(PathBuf::from(&frame.path).is_file());
+
+        // Deleting clip removes cached strip & waveform JSON too.
+        delete_clip(&dir, &silent_mp4).unwrap();
+        assert!(!strip.exists());
+        assert!(!waveform_cache_path_for(&dir, &silent_mp4).exists());
+
+        // Generate a tiny 2s clip WITH a 440 Hz sine audio track and verify real waveform peaks.
+        let audio_mp4 = dir.join("AudioClip.mp4");
+        let audio_status = Command::new(&ffmpeg_path)
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=green:s=320x180:r=15:d=2",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=2",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-ar",
+                "48000",
+                "-ac",
+                "2",
+                "-shortest",
+            ])
+            .arg(&audio_mp4)
+            .status()
+            .unwrap();
+        assert!(audio_status.success());
+
+        let audio_assets = get_or_build_editor_timeline_assets(&ffmpeg_path, &dir, &audio_mp4).unwrap();
+        assert_eq!(audio_assets.waveform_peaks.len(), WAVEFORM_POINTS);
+        assert!(audio_assets.waveform_peaks.iter().any(|&v| v > 0.9));
+        assert!(audio_assets.filmstrip_path.is_some());
 
         let _ = std::fs::remove_dir_all(&dir);
     }
