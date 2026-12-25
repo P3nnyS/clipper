@@ -16,14 +16,32 @@ use crate::sound;
 use crate::state::AppState;
 
 const PROBE_BATCH_SIZE: usize = 25;
+const SELECTION_EXTRA_MARGIN_SECS: f64 = 1.0;
+const TAIL_TRIM_TOLERANCE_SECS: f64 = 0.35;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 struct SegmentStreamInfo {
     dims: Option<(u32, u32)>,
     has_audio: bool,
+    duration_secs: f64,
+}
+
+impl SegmentStreamInfo {
+    fn group_key(self) -> (Option<(u32, u32)>, bool) {
+        (self.dims, self.has_audio)
+    }
 }
 
 pub const CLIP_SAVED_EVENT: &str = "clip-saved";
+pub const CLIP_READY_EVENT: &str = "clip-ready";
+pub const CLIP_FAILED_EVENT: &str = "clip-failed";
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClipFailedPayload {
+    pub id: String,
+    pub error: String,
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -253,6 +271,9 @@ fn parse_batch_input_streams(stderr: &str, count: usize) -> Vec<SegmentStreamInf
         let Some(idx) = current_idx else {
             continue;
         };
+        if let Some(dur) = library::parse_duration_secs(trimmed) {
+            infos[idx].duration_secs = dur;
+        }
         if trimmed.starts_with("Stream #") {
             if trimmed.contains("Video:") && infos[idx].dims.is_none() {
                 let (w, h, _) = library::parse_video_stream_info(trimmed);
@@ -321,6 +342,53 @@ pub fn detect_target_resolution(dims: &[Option<(u32, u32)>]) -> Option<(u32, u32
     Some(((w & !1).max(2), (h & !1).max(2)))
 }
 
+/// Selects segment indices walking newest-to-oldest until accumulated real duration
+/// reaches `>= target_duration_secs + 1.0` (or all completed segments if shorter),
+/// then returns the indices in chronological order.
+pub fn select_segments_for_target_duration(
+    durations: &[f64],
+    target_duration_secs: f64,
+) -> Vec<usize> {
+    let required = target_duration_secs.max(0.0) + SELECTION_EXTRA_MARGIN_SECS;
+    let mut accumulated = 0.0f64;
+    let mut picked_rev = Vec::new();
+
+    for (idx, &dur) in durations.iter().enumerate().rev() {
+        let effective = if dur.is_finite() && dur > 0.0 {
+            dur
+        } else {
+            SEGMENT_DURATION_SECS as f64
+        };
+        picked_rev.push(idx);
+        accumulated += effective;
+        if accumulated >= required {
+            break;
+        }
+    }
+
+    picked_rev.reverse();
+    picked_rev
+}
+
+/// Returns `Some((start_secs, end_secs))` to discard excess leading footage when
+/// the merged clip exceeds `target_duration_secs` by more than `0.35s`.
+pub fn compute_tail_trim_window(
+    total_duration_secs: f64,
+    target_duration_secs: f64,
+) -> Option<(f64, f64)> {
+    if !total_duration_secs.is_finite()
+        || !target_duration_secs.is_finite()
+        || target_duration_secs <= 0.0
+    {
+        return None;
+    }
+    if total_duration_secs > target_duration_secs + TAIL_TRIM_TOLERANCE_SECS {
+        Some(((total_duration_secs - target_duration_secs).max(0.0), total_duration_secs))
+    } else {
+        None
+    }
+}
+
 fn group_contiguous_resolution_runs(
     segments: &[PathBuf],
     infos: &[SegmentStreamInfo],
@@ -328,7 +396,7 @@ fn group_contiguous_resolution_runs(
     let mut runs: Vec<(SegmentStreamInfo, Vec<PathBuf>)> = Vec::new();
     for (seg, info) in segments.iter().zip(infos.iter()) {
         if let Some((last_info, list)) = runs.last_mut() {
-            if last_info == info {
+            if last_info.group_key() == info.group_key() {
                 list.push(seg.clone());
                 continue;
             }
@@ -602,8 +670,113 @@ fn freeze_segment_snapshot(
     Ok((snap_dir, frozen))
 }
 
-/// Immediately freezes the completed ring-buffer snapshot, fires sound + capture-excluded
-/// Win32 corner overlay at the instant of hotkey press, and concatenates in the background.
+#[allow(clippy::too_many_arguments)]
+fn trim_mp4_to_exact_tail(
+    ffmpeg_path: &Path,
+    source_mp4: &Path,
+    final_output: &Path,
+    start_secs: f64,
+    end_secs: f64,
+    target_resolution: Option<(u32, u32)>,
+    preferred_encoder: EncoderKind,
+    fps: u32,
+    profile: QualityProfile,
+) -> Result<(), String> {
+    let duration_secs = (end_secs - start_secs).max(0.2);
+    let start_str = format!("{start_secs:.3}");
+    let dur_str = format!("{duration_secs:.3}");
+    let part_output = final_output.with_extension("trim.part.mp4");
+    let has_audio = probe_segments_info(ffmpeg_path, &[source_mp4.to_path_buf()])
+        .first()
+        .is_some_and(|i| i.has_audio);
+
+    let mut attempts = vec![preferred_encoder];
+    if preferred_encoder != EncoderKind::Libx264 {
+        attempts.push(EncoderKind::Libx264);
+    }
+
+    let mut last_err = String::new();
+    for enc in attempts {
+        let _ = std::fs::remove_file(&part_output);
+        let pix_fmt = if matches!(enc, EncoderKind::Libx264) {
+            "yuv420p"
+        } else {
+            "nv12"
+        };
+        let mut cmd = Command::new(ffmpeg_path);
+        cmd.args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-ss",
+            &start_str,
+            "-i",
+        ])
+        .arg(source_mp4)
+        .args(["-t", &dur_str, "-map", "0:v:0"]);
+        if has_audio {
+            cmd.args(["-map", "0:a:0"]);
+        }
+        cmd.args(["-vf", &format!("format={pix_fmt}"), "-fps_mode", "cfr"]);
+        cmd.args(crate::encoder::build_encoder_args(
+            enc,
+            fps.clamp(15, 60),
+            SEGMENT_DURATION_SECS,
+            profile,
+            target_resolution,
+        ));
+        if has_audio {
+            cmd.args([
+                "-c:a",
+                "aac",
+                "-b:a",
+                profile.audio_bitrate(),
+                "-ar",
+                "48000",
+                "-ac",
+                "2",
+            ]);
+        } else {
+            cmd.arg("-an");
+        }
+        cmd.args(["-movflags", "+faststart"])
+            .arg(&part_output)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped());
+        configure_background_command(&mut cmd);
+
+        match cmd.output() {
+            Ok(output) if output.status.success() => {
+                std::fs::rename(&part_output, final_output).map_err(|err| {
+                    let _ = std::fs::remove_file(&part_output);
+                    format!("Kırpılmış klip taşınamadı: {err}")
+                })?;
+                return Ok(());
+            }
+            Ok(output) => {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                let detail = stderr.trim();
+                last_err = if detail.is_empty() {
+                    format!("FFmpeg süre kırpma hatası: {}", output.status)
+                } else {
+                    format!("FFmpeg süre kırpma hatası: {detail}")
+                };
+            }
+            Err(err) => {
+                last_err = format!("FFmpeg süre kırpma başlatılamadı: {err}");
+            }
+        }
+    }
+
+    let _ = std::fs::remove_file(&part_output);
+    Err(last_err)
+}
+
+/// Immediately freezes all completed ring-buffer segments via NTFS hardlinks, fires sound +
+/// capture-excluded Win32 corner badge, emits an `isProcessing: true` placeholder card via
+/// `clip-saved` in milliseconds, then performs duration-exact concat + tail trim + async thumbnail.
 pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, String> {
     let state = app.state::<AppState>();
     if state
@@ -614,145 +787,256 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
         return Err("Şu anda başka bir klip kaydediliyor, lütfen kısa süre bekleyin.".to_string());
     }
 
-    struct SavingGuard<'a>(&'a AppState);
-    impl Drop for SavingGuard<'_> {
-        fn drop(&mut self) {
-            self.0.is_saving_clip.store(false, Ordering::SeqCst);
+    let clear_saving_flag = |handle: &AppHandle| {
+        if let Some(st) = handle.try_state::<AppState>() {
+            st.is_saving_clip.store(false, Ordering::SeqCst);
         }
-    }
-    let _guard = SavingGuard(&state);
+    };
 
-    let ffmpeg_path = state
-        .ffmpeg_binary_path()
-        .ok_or_else(|| "Gömülü FFmpeg sidecar bulunamadı.".to_string())?;
+    let Some(ffmpeg_path) = state.ffmpeg_binary_path() else {
+        clear_saving_flag(app);
+        return Err("Gömülü FFmpeg sidecar bulunamadı.".to_string());
+    };
     let active_encoder = state
         .capture_launch_params()
         .map(|(_, kind, _)| kind)
         .unwrap_or(EncoderKind::Libx264);
     let settings = state.current_settings();
     let fps = settings.fps;
+    let target_duration_secs = settings.clip_duration_secs as f64;
     let quality_profile = settings.quality_profile;
     let clips_dir = PathBuf::from(&settings.clips_dir);
     let buffer_dir = app.state::<RecorderManager>().temp_buffer_dir().to_path_buf();
     let is_recording = app.state::<RecorderManager>().is_running();
     let active_output_idx = state.active_output_idx();
-    let max_completed = (settings.clip_duration_secs / SEGMENT_DURATION_SECS).max(1) as usize;
     let max_storage_gb = settings.max_storage_gb;
     let started = std::time::Instant::now();
     let app_prefix = foreground_app_prefix();
 
-    // Step 1: Synchronously freeze completed segments (zero waiting for FFmpeg concat).
+    // Step 1: Synchronously freeze ALL completed segments (0 = no fixed count truncation)
+    // so duration-based selection inspects the full safety-margined buffer safely.
     let raw_segments = recorder::list_segments_sorted(&buffer_dir);
-    let selected = select_completed_segments(raw_segments, is_recording, max_completed);
+    let selected = select_completed_segments(raw_segments, is_recording, 0);
     if selected.is_empty() {
+        clear_saving_flag(app);
         return Err(
             "Henüz tamamlanmış kayıt segmenti yok. Birkaç saniye bekleyip tekrar deneyin."
                 .to_string(),
         );
     }
-    let (snap_dir, frozen_segments) = freeze_segment_snapshot(&selected, &buffer_dir)?;
-    let segments_used = frozen_segments.len();
+    let (snap_dir, frozen_segments) = match freeze_segment_snapshot(&selected, &buffer_dir) {
+        Ok(pair) => pair,
+        Err(err) => {
+            clear_saving_flag(app);
+            return Err(err);
+        }
+    };
 
-    // Step 2: Trigger instant user feedback right after snapshot lock (before concat runs).
+    // Reserve unique output filename immediately so placeholder card and final card share the exact ID.
+    if let Err(err) = std::fs::create_dir_all(&clips_dir) {
+        let _ = std::fs::remove_dir_all(&snap_dir);
+        clear_saving_flag(app);
+        return Err(format!("Klip klasörü oluşturulamadı: {err}"));
+    }
+    let output_path = generate_unique_clip_path(&clips_dir, &app_prefix);
+    let file_name = output_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("Clip.mp4")
+        .to_string();
+    let now_unix_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+
+    let placeholder_item = ClipItem {
+        id: file_name.clone(),
+        file_name: file_name.clone(),
+        path: output_path.to_string_lossy().into_owned(),
+        media_kind: library::MediaKind::Video,
+        thumbnail_path: None,
+        size_bytes: 0,
+        duration_secs: target_duration_secs,
+        width: None,
+        height: None,
+        fps: Some(fps as f32),
+        created_at_unix_secs: now_unix_secs,
+        is_processing: true,
+    };
+    let snapshot_ms = started.elapsed().as_millis() as u64;
+    let placeholder_payload = build_clip_saved_payload(placeholder_item, 0, snapshot_ms, 0);
+
+    // Step 2: Fire sound, capture-excluded Win32 overlay, and `clip-saved` placeholder card immediately!
     if settings.sound_enabled {
         sound::play_clip_saved_chime(settings.sound_volume_pct, &settings.custom_sound_path);
     }
     if settings.overlay_enabled {
-        let subtitle = format!("{} sn · {app_prefix}", segments_used * SEGMENT_DURATION_SECS as usize);
+        let subtitle = format!("{} sn · {app_prefix}", settings.clip_duration_secs);
         overlay::show_clip_saved_overlay(active_output_idx, settings.overlay_corner, subtitle);
     }
+    let _ = app.emit(CLIP_SAVED_EVENT, &placeholder_payload);
 
-    // Step 3: Run concat on a background thread and emit `clip-saved` immediately after rename
-    // without blocking on thumbnail generation.
-    let ffmpeg_for_concat = ffmpeg_path.clone();
-    let clips_dir_for_concat = clips_dir.clone();
-    let (clip_item, output_path, pruned_count) = tokio::task::spawn_blocking(move || {
-        let res = (|| -> Result<(ClipItem, PathBuf, usize), String> {
-            std::fs::create_dir_all(&clips_dir_for_concat)
-                .map_err(|err| format!("Klip klasörü oluşturulamadı: {err}"))?;
-
-            let output_path = generate_unique_clip_path(&clips_dir_for_concat, &app_prefix);
-            let stream_infos = probe_segments_info(&ffmpeg_for_concat, &frozen_segments);
-            let dims: Vec<Option<(u32, u32)>> = stream_infos.iter().map(|i| i.dims).collect();
-            if let Some((target_w, target_h)) = detect_target_resolution(&dims) {
-                run_mixed_resolution_concat_ffmpeg(
-                    &ffmpeg_for_concat,
-                    &frozen_segments,
-                    &stream_infos,
-                    target_w,
-                    target_h,
-                    active_encoder,
-                    fps,
-                    quality_profile,
-                    &snap_dir,
-                    &output_path,
-                )?;
-            } else {
-                run_concat_ffmpeg(&ffmpeg_for_concat, &frozen_segments, &snap_dir, &output_path)?;
-            }
-
-            let item =
-                library::build_clip_item_fast(&ffmpeg_for_concat, &clips_dir_for_concat, &output_path)?;
-            let pruned = library::enforce_storage_limit(
-                &clips_dir_for_concat,
-                max_storage_gb,
-                Some(&output_path),
-            );
-            Ok((item, output_path, pruned))
-        })();
-        let _ = std::fs::remove_dir_all(&snap_dir);
-        res
-    })
-    .await
-    .map_err(|err| format!("Klip kayıt görevi hatası: {err}"))??;
-
-    let elapsed_ms = started.elapsed().as_millis() as u64;
-    let payload = build_clip_saved_payload(clip_item.clone(), segments_used, elapsed_ms, pruned_count);
-
-    // Emit immediately so the gallery prepends the new card without rescanning clips_dir.
-    let _ = app.emit(CLIP_SAVED_EVENT, &payload);
-    if pruned_count > 0 {
-        let _ = app.emit(CLIPS_CHANGED_EVENT, ());
-    }
-
-    // Step 4: Generate thumbnail asynchronously (`-ss 0.2 -frames:v 1 -q:v 4`) and patch only that card.
-    let app_for_thumb = app.clone();
-    let thumb_id = clip_item.id.clone();
-    let thumb_clip_path = clip_item.path.clone();
-    let thumb_duration = clip_item.duration_secs;
+    // Step 3: Perform duration-exact selection, concat, optional tail trim, and thumbnail asynchronously.
+    let app_bg = app.clone();
+    let placeholder_id = file_name;
     tauri::async_runtime::spawn(async move {
-        let maybe_thumb = tokio::task::spawn_blocking(move || {
-            library::ensure_thumbnail(&ffmpeg_path, &clips_dir, &output_path, thumb_duration, true)
-        })
-        .await
-        .ok()
-        .flatten();
+        let ffmpeg_for_concat = ffmpeg_path.clone();
+        let clips_dir_for_concat = clips_dir.clone();
+        let output_for_concat = output_path.clone();
 
-        if let Some(thumb_path) = maybe_thumb {
-            let _ = app_for_thumb.emit(
-                library::CLIP_THUMBNAIL_READY_EVENT,
-                library::ClipThumbnailReadyPayload {
-                    id: thumb_id,
-                    path: thumb_clip_path,
-                    thumbnail_path: thumb_path.to_string_lossy().into_owned(),
-                },
-            );
+        let result = tokio::task::spawn_blocking(move || -> Result<(ClipItem, usize, usize), String> {
+            let merged_tmp = output_for_concat.with_extension("merged.part.mp4");
+            let work = (|| -> Result<(ClipItem, usize, usize), String> {
+                let all_infos = probe_segments_info(&ffmpeg_for_concat, &frozen_segments);
+                let durations: Vec<f64> = all_infos.iter().map(|i| i.duration_secs).collect();
+                let picked_indices =
+                    select_segments_for_target_duration(&durations, target_duration_secs);
+
+                let picked_segments: Vec<PathBuf> = picked_indices
+                    .iter()
+                    .map(|&idx| frozen_segments[idx].clone())
+                    .collect();
+                let picked_infos: Vec<SegmentStreamInfo> =
+                    picked_indices.iter().map(|&idx| all_infos[idx]).collect();
+                let segs_used = picked_segments.len();
+
+                let dims: Vec<Option<(u32, u32)>> = picked_infos.iter().map(|i| i.dims).collect();
+                let mixed_target = detect_target_resolution(&dims);
+                if let Some((target_w, target_h)) = mixed_target {
+                    run_mixed_resolution_concat_ffmpeg(
+                        &ffmpeg_for_concat,
+                        &picked_segments,
+                        &picked_infos,
+                        target_w,
+                        target_h,
+                        active_encoder,
+                        fps,
+                        quality_profile,
+                        &snap_dir,
+                        &merged_tmp,
+                    )?;
+                } else {
+                    run_concat_ffmpeg(&ffmpeg_for_concat, &picked_segments, &snap_dir, &merged_tmp)?;
+                }
+
+                // Exact tail trim: if > clipDurationSecs + 0.35s, keep only [total - target, total].
+                let total_duration = library::probe_duration_secs(&ffmpeg_for_concat, &merged_tmp);
+                if let Some((start_secs, end_secs)) =
+                    compute_tail_trim_window(total_duration, target_duration_secs)
+                {
+                    let trim_res = mixed_target
+                        .or_else(|| picked_infos.last().and_then(|i| i.dims));
+                    trim_mp4_to_exact_tail(
+                        &ffmpeg_for_concat,
+                        &merged_tmp,
+                        &output_for_concat,
+                        start_secs,
+                        end_secs,
+                        trim_res,
+                        active_encoder,
+                        fps,
+                        quality_profile,
+                    )?;
+                    let _ = std::fs::remove_file(&merged_tmp);
+                } else {
+                    std::fs::rename(&merged_tmp, &output_for_concat).map_err(|err| {
+                        format!("Klip dosyası son konuma taşınamadı: {err}")
+                    })?;
+                }
+
+                let item = library::build_clip_item_fast(
+                    &ffmpeg_for_concat,
+                    &clips_dir_for_concat,
+                    &output_for_concat,
+                )?;
+                let pruned = library::enforce_storage_limit(
+                    &clips_dir_for_concat,
+                    max_storage_gb,
+                    Some(&output_for_concat),
+                );
+                Ok((item, segs_used, pruned))
+            })();
+            let _ = std::fs::remove_file(&merged_tmp);
+            let _ = std::fs::remove_dir_all(&snap_dir);
+            work
+        })
+        .await;
+
+        if let Some(st) = app_bg.try_state::<AppState>() {
+            st.is_saving_clip.store(false, Ordering::SeqCst);
+        }
+
+        match result {
+            Ok(Ok((clip_item, segs_used, pruned_count))) => {
+                let elapsed_ms = started.elapsed().as_millis() as u64;
+                let ready_payload =
+                    build_clip_saved_payload(clip_item.clone(), segs_used, elapsed_ms, pruned_count);
+                let _ = app_bg.emit(CLIP_READY_EVENT, &ready_payload);
+                if pruned_count > 0 {
+                    let _ = app_bg.emit(CLIPS_CHANGED_EVENT, ());
+                }
+
+                let body = format!(
+                    "{} ({:.0} sn) kaydedildi.",
+                    clip_item.file_name,
+                    clip_item.duration_secs.round()
+                );
+                let _ = app_bg
+                    .notification()
+                    .builder()
+                    .title("Clipper — Klip Kaydedildi")
+                    .body(body)
+                    .show();
+
+                let thumb_id = clip_item.id.clone();
+                let thumb_clip_path = clip_item.path.clone();
+                let thumb_duration = clip_item.duration_secs;
+                let maybe_thumb = tokio::task::spawn_blocking(move || {
+                    library::ensure_thumbnail(
+                        &ffmpeg_path,
+                        &clips_dir,
+                        &output_path,
+                        thumb_duration,
+                        true,
+                    )
+                })
+                .await
+                .ok()
+                .flatten();
+
+                if let Some(thumb_path) = maybe_thumb {
+                    let _ = app_bg.emit(
+                        library::CLIP_THUMBNAIL_READY_EVENT,
+                        library::ClipThumbnailReadyPayload {
+                            id: thumb_id,
+                            path: thumb_clip_path,
+                            thumbnail_path: thumb_path.to_string_lossy().into_owned(),
+                        },
+                    );
+                }
+            }
+            Ok(Err(err)) => {
+                let _ = app_bg.emit(
+                    CLIP_FAILED_EVENT,
+                    ClipFailedPayload {
+                        id: placeholder_id,
+                        error: err,
+                    },
+                );
+            }
+            Err(join_err) => {
+                let _ = app_bg.emit(
+                    CLIP_FAILED_EVENT,
+                    ClipFailedPayload {
+                        id: placeholder_id,
+                        error: format!("Klip kayıt görevi hatası: {join_err}"),
+                    },
+                );
+            }
         }
     });
 
-    let body = format!(
-        "{} ({:.0} sn) kaydedildi.",
-        clip_item.file_name,
-        clip_item.duration_secs.round()
-    );
-    let _ = app
-        .notification()
-        .builder()
-        .title("Clipper — Klip Kaydedildi")
-        .body(body)
-        .show();
-
-    Ok(payload)
+    Ok(placeholder_payload)
 }
 
 #[cfg(test)]
@@ -1031,9 +1315,11 @@ mod tests {
             height: Some(1440),
             fps: Some(60.0),
             created_at_unix_secs: 1_766_690_000,
+            is_processing: true,
         };
         let payload = build_clip_saved_payload(item, 30, 84, 0);
         assert_eq!(payload.clip.media_kind, library::MediaKind::Video);
+        assert!(payload.clip.is_processing);
         assert!(payload.clip.thumbnail_path.is_none());
         assert_eq!(payload.segments_used, 30);
         assert_eq!(payload.elapsed_ms, 84);
@@ -1041,7 +1327,113 @@ mod tests {
 
         let json = serde_json::to_value(&payload).unwrap();
         assert_eq!(json["clip"]["mediaKind"], "video");
+        assert_eq!(json["clip"]["isProcessing"], true);
         assert!(json["clip"]["thumbnailPath"].is_null());
         assert_eq!(json["elapsedMs"], 84);
+
+        // Ready transition clears isProcessing on the exact same ID.
+        let mut ready_item = payload.clip.clone();
+        ready_item.is_processing = false;
+        ready_item.size_bytes = 2_400_000;
+        let ready = build_clip_saved_payload(ready_item, 31, 412, 0);
+        assert_eq!(ready.clip.id, payload.clip.id);
+        assert!(!ready.clip.is_processing);
+    }
+
+    #[test]
+    fn selects_newest_to_oldest_segments_covering_target_duration_and_computes_tail_trim() {
+        // 36 segments of 1.0s each; target = 30.0 -> needs >= 31.0s -> picks last 31 in chronological order.
+        let durs_36 = vec![1.0; 36];
+        let picked = select_segments_for_target_duration(&durs_36, 30.0);
+        assert_eq!(picked.len(), 31);
+        assert_eq!(picked.first(), Some(&5));
+        assert_eq!(picked.last(), Some(&35));
+
+        // Shorter buffer takes all completed segments.
+        let durs_short = vec![0.95; 10];
+        let picked_short = select_segments_for_target_duration(&durs_short, 30.0);
+        assert_eq!(picked_short, (0..10).collect::<Vec<_>>());
+
+        // Variable segment lengths (e.g. 0.8s + 1.4s): accumulates real durations from newest.
+        let var_durs = vec![2.0, 2.0, 0.8, 1.4, 1.1];
+        let picked_var = select_segments_for_target_duration(&var_durs, 3.0);
+        // From newest: 1.1 + 1.4 + 0.8 = 3.3 (< 4.0) + 2.0 = 5.3 (>= 4.0) -> indices [1, 2, 3, 4]
+        assert_eq!(picked_var, vec![1, 2, 3, 4]);
+
+        // Tail trim window only triggers when excess > 0.35s.
+        assert_eq!(compute_tail_trim_window(30.30, 30.0), None);
+        let win = compute_tail_trim_window(31.80, 30.0).expect("should trim excess head");
+        assert!((win.0 - 1.80).abs() < 1e-6);
+        assert!((win.1 - 31.80).abs() < 1e-6);
+    }
+
+    #[test]
+    fn trims_merged_mp4_to_exact_tail_window_using_sidecar_ffmpeg() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("clipper_tail_trim_test_{nonce}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ffmpeg_path = crate::ffmpeg::verify_ffmpeg()
+            .binary_path()
+            .expect("sidecar FFmpeg required");
+
+        let src = dir.join("merged.mp4");
+        let dst = dir.join("exact.mp4");
+        let status = Command::new(&ffmpeg_path)
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=purple:s=320x180:r=30:d=4.5",
+                "-f",
+                "lavfi",
+                "-i",
+                "anullsrc=r=48000:cl=stereo",
+                "-t",
+                "4.5",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+            ])
+            .arg(&src)
+            .status()
+            .unwrap();
+        assert!(status.success());
+
+        let (start, end) = compute_tail_trim_window(4.5, 3.0).unwrap();
+        let enc = crate::encoder::detect_best_encoder(&ffmpeg_path)
+            .active_kind()
+            .unwrap_or(EncoderKind::Libx264);
+        trim_mp4_to_exact_tail(
+            &ffmpeg_path,
+            &src,
+            &dst,
+            start,
+            end,
+            Some((320, 180)),
+            enc,
+            30,
+            QualityProfile::High,
+        )
+        .unwrap();
+
+        let trimmed_dur = library::probe_duration_secs(&ffmpeg_path, &dst);
+        assert!(
+            (trimmed_dur - 3.0).abs() < 0.25,
+            "expected ~3.0s, got {trimmed_dur}s"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -50,9 +50,13 @@ export function EditorPage({
 
   const [releaseVideoForOverwrite, setReleaseVideoForOverwrite] = useState(false);
 
-  const videoClips = clips.filter((item) => item.mediaKind !== "screenshot");
+  const videoClips = clips.filter(
+    (item) => item.mediaKind !== "screenshot" && !item.isProcessing,
+  );
   const clip =
-    (selectedClip && selectedClip.mediaKind !== "screenshot" ? selectedClip : null) ??
+    (selectedClip && selectedClip.mediaKind !== "screenshot" && !selectedClip.isProcessing
+      ? selectedClip
+      : null) ??
     videoClips[0] ??
     null;
 

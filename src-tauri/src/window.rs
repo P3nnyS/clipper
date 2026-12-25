@@ -1,6 +1,7 @@
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::hotkey;
+use crate::library::CLIPS_CHANGED_EVENT;
 use crate::power;
 use crate::recorder::RecorderManager;
 use crate::state::{AppState, APP_STATE_CHANGED_EVENT};
@@ -20,6 +21,8 @@ pub fn show_main_window(app: &AppHandle) {
             let _ = app.emit(APP_STATE_CHANGED_EVENT, snapshot);
         }
     }
+    // Re-sync gallery after WebView2 Resume in case clip events occurred while suspended.
+    let _ = app.emit(CLIPS_CHANGED_EVENT, ());
 }
 
 /// Hides the window into the system tray, suspends WebView2, and enables Windows Efficiency Mode.

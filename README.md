@@ -4,10 +4,11 @@
 
 ---
 
-## Öne Çıkan Özellikler (v0.2.3)
+## Öne Çıkan Özellikler (v0.2.4)
 
 - **Her Yerde Klip Alma:** Tam ekran oyunlar, kenarlıksız pencereler ve masaüstünde arka planda kesintisiz çalışır.
-- **Anında Galeri Güncellemesi & Asenkron Küçük Resimler:** Yeni klip `.part.mp4`'ten atomik olarak taşındığı anda `clip-saved` olayıyla klasör baştan taranmadan galerinin en üstüne eklenir; küçük resim (`.thumbs/*.jpg`, `-ss 0.2 -frames:v 1 -q:v 4`) arka planda üretilip `clip-thumbnail-ready` olayıyla yalnızca ilgili kart güncellenir. Mevcut kliplerin meta verileri ve küçük resimleri önbellekten okunur.
+- **Tam Süreli Kayıt Garantisi ve Güvenlik Paylı Tampon:** FFmpeg segmentleri sabit 1.0 sn anahtar kare zorlamasıyla (`-force_key_frames "expr:gte(t,n_forced*1)"` + NVENC `-forced-idr 1`) kesilir ve tamponda `clipDurationSecs + 6` sn güvenlik payı tutulur. Klip alınırken en yeniden en eskiye gerçek segment süreleri toplanır (`>= clipDurationSecs + 1.0 sn`); çıktı `clipDurationSecs + 0.35 sn` üzerindeyse başından kırpılarak tam son `[toplam_süre - clipDurationSecs, toplam_süre]` aralığı korunur.
+- **Anında Galeri Güncellemesi (`isProcessing`) & Asenkron Küçük Resimler:** Snapshot alındığı milisaniyede `clip-saved` olayıyla `isProcessing: true` kartı klasör taranmadan galerinin en üstüne eklenir; birleştirme bitince aynı ID `clip-ready` ile güncellenir, küçük resim (`.thumbs/*.jpg`, `-ss 0.2 -frames:v 1 -q:v 4`) hazır olunca `clip-thumbnail-ready` ile yalnızca o kart yenilenir. Tepsiden WebView2 `Resume` ile uyanıldığında da galeri otomatik senkronize edilir.
 - **Tek Tuşla Aktif Monitör Ekran Görüntüsü (`Ctrl+Shift+F11`):** FFmpeg başlatmadan doğrudan Win32 GDI `BitBlt` (`SRCCOPY`, `CAPTUREBLT` olmadan) ile aktif monitörü yakalayıp `{Uygulama}_{YYYY-MM-DD}_{HH-MM-SS}.png` olarak kaydeder; onay sesi ve `WDA_EXCLUDEFROMCAPTURE` korumalı `"Ekran Görüntüsü Alındı"` rozetini tetikler ve galeride tam ekran önizleme, silme ve klasörde gösterme desteği sunar.
 - **Çoklu Monitör (`ddagrab` DXGI) ve Kesintisiz `auto_focus`:** Bağlı tüm monitörleri DXGI `output_idx` sırasıyla (ad, çözünürlük, Hz, birincil ekran) listeler. Sabit monitör seçebilir veya fare tıklamasıyla **200 ms** / Alt+Tab ile **350 ms** içinde (**600 ms** soğuma süreli) ön plandaki pencereyi takip eden `auto_focus` modunu kullanabilirsiniz. Monitör geçişlerinde `temp_buffer` sıfırlanmaz; yeni FFmpeg süreci `-segment_start_number` ile mevcut kuyruğun ucuna eklenir. Seçili monitör çıkarılırsa çökmeden otomatik birincil monitöre (`output_idx=0`) döner.
 - **Karışık Çözünürlüklü Klip Koruması:** Snapshot içindeki tüm segmentler aynı çözünürlükteyse kayıpsız `-c copy` yolu korunur. Birden fazla çözünürlük (ör. `2560x1440` ve `1920x1080`) tespit edilirse en yeni segmentin çözünürlüğü hedef alınıp aktif GPU kodlayıcısıyla (`scale`/`pad`/`setsar=1`) sorunsuz birleştirilir.
@@ -41,10 +42,10 @@
 
 ---
 
-## Kurulum ve Dağıtım (v0.2.3)
+## Kurulum ve Dağıtım (v0.2.4)
 
-1. **Kurulum paketi:** `Clipper_0.2.3_x64-setup.exe` (NSIS, Türkçe/İngilizce dil seçimi, `currentUser`, masaüstü ve Başlat Menüsü kısayolu, gömülü `ffmpeg.exe`).
-2. **Taşınabilir paket:** `Clipper_0.2.3_x64-portable.zip` (kurulumsuz `clipper.exe` + `ffmpeg.exe` aynı klasörde).
+1. **Kurulum paketi:** `Clipper_0.2.4_x64-setup.exe` (NSIS, Türkçe/İngilizce dil seçimi, `currentUser`, masaüstü ve Başlat Menüsü kısayolu, gömülü `ffmpeg.exe`).
+2. **Taşınabilir paket:** `Clipper_0.2.4_x64-portable.zip` (kurulumsuz `clipper.exe` + `ffmpeg.exe` aynı klasörde).
 
 ---
 
