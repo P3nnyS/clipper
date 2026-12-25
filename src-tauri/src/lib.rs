@@ -43,7 +43,7 @@ fn bootstrap_capture_engine(app: tauri::AppHandle) {
             Some(path) => tokio::task::spawn_blocking(move || encoder::detect_best_encoder(&path))
                 .await
                 .unwrap_or_else(|err| EncoderReport::unavailable(err.to_string())),
-            None => EncoderReport::unavailable("FFmpeg sidecar bulunamadı.".to_string()),
+            None => EncoderReport::unavailable("FFmpeg sidecar not found.".to_string()),
         };
 
         let can_record = report.active.is_some();

@@ -135,10 +135,10 @@ fn read_ffmpeg_version(binary: &Path) -> Result<String, String> {
 
     let output = cmd
         .output()
-        .map_err(|err| format!("FFmpeg çalıştırılamadı: {err}"))?;
+        .map_err(|err| format!("Failed to run FFmpeg: {err}"))?;
 
     if !output.status.success() {
-        return Err(format!("FFmpeg çıkış kodu: {}", output.status));
+        return Err(format!("FFmpeg exit code: {}", output.status));
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -165,7 +165,7 @@ pub fn verify_ffmpeg() -> FfmpegStatus {
                 version,
             },
             Err(reason) => FfmpegStatus::Missing {
-                reason: format!("Gömülü sidecar doğrulanamadı: {reason}"),
+                reason: format!("Failed to verify bundled sidecar: {reason}"),
             },
         };
     }
@@ -177,13 +177,13 @@ pub fn verify_ffmpeg() -> FfmpegStatus {
                 version,
             },
             Err(reason) => FfmpegStatus::Missing {
-                reason: format!("Sistem FFmpeg doğrulanamadı: {reason}"),
+                reason: format!("Failed to verify system FFmpeg: {reason}"),
             },
         };
     }
 
     FfmpegStatus::Missing {
-        reason: "src-tauri/binaries/ffmpeg-x86_64-pc-windows-msvc.exe bulunamadı.".to_string(),
+        reason: "src-tauri/binaries/ffmpeg-x86_64-pc-windows-msvc.exe not found.".to_string(),
     }
 }
 

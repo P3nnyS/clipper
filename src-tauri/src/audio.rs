@@ -137,7 +137,7 @@ mod imp {
 
     unsafe fn parse_mix_format(ptr: *mut WAVEFORMATEX) -> Result<RawMixFormat, String> {
         if ptr.is_null() {
-            return Err("WASAPI mix format boş döndü.".to_string());
+            return Err("WASAPI mix format returned null.".to_string());
         }
         let wf = &*ptr;
         let channels = wf.nChannels.max(1);
@@ -176,26 +176,26 @@ mod imp {
     unsafe fn open_default_client(loopback: bool) -> Result<(IAudioClient, RawMixFormat), String> {
         let enumerator: IMMDeviceEnumerator =
             CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
-                .map_err(|err| format!("MMDeviceEnumerator oluşturulamadı: {err}"))?;
+                .map_err(|err| format!("Failed to create MMDeviceEnumerator: {err}"))?;
 
         let data_flow = if loopback { eRender } else { eCapture };
         let device = enumerator
             .GetDefaultAudioEndpoint(data_flow, eConsole)
             .map_err(|err| {
                 if loopback {
-                    format!("Varsayılan sistem ses çıkışı bulunamadı: {err}")
+                    format!("Default system audio output not found: {err}")
                 } else {
-                    format!("Varsayılan mikrofon bulunamadı: {err}")
+                    format!("Default microphone not found: {err}")
                 }
             })?;
 
         let client: IAudioClient = device
             .Activate(CLSCTX_ALL, None)
-            .map_err(|err| format!("IAudioClient aktifleştirilemedi: {err}"))?;
+            .map_err(|err| format!("Failed to activate IAudioClient: {err}"))?;
 
         let format_ptr = client
             .GetMixFormat()
-            .map_err(|err| format!("WASAPI GetMixFormat hatası: {err}"))?;
+            .map_err(|err| format!("WASAPI GetMixFormat error: {err}"))?;
         let raw_fmt = parse_mix_format(format_ptr)?;
 
         let stream_flags = if loopback {
@@ -213,7 +213,7 @@ mod imp {
                 raw_fmt.ptr,
                 None,
             )
-            .map_err(|err| format!("WASAPI Initialize hatası: {err}"))?;
+            .map_err(|err| format!("WASAPI Initialize error: {err}"))?;
 
         Ok((client, raw_fmt))
     }
@@ -293,14 +293,14 @@ mod imp {
     pub fn start_bridge(loopback: bool, stop_flag: Arc<AtomicBool>) -> Result<AudioBridge, String> {
         let format = probe_endpoint_format(loopback)?;
         let listener = TcpListener::bind("127.0.0.1:0")
-            .map_err(|err| format!("Ses loopback soketi açılamadı: {err}"))?;
+            .map_err(|err| format!("Failed to open audio loopback socket: {err}"))?;
         let port = listener
             .local_addr()
-            .map_err(|err| format!("Soket portu okunamadı: {err}"))?
+            .map_err(|err| format!("Failed to read socket port: {err}"))?
             .port();
         listener
             .set_nonblocking(true)
-            .map_err(|err| format!("Soket nonblocking ayarlanamadı: {err}"))?;
+            .map_err(|err| format!("Failed to set socket nonblocking: {err}"))?;
 
         let thread_stop = Arc::clone(&stop_flag);
         let thread_name = if loopback {
@@ -438,7 +438,7 @@ mod imp {
 
                 let _ = unsafe { client.Stop() };
             })
-            .map_err(|err| format!("Ses yakalama iş parçacığı başlatılamadı: {err}"))?;
+            .map_err(|err| format!("Failed to start audio capture thread: {err}"))?;
 
         Ok(AudioBridge {
             url: format!("tcp://127.0.0.1:{port}"),
@@ -458,7 +458,7 @@ mod imp {
     }
 
     pub fn start_bridge(_loopback: bool, _stop_flag: Arc<AtomicBool>) -> Result<AudioBridge, String> {
-        Err("WASAPI yalnızca Windows platformunda desteklenir.".to_string())
+        Err("WASAPI is only supported on Windows.".to_string())
     }
 }
 

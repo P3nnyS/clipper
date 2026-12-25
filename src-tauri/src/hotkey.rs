@@ -31,10 +31,10 @@ impl Default for HotkeyManager {
 pub fn parse_hotkey(spec: &str) -> Result<Shortcut, String> {
     let normalized = spec.trim();
     if normalized.is_empty() {
-        return Err("Kısayol boş olamaz.".to_string());
+        return Err("Hotkey cannot be empty.".to_string());
     }
     Shortcut::from_str(normalized)
-        .map_err(|err| format!("Geçersiz kısayol kombinasyonu ('{normalized}'): {err}"))
+        .map_err(|err| format!("Invalid hotkey combination ('{normalized}'): {err}"))
 }
 
 fn replace_shortcut(
@@ -49,7 +49,7 @@ fn replace_shortcut(
         if let Ok(other_sc) = parse_hotkey(other) {
             if other_sc == new_shortcut {
                 return Err(format!(
-                    "'{new_hotkey}' kısayolu zaten diğer eylem için kullanılıyor."
+                    "'{new_hotkey}' is already used by the other action."
                 ));
             }
         }
@@ -79,7 +79,7 @@ fn replace_shortcut(
                 }
             }
             Err(format!(
-                "'{new_hotkey}' kısayolu kaydedilemedi (başka bir uygulama kullanıyor olabilir): {err}"
+                "Failed to register '{new_hotkey}' (it may be in use by another app): {err}"
             ))
         }
     }
@@ -91,7 +91,7 @@ pub fn apply_hotkey(app: &AppHandle, new_hotkey: &str) -> Result<String, String>
     let mut guard = manager
         .inner
         .lock()
-        .map_err(|_| "Kısayol durumu kilitlenemedi.".to_string())?;
+        .map_err(|_| "Failed to lock hotkey state.".to_string())?;
     let other = guard.screenshot_shortcut.clone();
     replace_shortcut(app, &mut guard.clip_shortcut, &other, new_hotkey)
 }
@@ -102,7 +102,7 @@ pub fn apply_screenshot_hotkey(app: &AppHandle, new_hotkey: &str) -> Result<Stri
     let mut guard = manager
         .inner
         .lock()
-        .map_err(|_| "Kısayol durumu kilitlenemedi.".to_string())?;
+        .map_err(|_| "Failed to lock hotkey state.".to_string())?;
     let other = guard.clip_shortcut.clone();
     replace_shortcut(app, &mut guard.screenshot_shortcut, &other, new_hotkey)
 }
@@ -157,7 +157,7 @@ pub fn resume_hotkey(app: &AppHandle) -> Result<(), String> {
         let guard = manager
             .inner
             .lock()
-            .map_err(|_| "Kısayol durumu kilitlenemedi.".to_string())?;
+            .map_err(|_| "Failed to lock hotkey state.".to_string())?;
         (guard.clip_shortcut.clone(), guard.screenshot_shortcut.clone())
     };
     let mut first_err: Option<String> = None;
@@ -166,7 +166,7 @@ pub fn resume_hotkey(app: &AppHandle) -> Result<(), String> {
         if !app.global_shortcut().is_registered(shortcut) {
             if let Err(err) = app.global_shortcut().register(shortcut) {
                 if first_err.is_none() {
-                    first_err = Some(format!("Kısayol yeniden etkinleştirilemedi ({spec}): {err}"));
+                    first_err = Some(format!("Failed to re-enable hotkey ({spec}): {err}"));
                 }
             }
         }

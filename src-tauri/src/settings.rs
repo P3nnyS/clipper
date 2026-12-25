@@ -223,18 +223,18 @@ pub fn load_settings(path: &Path, fallback_clips_dir: &Path) -> AppSettings {
 pub fn save_settings(path: &Path, settings: &AppSettings) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
-            .map_err(|err| format!("Ayar klasörü oluşturulamadı: {err}"))?;
+            .map_err(|err| format!("Failed to create settings folder: {err}"))?;
     }
     let json = serde_json::to_string_pretty(settings)
-        .map_err(|err| format!("Ayarlar serileştirilemedi: {err}"))?;
+        .map_err(|err| format!("Failed to serialize settings: {err}"))?;
 
     let tmp_path = path.with_extension("json.tmp");
     std::fs::write(&tmp_path, json)
-        .map_err(|err| format!("Geçici ayar dosyası yazılamadı: {err}"))?;
+        .map_err(|err| format!("Failed to write temporary settings file: {err}"))?;
 
     if let Err(err) = std::fs::rename(&tmp_path, path) {
         let _ = std::fs::remove_file(&tmp_path);
-        return Err(format!("settings.json güncellenemedi: {err}"));
+        return Err(format!("Failed to update settings.json: {err}"));
     }
 
     Ok(())

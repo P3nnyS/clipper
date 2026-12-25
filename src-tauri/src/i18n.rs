@@ -19,6 +19,17 @@ pub struct LocaleStrings {
     pub screenshot_saved_title: &'static str,
     pub toast_clip_title: &'static str,
     pub preview_label: &'static str,
+    pub display_fmt: &'static str,
+    pub audio_system_and_mic: &'static str,
+    pub audio_system_only: &'static str,
+    pub audio_mic_only: &'static str,
+    pub audio_muted: &'static str,
+    pub audio_preparing: &'static str,
+    pub backend_fallback: &'static str,
+    pub monitor_disconnected_fmt: &'static str,
+    pub pick_clips_folder_title: &'static str,
+    pub pick_sound_title: &'static str,
+    pub wav_filter_label: &'static str,
 }
 
 pub fn normalize_language(code: &str) -> &'static str {
@@ -45,6 +56,17 @@ pub fn strings(code: &str) -> LocaleStrings {
             screenshot_saved_title: "Captura guardada",
             toast_clip_title: "Clipper — Clip guardado",
             preview_label: "Vista previa",
+            display_fmt: "Pantalla {index}",
+            audio_system_and_mic: "Sistema + Micrófono (WASAPI)",
+            audio_system_only: "Audio del sistema (WASAPI)",
+            audio_mic_only: "Micrófono (WASAPI)",
+            audio_muted: "Silenciado",
+            audio_preparing: "Preparando…",
+            backend_fallback: "gdigrab (Alternativo)",
+            monitor_disconnected_fmt: "El monitor seleccionado (output_idx={output}) se desconectó; cambio automático al monitor principal (output_idx={fallback}).",
+            pick_clips_folder_title: "Elegir carpeta de clips",
+            pick_sound_title: "Elegir sonido de confirmación (.wav)",
+            wav_filter_label: "Archivo de audio WAV",
         },
         "pt-BR" => LocaleStrings {
             open_ui: "Abrir Clipper",
@@ -59,6 +81,17 @@ pub fn strings(code: &str) -> LocaleStrings {
             screenshot_saved_title: "Captura salva",
             toast_clip_title: "Clipper — Clipe salvo",
             preview_label: "Prévia",
+            display_fmt: "Tela {index}",
+            audio_system_and_mic: "Sistema + Microfone (WASAPI)",
+            audio_system_only: "Áudio do sistema (WASAPI)",
+            audio_mic_only: "Microfone (WASAPI)",
+            audio_muted: "Silenciado",
+            audio_preparing: "Preparando…",
+            backend_fallback: "gdigrab (Alternativo)",
+            monitor_disconnected_fmt: "O monitor selecionado (output_idx={output}) foi desconectado; alternado automaticamente para o monitor principal (output_idx={fallback}).",
+            pick_clips_folder_title: "Escolher pasta de clipes",
+            pick_sound_title: "Escolher som de confirmação (.wav)",
+            wav_filter_label: "Arquivo de áudio WAV",
         },
         "de" => LocaleStrings {
             open_ui: "Clipper öffnen",
@@ -73,6 +106,17 @@ pub fn strings(code: &str) -> LocaleStrings {
             screenshot_saved_title: "Screenshot gespeichert",
             toast_clip_title: "Clipper — Clip gespeichert",
             preview_label: "Vorschau",
+            display_fmt: "Bildschirm {index}",
+            audio_system_and_mic: "System + Mikrofon (WASAPI)",
+            audio_system_only: "Systemaudio (WASAPI)",
+            audio_mic_only: "Mikrofon (WASAPI)",
+            audio_muted: "Stummgeschaltet",
+            audio_preparing: "Wird vorbereitet…",
+            backend_fallback: "gdigrab (Ausweichmodus)",
+            monitor_disconnected_fmt: "Ausgewählter Monitor (output_idx={output}) getrennt; automatisch zum Hauptmonitor (output_idx={fallback}) gewechselt.",
+            pick_clips_folder_title: "Clip-Ordner auswählen",
+            pick_sound_title: "Bestätigungston auswählen (.wav)",
+            wav_filter_label: "WAV-Audiodatei",
         },
         "ko" => LocaleStrings {
             open_ui: "Clipper 열기",
@@ -87,6 +131,17 @@ pub fn strings(code: &str) -> LocaleStrings {
             screenshot_saved_title: "스크린샷 저장됨",
             toast_clip_title: "Clipper — 클립 저장됨",
             preview_label: "미리보기",
+            display_fmt: "디스플레이 {index}",
+            audio_system_and_mic: "시스템 + 마이크 (WASAPI)",
+            audio_system_only: "시스템 오디오 (WASAPI)",
+            audio_mic_only: "마이크 (WASAPI)",
+            audio_muted: "음소거됨",
+            audio_preparing: "준비 중…",
+            backend_fallback: "gdigrab (대체)",
+            monitor_disconnected_fmt: "선택한 모니터(output_idx={output}) 연결이 해제되어 기본 모니터(output_idx={fallback})(으)로 자동 전환되었습니다.",
+            pick_clips_folder_title: "클립 폴더 선택",
+            pick_sound_title: "확인 소리 선택 (.wav)",
+            wav_filter_label: "WAV 오디오 파일",
         },
         "ar" => LocaleStrings {
             open_ui: "فتح Clipper",
@@ -101,6 +156,17 @@ pub fn strings(code: &str) -> LocaleStrings {
             screenshot_saved_title: "تم حفظ اللقطة",
             toast_clip_title: "Clipper — تم حفظ المقطع",
             preview_label: "معاينة",
+            display_fmt: "الشاشة {index}",
+            audio_system_and_mic: "النظام + الميكروفون (WASAPI)",
+            audio_system_only: "صوت النظام (WASAPI)",
+            audio_mic_only: "الميكروفون (WASAPI)",
+            audio_muted: "مكتوم",
+            audio_preparing: "جارٍ التحضير…",
+            backend_fallback: "gdigrab (احتياطي)",
+            monitor_disconnected_fmt: "تم فصل الشاشة المحددة (output_idx={output})؛ تم التبديل تلقائيًا إلى الشاشة الأساسية (output_idx={fallback}).",
+            pick_clips_folder_title: "اختر مجلد المقاطع",
+            pick_sound_title: "اختر صوت التأكيد (.wav)",
+            wav_filter_label: "ملف صوت WAV",
         },
         "fr" => LocaleStrings {
             open_ui: "Ouvrir Clipper",
@@ -115,6 +181,17 @@ pub fn strings(code: &str) -> LocaleStrings {
             screenshot_saved_title: "Capture enregistrée",
             toast_clip_title: "Clipper — Clip enregistré",
             preview_label: "Aperçu",
+            display_fmt: "Écran {index}",
+            audio_system_and_mic: "Système + Microphone (WASAPI)",
+            audio_system_only: "Audio système (WASAPI)",
+            audio_mic_only: "Microphone (WASAPI)",
+            audio_muted: "Muet",
+            audio_preparing: "Préparation…",
+            backend_fallback: "gdigrab (Secours)",
+            monitor_disconnected_fmt: "L’écran sélectionné (output_idx={output}) a été déconnecté ; bascule automatique vers l’écran principal (output_idx={fallback}).",
+            pick_clips_folder_title: "Choisir le dossier des clips",
+            pick_sound_title: "Choisir le son de confirmation (.wav)",
+            wav_filter_label: "Fichier audio WAV",
         },
         "id" => LocaleStrings {
             open_ui: "Buka Clipper",
@@ -129,6 +206,17 @@ pub fn strings(code: &str) -> LocaleStrings {
             screenshot_saved_title: "Screenshot disimpan",
             toast_clip_title: "Clipper — Klip disimpan",
             preview_label: "Pratinjau",
+            display_fmt: "Layar {index}",
+            audio_system_and_mic: "Sistem + Mikrofon (WASAPI)",
+            audio_system_only: "Audio Sistem (WASAPI)",
+            audio_mic_only: "Mikrofon (WASAPI)",
+            audio_muted: "Dibisukan",
+            audio_preparing: "Menyiapkan…",
+            backend_fallback: "gdigrab (Cadangan)",
+            monitor_disconnected_fmt: "Monitor terpilih (output_idx={output}) terputus; beralih otomatis ke monitor utama (output_idx={fallback}).",
+            pick_clips_folder_title: "Pilih folder klip",
+            pick_sound_title: "Pilih suara konfirmasi (.wav)",
+            wav_filter_label: "Berkas audio WAV",
         },
         "pl" => LocaleStrings {
             open_ui: "Otwórz Clipper",
@@ -143,6 +231,17 @@ pub fn strings(code: &str) -> LocaleStrings {
             screenshot_saved_title: "Zrzut zapisany",
             toast_clip_title: "Clipper — Klip zapisany",
             preview_label: "Podgląd",
+            display_fmt: "Ekran {index}",
+            audio_system_and_mic: "System + Mikrofon (WASAPI)",
+            audio_system_only: "Dźwięk systemu (WASAPI)",
+            audio_mic_only: "Mikrofon (WASAPI)",
+            audio_muted: "Wyciszono",
+            audio_preparing: "Przygotowywanie…",
+            backend_fallback: "gdigrab (Zapasowy)",
+            monitor_disconnected_fmt: "Wybrany monitor (output_idx={output}) został odłączony; automatycznie przełączono na monitor główny (output_idx={fallback}).",
+            pick_clips_folder_title: "Wybierz folder klipów",
+            pick_sound_title: "Wybierz dźwięk potwierdzenia (.wav)",
+            wav_filter_label: "Plik audio WAV",
         },
         "tl" => LocaleStrings {
             open_ui: "Buksan ang Clipper",
@@ -157,6 +256,17 @@ pub fn strings(code: &str) -> LocaleStrings {
             screenshot_saved_title: "Na-save ang screenshot",
             toast_clip_title: "Clipper — Na-save ang clip",
             preview_label: "Preview",
+            display_fmt: "Display {index}",
+            audio_system_and_mic: "System + Mikropono (WASAPI)",
+            audio_system_only: "Audio ng System (WASAPI)",
+            audio_mic_only: "Mikropono (WASAPI)",
+            audio_muted: "Naka-mute",
+            audio_preparing: "Inihahanda…",
+            backend_fallback: "gdigrab (Fallback)",
+            monitor_disconnected_fmt: "Nadiskonekta ang napiling monitor (output_idx={output}); awtomatikong lumipat sa pangunahing monitor (output_idx={fallback}).",
+            pick_clips_folder_title: "Piliin ang folder ng clips",
+            pick_sound_title: "Piliin ang tunog ng kumpirmasyon (.wav)",
+            wav_filter_label: "WAV audio file",
         },
         "th" => LocaleStrings {
             open_ui: "เปิด Clipper",
@@ -171,6 +281,17 @@ pub fn strings(code: &str) -> LocaleStrings {
             screenshot_saved_title: "บันทึกภาพแล้ว",
             toast_clip_title: "Clipper — บันทึกคลิปแล้ว",
             preview_label: "ตัวอย่าง",
+            display_fmt: "จอแสดงผล {index}",
+            audio_system_and_mic: "ระบบ + ไมโครโฟน (WASAPI)",
+            audio_system_only: "เสียงระบบ (WASAPI)",
+            audio_mic_only: "ไมโครโฟน (WASAPI)",
+            audio_muted: "ปิดเสียง",
+            audio_preparing: "กำลังเตรียม…",
+            backend_fallback: "gdigrab (สำรอง)",
+            monitor_disconnected_fmt: "จอภาพที่เลือก (output_idx={output}) ถูกตัดการเชื่อมต่อ ระบบสลับไปยังจอภาพหลัก (output_idx={fallback}) โดยอัตโนมัติ",
+            pick_clips_folder_title: "เลือกโฟลเดอร์คลิป",
+            pick_sound_title: "เลือกเสียงยืนยัน (.wav)",
+            wav_filter_label: "ไฟล์เสียง WAV",
         },
         "tr" => LocaleStrings {
             open_ui: "Arayüzü Aç",
@@ -185,6 +306,17 @@ pub fn strings(code: &str) -> LocaleStrings {
             screenshot_saved_title: "Ekran Görüntüsü Alındı",
             toast_clip_title: "Clipper — Klip Kaydedildi",
             preview_label: "Önizleme",
+            display_fmt: "Ekran {index}",
+            audio_system_and_mic: "Sistem + Mikrofon (WASAPI)",
+            audio_system_only: "Sistem Sesi (WASAPI)",
+            audio_mic_only: "Mikrofon (WASAPI)",
+            audio_muted: "Sessiz",
+            audio_preparing: "Hazırlanıyor…",
+            backend_fallback: "gdigrab (Yedek)",
+            monitor_disconnected_fmt: "Seçili monitör (output_idx={output}) bağlantısı kesildi; otomatik olarak birincil monitöre (output_idx={fallback}) geçildi.",
+            pick_clips_folder_title: "Klip Kayıt Klasörünü Seç",
+            pick_sound_title: "Klip Onay Sesini Seç (.wav)",
+            wav_filter_label: "WAV Ses Dosyası",
         },
         "zh-CN" => LocaleStrings {
             open_ui: "打开 Clipper",
@@ -199,6 +331,17 @@ pub fn strings(code: &str) -> LocaleStrings {
             screenshot_saved_title: "截图已保存",
             toast_clip_title: "Clipper — 剪辑已保存",
             preview_label: "预览",
+            display_fmt: "显示器 {index}",
+            audio_system_and_mic: "系统 + 麦克风 (WASAPI)",
+            audio_system_only: "系统音频 (WASAPI)",
+            audio_mic_only: "麦克风 (WASAPI)",
+            audio_muted: "已静音",
+            audio_preparing: "准备中…",
+            backend_fallback: "gdigrab (备用)",
+            monitor_disconnected_fmt: "所选显示器 (output_idx={output}) 已断开；已自动切换至主显示器 (output_idx={fallback})。",
+            pick_clips_folder_title: "选择剪辑文件夹",
+            pick_sound_title: "选择确认音效 (.wav)",
+            wav_filter_label: "WAV 音频文件",
         },
         "zh-TW" => LocaleStrings {
             open_ui: "開啟 Clipper",
@@ -213,6 +356,17 @@ pub fn strings(code: &str) -> LocaleStrings {
             screenshot_saved_title: "截圖已儲存",
             toast_clip_title: "Clipper — 剪輯已儲存",
             preview_label: "預覽",
+            display_fmt: "顯示器 {index}",
+            audio_system_and_mic: "系統 + 麥克風 (WASAPI)",
+            audio_system_only: "系統音訊 (WASAPI)",
+            audio_mic_only: "麥克風 (WASAPI)",
+            audio_muted: "已靜音",
+            audio_preparing: "準備中…",
+            backend_fallback: "gdigrab (備用)",
+            monitor_disconnected_fmt: "所選顯示器 (output_idx={output}) 已中斷連線；已自動切換至主顯示器 (output_idx={fallback})。",
+            pick_clips_folder_title: "選擇剪輯資料夾",
+            pick_sound_title: "選擇確認音效 (.wav)",
+            wav_filter_label: "WAV 音訊檔案",
         },
         "it" => LocaleStrings {
             open_ui: "Apri Clipper",
@@ -227,6 +381,17 @@ pub fn strings(code: &str) -> LocaleStrings {
             screenshot_saved_title: "Screenshot salvato",
             toast_clip_title: "Clipper — Clip salvata",
             preview_label: "Anteprima",
+            display_fmt: "Schermo {index}",
+            audio_system_and_mic: "Sistema + Microfono (WASAPI)",
+            audio_system_only: "Audio di sistema (WASAPI)",
+            audio_mic_only: "Microfono (WASAPI)",
+            audio_muted: "Disattivato",
+            audio_preparing: "Preparazione…",
+            backend_fallback: "gdigrab (Alternativo)",
+            monitor_disconnected_fmt: "Monitor selezionato (output_idx={output}) disconnesso; passaggio automatico al monitor principale (output_idx={fallback}).",
+            pick_clips_folder_title: "Scegli cartella delle clip",
+            pick_sound_title: "Scegli suono di conferma (.wav)",
+            wav_filter_label: "File audio WAV",
         },
         "ru" => LocaleStrings {
             open_ui: "Открыть Clipper",
@@ -241,6 +406,17 @@ pub fn strings(code: &str) -> LocaleStrings {
             screenshot_saved_title: "Скриншот сохранён",
             toast_clip_title: "Clipper — Клип сохранён",
             preview_label: "Предпросмотр",
+            display_fmt: "Экран {index}",
+            audio_system_and_mic: "Система + Микрофон (WASAPI)",
+            audio_system_only: "Звук системы (WASAPI)",
+            audio_mic_only: "Микрофон (WASAPI)",
+            audio_muted: "Без звука",
+            audio_preparing: "Подготовка…",
+            backend_fallback: "gdigrab (Резервный)",
+            monitor_disconnected_fmt: "Выбранный монитор (output_idx={output}) отключён; выполнено автоматическое переключение на основной монитор (output_idx={fallback}).",
+            pick_clips_folder_title: "Выберите папку для клипов",
+            pick_sound_title: "Выберите звук подтверждения (.wav)",
+            wav_filter_label: "Аудиофайл WAV",
         },
         "ja" => LocaleStrings {
             open_ui: "Clipper を開く",
@@ -255,6 +431,17 @@ pub fn strings(code: &str) -> LocaleStrings {
             screenshot_saved_title: "スクショ保存完了",
             toast_clip_title: "Clipper — クリップ保存完了",
             preview_label: "プレビュー",
+            display_fmt: "ディスプレイ {index}",
+            audio_system_and_mic: "システム + マイク (WASAPI)",
+            audio_system_only: "システム音声 (WASAPI)",
+            audio_mic_only: "マイク (WASAPI)",
+            audio_muted: "ミュート",
+            audio_preparing: "準備中…",
+            backend_fallback: "gdigrab (代替)",
+            monitor_disconnected_fmt: "選択したモニター (output_idx={output}) が切断されたため、プライマリモニター (output_idx={fallback}) に自動切り替えしました。",
+            pick_clips_folder_title: "クリップ保存フォルダーを選択",
+            pick_sound_title: "確認サウンドを選択 (.wav)",
+            wav_filter_label: "WAV オーディオファイル",
         },
         "nl" => LocaleStrings {
             open_ui: "Clipper openen",
@@ -269,6 +456,17 @@ pub fn strings(code: &str) -> LocaleStrings {
             screenshot_saved_title: "Screenshot opgeslagen",
             toast_clip_title: "Clipper — Clip opgeslagen",
             preview_label: "Voorbeeld",
+            display_fmt: "Scherm {index}",
+            audio_system_and_mic: "Systeem + Microfoon (WASAPI)",
+            audio_system_only: "Systeemaudio (WASAPI)",
+            audio_mic_only: "Microfoon (WASAPI)",
+            audio_muted: "Gedempt",
+            audio_preparing: "Voorbereiden…",
+            backend_fallback: "gdigrab (Terugval)",
+            monitor_disconnected_fmt: "Geselecteerde monitor (output_idx={output}) losgekoppeld; automatisch overgeschakeld naar hoofdmonitor (output_idx={fallback}).",
+            pick_clips_folder_title: "Kies map voor clips",
+            pick_sound_title: "Kies bevestigingsgeluid (.wav)",
+            wav_filter_label: "WAV-audiobestand",
         },
         "vi" => LocaleStrings {
             open_ui: "Mở Clipper",
@@ -283,6 +481,17 @@ pub fn strings(code: &str) -> LocaleStrings {
             screenshot_saved_title: "Đã lưu ảnh chụp",
             toast_clip_title: "Clipper — Đã lưu clip",
             preview_label: "Xem trước",
+            display_fmt: "Màn hình {index}",
+            audio_system_and_mic: "Hệ thống + Micrô (WASAPI)",
+            audio_system_only: "Âm thanh hệ thống (WASAPI)",
+            audio_mic_only: "Micrô (WASAPI)",
+            audio_muted: "Tắt tiếng",
+            audio_preparing: "Đang chuẩn bị…",
+            backend_fallback: "gdigrab (Dự phòng)",
+            monitor_disconnected_fmt: "Màn hình đã chọn (output_idx={output}) đã ngắt kết nối; tự động chuyển sang màn hình chính (output_idx={fallback}).",
+            pick_clips_folder_title: "Chọn thư mục clip",
+            pick_sound_title: "Chọn âm thanh xác nhận (.wav)",
+            wav_filter_label: "Tệp âm thanh WAV",
         },
         "ro" => LocaleStrings {
             open_ui: "Deschide Clipper",
@@ -297,6 +506,17 @@ pub fn strings(code: &str) -> LocaleStrings {
             screenshot_saved_title: "Captură salvată",
             toast_clip_title: "Clipper — Clip salvat",
             preview_label: "Previzualizare",
+            display_fmt: "Ecran {index}",
+            audio_system_and_mic: "Sistem + Microfon (WASAPI)",
+            audio_system_only: "Audio sistem (WASAPI)",
+            audio_mic_only: "Microfon (WASAPI)",
+            audio_muted: "Fără sunet",
+            audio_preparing: "Se pregătește…",
+            backend_fallback: "gdigrab (Rezervă)",
+            monitor_disconnected_fmt: "Monitorul selectat (output_idx={output}) s-a deconectat; s-a trecut automat la monitorul principal (output_idx={fallback}).",
+            pick_clips_folder_title: "Alege folderul pentru clipuri",
+            pick_sound_title: "Alege sunetul de confirmare (.wav)",
+            wav_filter_label: "Fișier audio WAV",
         },
         "el" => LocaleStrings {
             open_ui: "Άνοιγμα Clipper",
@@ -311,6 +531,17 @@ pub fn strings(code: &str) -> LocaleStrings {
             screenshot_saved_title: "Το στιγμιότυπο αποθηκεύτηκε",
             toast_clip_title: "Clipper — Το κλιπ αποθηκεύτηκε",
             preview_label: "Προεπισκόπηση",
+            display_fmt: "Οθόνη {index}",
+            audio_system_and_mic: "Σύστημα + Μικρόφωνο (WASAPI)",
+            audio_system_only: "Ήχος συστήματος (WASAPI)",
+            audio_mic_only: "Μικρόφωνο (WASAPI)",
+            audio_muted: "Σε σίγαση",
+            audio_preparing: "Προετοιμασία…",
+            backend_fallback: "gdigrab (Εναλλακτική)",
+            monitor_disconnected_fmt: "Η επιλεγμένη οθόνη (output_idx={output}) αποσυνδέθηκε· έγινε αυτόματη εναλλαγή στην κύρια οθόνη (output_idx={fallback}).",
+            pick_clips_folder_title: "Επιλογή φακέλου κλιπ",
+            pick_sound_title: "Επιλογή ήχου επιβεβαίωσης (.wav)",
+            wav_filter_label: "Αρχείο ήχου WAV",
         },
         "bg" => LocaleStrings {
             open_ui: "Отвори Clipper",
@@ -325,6 +556,17 @@ pub fn strings(code: &str) -> LocaleStrings {
             screenshot_saved_title: "Снимката е запазена",
             toast_clip_title: "Clipper — Клипът е запазен",
             preview_label: "Преглед",
+            display_fmt: "Екран {index}",
+            audio_system_and_mic: "Система + Микрофон (WASAPI)",
+            audio_system_only: "Системен звук (WASAPI)",
+            audio_mic_only: "Микрофон (WASAPI)",
+            audio_muted: "Заглушено",
+            audio_preparing: "Подготовка…",
+            backend_fallback: "gdigrab (Резервен)",
+            monitor_disconnected_fmt: "Избраният монитор (output_idx={output}) е изключен; автоматично превключване към основния монитор (output_idx={fallback}).",
+            pick_clips_folder_title: "Изберете папка за клипове",
+            pick_sound_title: "Изберете звук за потвърждение (.wav)",
+            wav_filter_label: "WAV аудио файл",
         },
         _ => LocaleStrings {
             open_ui: "Open Clipper",
@@ -339,8 +581,44 @@ pub fn strings(code: &str) -> LocaleStrings {
             screenshot_saved_title: "Screenshot Saved",
             toast_clip_title: "Clipper — Clip Saved",
             preview_label: "Preview",
+            display_fmt: "Display {index}",
+            audio_system_and_mic: "System + Microphone (WASAPI)",
+            audio_system_only: "System Audio (WASAPI)",
+            audio_mic_only: "Microphone (WASAPI)",
+            audio_muted: "Muted",
+            audio_preparing: "Preparing…",
+            backend_fallback: "gdigrab (Fallback)",
+            monitor_disconnected_fmt: "Selected monitor (output_idx={output}) disconnected; switched automatically to primary monitor (output_idx={fallback}).",
+            pick_clips_folder_title: "Choose Clips Folder",
+            pick_sound_title: "Choose Confirmation Sound (.wav)",
+            wav_filter_label: "WAV Audio File",
         },
     }
+}
+
+pub fn format_display(code: &str, index: u32) -> String {
+    strings(code)
+        .display_fmt
+        .replace("{index}", &index.to_string())
+}
+
+pub fn format_capture_backend(
+    code: &str,
+    backend: crate::recorder::CaptureBackend,
+    output_idx: u32,
+) -> String {
+    let label = match backend {
+        crate::recorder::CaptureBackend::Ddagrab => "ddagrab (DXGI)",
+        crate::recorder::CaptureBackend::Gdigrab => strings(code).backend_fallback,
+    };
+    format!("{label} · {}", format_display(code, output_idx))
+}
+
+pub fn format_monitor_disconnected(code: &str, output_idx: u32, fallback_idx: u32) -> String {
+    strings(code)
+        .monitor_disconnected_fmt
+        .replace("{output}", &output_idx.to_string())
+        .replace("{fallback}", &fallback_idx.to_string())
 }
 
 #[cfg(test)]
@@ -348,6 +626,26 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
     use std::path::Path;
+
+    fn extract_placeholders(text: &str) -> BTreeSet<String> {
+        let mut placeholders = BTreeSet::new();
+        let mut chars = text.chars().peekable();
+        while let Some(ch) = chars.next() {
+            if ch == '{' {
+                let mut name = String::new();
+                for inner in chars.by_ref() {
+                    if inner == '}' {
+                        if !name.is_empty() {
+                            placeholders.insert(name);
+                        }
+                        break;
+                    }
+                    name.push(inner);
+                }
+            }
+        }
+        placeholders
+    }
 
     #[test]
     fn normalizes_supported_languages_and_defaults_invalid_to_en() {
@@ -359,20 +657,57 @@ mod tests {
         assert_eq!(SUPPORTED_LANGUAGES.len(), 22);
         for code in SUPPORTED_LANGUAGES {
             assert_eq!(normalize_language(code), code);
+            let s = strings(code);
+            assert!(!s.open_ui.trim().is_empty());
+            assert!(!s.pause_recording.trim().is_empty());
+            assert!(!s.resume_recording.trim().is_empty());
+            assert!(!s.quit.trim().is_empty());
+            assert!(!s.audio_system_and_mic.trim().is_empty());
+            assert!(!s.audio_system_only.trim().is_empty());
+            assert!(!s.audio_mic_only.trim().is_empty());
+            assert!(!s.audio_muted.trim().is_empty());
+            assert!(!s.audio_preparing.trim().is_empty());
+            assert!(!s.backend_fallback.trim().is_empty());
+            assert!(s.display_fmt.contains("{index}"), "locale {code} missing {{index}}");
+            assert!(
+                s.monitor_disconnected_fmt.contains("{output}")
+                    && s.monitor_disconnected_fmt.contains("{fallback}"),
+                "locale {code} missing monitor placeholders"
+            );
         }
         assert_eq!(strings("tr").open_ui, "Arayüzü Aç");
         assert_eq!(strings("en").open_ui, "Open Clipper");
         assert_eq!(strings("invalid").clip_saved_title, "Clip Saved");
+        assert_eq!(format_display("en", 1), "Display 1");
+        assert_eq!(format_display("tr", 1), "Ekran 1");
+        assert_eq!(
+            format_capture_backend("en", crate::recorder::CaptureBackend::Gdigrab, 0),
+            "gdigrab (Fallback) · Display 0"
+        );
+        assert_eq!(
+            format_capture_backend("tr", crate::recorder::CaptureBackend::Gdigrab, 0),
+            "gdigrab (Yedek) · Ekran 0"
+        );
     }
 
     #[test]
-    fn all_22_locale_json_files_match_en_keys_exactly() {
+    fn all_22_locale_json_files_match_en_keys_placeholders_and_non_empty() {
         let locales_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/locales");
         let en_raw = std::fs::read_to_string(locales_dir.join("en.json")).unwrap();
         let en_map: serde_json::Map<String, serde_json::Value> =
             serde_json::from_str(&en_raw).unwrap();
         let en_keys: BTreeSet<String> = en_map.keys().cloned().collect();
         assert!(!en_keys.is_empty());
+
+        for (key, value) in &en_map {
+            let text = value
+                .as_str()
+                .unwrap_or_else(|| panic!("en.json key {key} must be a string"));
+            assert!(
+                !text.trim().is_empty(),
+                "en.json key {key} must not be empty"
+            );
+        }
 
         for code in SUPPORTED_LANGUAGES {
             let path = locales_dir.join(format!("{code}.json"));
@@ -388,6 +723,23 @@ mod tests {
                 missing.is_empty() && extra.is_empty(),
                 "locale {code} key mismatch — missing: {missing:?}, extra: {extra:?}"
             );
+
+            for (key, en_val) in &en_map {
+                let en_text = en_val.as_str().unwrap();
+                let loc_text = map[key]
+                    .as_str()
+                    .unwrap_or_else(|| panic!("locale {code} key {key} must be a string"));
+                assert!(
+                    !loc_text.trim().is_empty(),
+                    "locale {code} key {key} must not be empty"
+                );
+                let en_placeholders = extract_placeholders(en_text);
+                let loc_placeholders = extract_placeholders(loc_text);
+                assert_eq!(
+                    loc_placeholders, en_placeholders,
+                    "locale {code} key {key} placeholder mismatch: expected {en_placeholders:?}, got {loc_placeholders:?}"
+                );
+            }
         }
     }
 }

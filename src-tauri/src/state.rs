@@ -13,7 +13,7 @@ use crate::encoder::{EncoderKind, EncoderReport};
 use crate::error::AppError;
 use crate::ffmpeg::{self, FfmpegStatus};
 use crate::i18n;
-use crate::recorder::{self, CaptureBackend, RecorderSnapshot};
+use crate::recorder::{self, AudioMode, CaptureBackend, RecorderSnapshot};
 use crate::settings::{self, AppSettings, SettingsPatch, SEGMENT_DURATION_SECS};
 
 pub const APP_STATE_CHANGED_EVENT: &str = "app-state-changed";
@@ -74,7 +74,7 @@ struct RecorderRuntimeState {
     capture_backend: Option<CaptureBackend>,
     active_output_idx: u32,
     monitor_notice: Option<String>,
-    audio_mode_label: String,
+    audio_mode: AudioMode,
     segment_count: usize,
     completed_segment_count: usize,
     buffer_bytes: u64,
@@ -90,7 +90,7 @@ impl Default for RecorderRuntimeState {
             capture_backend: None,
             active_output_idx: 0,
             monitor_notice: None,
-            audio_mode_label: "Hazırlanıyor…".to_string(),
+            audio_mode: AudioMode::Preparing,
             segment_count: 0,
             completed_segment_count: 0,
             buffer_bytes: 0,
@@ -247,15 +247,15 @@ impl AppState {
         let guard = self
             .inner
             .lock()
-            .map_err(|_| "Uygulama durumu kilitlenemedi.".to_string())?;
+            .map_err(|_| "Failed to lock application state.".to_string())?;
         let ffmpeg_path = guard
             .ffmpeg_status
             .binary_path()
-            .ok_or_else(|| "Gömülü FFmpeg sidecar bulunamadı.".to_string())?;
+            .ok_or_else(|| "Bundled FFmpeg sidecar not found.".to_string())?;
         let encoder_kind = guard
             .encoder_report
             .active_kind()
-            .ok_or_else(|| "Kullanılabilir H.264 kodlayıcı bulunamadı.".to_string())?;
+            .ok_or_else(|| "No usable H.264 encoder found.".to_string())?;
         Ok((ffmpeg_path, encoder_kind, guard.settings.clone()))
     }
 
@@ -275,7 +275,7 @@ impl AppState {
         buffer_bytes: u64,
         capture_backend: Option<CaptureBackend>,
         active_output_idx: Option<u32>,
-        audio_mode_label: Option<String>,
+        audio_mode: Option<AudioMode>,
         is_ffmpeg_running: bool,
         ffmpeg_pid: Option<u32>,
         last_error: Option<String>,
@@ -290,8 +290,8 @@ impl AppState {
         if let Some(idx) = active_output_idx {
             guard.recorder.active_output_idx = idx;
         }
-        if let Some(label) = audio_mode_label {
-            guard.recorder.audio_mode_label = label;
+        if let Some(mode) = audio_mode {
+            guard.recorder.audio_mode = mode;
         }
         guard.recorder.is_ffmpeg_running = is_ffmpeg_running;
         guard.recorder.ffmpeg_pid = ffmpeg_pid;
@@ -388,15 +388,17 @@ impl AppState {
         let buffer_dir = recorder::resolve_temp_buffer_dir(app);
         let max_segments = recorder::max_completed_segments_for(guard.settings.clip_duration_secs);
 
+        let lang = &guard.settings.language;
         let recorder_snapshot = RecorderSnapshot {
             capture_backend: guard.recorder.capture_backend,
             capture_backend_label: guard
                 .recorder
                 .capture_backend
-                .map(|b| format!("{} · Ekran {}", b.display_label(), guard.recorder.active_output_idx)),
+                .map(|b| i18n::format_capture_backend(lang, b, guard.recorder.active_output_idx)),
             active_output_idx: guard.recorder.active_output_idx,
             monitor_notice: guard.recorder.monitor_notice.clone(),
-            audio_mode_label: guard.recorder.audio_mode_label.clone(),
+            audio_mode: guard.recorder.audio_mode,
+            audio_mode_label: guard.recorder.audio_mode.localized_label(lang).to_string(),
             temp_buffer_dir: buffer_dir.to_string_lossy().into_owned(),
             segment_duration_secs: SEGMENT_DURATION_SECS,
             max_segments,

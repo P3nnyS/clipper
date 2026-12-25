@@ -38,7 +38,40 @@ impl CaptureBackend {
     pub fn display_label(self) -> &'static str {
         match self {
             Self::Ddagrab => "ddagrab (DXGI)",
-            Self::Gdigrab => "gdigrab (Yedek)",
+            Self::Gdigrab => "gdigrab (Fallback)",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioMode {
+    #[default]
+    Preparing,
+    SystemMic,
+    SystemOnly,
+    MicOnly,
+    Muted,
+}
+
+impl AudioMode {
+    pub fn from_channels(has_system: bool, has_mic: bool) -> Self {
+        match (has_system, has_mic) {
+            (true, true) => Self::SystemMic,
+            (true, false) => Self::SystemOnly,
+            (false, true) => Self::MicOnly,
+            (false, false) => Self::Muted,
+        }
+    }
+
+    pub fn localized_label(self, lang: &str) -> &'static str {
+        let s = crate::i18n::strings(lang);
+        match self {
+            Self::Preparing => s.audio_preparing,
+            Self::SystemMic => s.audio_system_and_mic,
+            Self::SystemOnly => s.audio_system_only,
+            Self::MicOnly => s.audio_mic_only,
+            Self::Muted => s.audio_muted,
         }
     }
 }
@@ -50,6 +83,7 @@ pub struct RecorderSnapshot {
     pub capture_backend_label: Option<String>,
     pub active_output_idx: u32,
     pub monitor_notice: Option<String>,
+    pub audio_mode: AudioMode,
     pub audio_mode_label: String,
     pub temp_buffer_dir: String,
     pub segment_duration_secs: u32,
@@ -67,7 +101,7 @@ struct RunningSession {
     child: Child,
     backend: CaptureBackend,
     output_idx: u32,
-    audio_mode_label: String,
+    audio_mode: AudioMode,
     audio_stop: Arc<AtomicBool>,
     audio_bridges: Vec<AudioBridge>,
     pruner_stop_tx: watch::Sender<bool>,
@@ -292,13 +326,8 @@ pub fn clear_buffer_dir_sync(dir: &Path, remove_dir: bool) {
     }
 }
 
-fn format_audio_mode_label(has_system: bool, has_mic: bool) -> String {
-    match (has_system, has_mic) {
-        (true, true) => "Sistem + Mikrofon (WASAPI)".to_string(),
-        (true, false) => "Sadece Sistem Sesi (WASAPI)".to_string(),
-        (false, true) => "Sadece Mikrofon (WASAPI)".to_string(),
-        (false, false) => "Ses Kapalı".to_string(),
-    }
+fn format_buffer_error(err: &std::io::Error) -> String {
+    format!("Failed to create buffer directory: {err}")
 }
 
 /// Builds audio filtergraph chains and output map, omitting `volume` filters completely at 100%.
@@ -492,7 +521,7 @@ fn spawn_session(
     clear_existing: bool,
 ) -> Result<RunningSession, String> {
     std::fs::create_dir_all(temp_buffer_dir)
-        .map_err(|err| format!("Tampon klasörü oluşturulamadı: {err}"))?;
+        .map_err(|err| format_buffer_error(&err))?;
     let segment_start_number = if clear_existing {
         clear_buffer_dir_sync(temp_buffer_dir, false);
         0
@@ -548,7 +577,7 @@ fn spawn_session(
             for bridge in &mut audio_bridges {
                 bridge.stop();
             }
-            return Err(format!("FFmpeg başlatılamadı: {err}"));
+            return Err(format!("Failed to launch FFmpeg: {err}"));
         }
     };
 
@@ -582,7 +611,7 @@ fn spawn_session(
         child,
         backend,
         output_idx,
-        audio_mode_label: format_audio_mode_label(has_system, has_mic),
+        audio_mode: AudioMode::from_channels(has_system, has_mic),
         audio_stop,
         audio_bridges,
         pruner_stop_tx,
@@ -633,8 +662,8 @@ fn spawn_pruner_task(
                             if let Ok(Some(exit_status)) = session.child.try_wait() {
                                 let detail = session.format_stderr_tail();
                                 let msg = match detail {
-                                    Some(tail) => format!("FFmpeg beklenmedik şekilde kapandı ({exit_status}): {tail}"),
-                                    None => format!("FFmpeg beklenmedik şekilde kapandı ({exit_status})."),
+                                    Some(tail) => format!("FFmpeg exited unexpectedly ({exit_status}): {tail}"),
+                                    None => format!("FFmpeg exited unexpectedly ({exit_status})."),
                                 };
                                 if let Some(dead) = session_guard.take() {
                                     crashed_session = Some((dead, msg));
@@ -710,6 +739,7 @@ async fn start_recording_internal(
 
     // Resolve DXGI output_idx and its native (width, height) for bitrate scaling.
     let mode = settings.monitor_mode.clone();
+    let lang = settings.language.clone();
     let (target_output_idx, monitor_resolution, monitor_notice) =
         tokio::task::spawn_blocking(move || {
             let monitors = monitor::list_monitors();
@@ -721,7 +751,7 @@ async fn start_recording_internal(
                 } else {
                     None
                 };
-                monitor::resolve_target_output_idx(&mode, &monitors, fg_idx)
+                monitor::resolve_target_output_idx_localized(&mode, &monitors, fg_idx, &lang)
             };
             let dims = monitors
                 .iter()
@@ -747,7 +777,7 @@ async fn start_recording_internal(
 
     let start_result = tokio::task::spawn_blocking(move || -> Result<RunningSession, String> {
         let backends = [CaptureBackend::Ddagrab, CaptureBackend::Gdigrab];
-        let mut last_err = String::from("Yakalama başlatılamadı.");
+        let mut last_err = String::from("Failed to start capture.");
 
         for backend in backends {
             match spawn_session(
@@ -768,14 +798,14 @@ async fn start_recording_internal(
                             let detail = session.format_stderr_tail().unwrap_or_default();
                             session.terminate_gracefully();
                             last_err = if detail.is_empty() {
-                                format!("{} çıkış kodu: {status}", backend.display_label())
+                                format!("{} exit code: {status}", backend.display_label())
                             } else {
                                 format!("{}: {detail}", backend.display_label())
                             };
                         }
                         Err(err) => {
                             session.terminate_gracefully();
-                            last_err = format!("{} durum kontrol hatası: {err}", backend.display_label());
+                            last_err = format!("{} status check error: {err}", backend.display_label());
                         }
                     }
                 }
@@ -788,13 +818,13 @@ async fn start_recording_internal(
         Err(last_err)
     })
     .await
-    .map_err(|err| format!("Kayıt görevi hatası: {err}"))?;
+    .map_err(|err| format!("Recording task error: {err}"))?;
 
     match start_result {
         Ok(session) => {
             let backend = session.backend;
             let active_idx = session.output_idx;
-            let audio_label = session.audio_mode_label.clone();
+            let audio_mode = session.audio_mode;
             let pid = session.pid;
             let stop_rx = session.pruner_stop_tx.subscribe();
 
@@ -817,7 +847,7 @@ async fn start_recording_internal(
                 init_bytes,
                 Some(backend),
                 Some(active_idx),
-                Some(audio_label),
+                Some(audio_mode),
                 true,
                 Some(pid),
                 None,
@@ -845,7 +875,7 @@ async fn start_recording_internal(
                 0,
                 None,
                 None,
-                Some(format_audio_mode_label(false, false)),
+                Some(AudioMode::Muted),
                 false,
                 None,
                 Some(err_msg.clone()),

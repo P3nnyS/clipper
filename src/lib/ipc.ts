@@ -47,7 +47,7 @@ const BROWSER_PREVIEW_SNAPSHOT: AppSnapshot = {
     micVolumePct: 100,
     qualityProfile: "high",
     maxStorageGb: 0,
-    clipsDir: "Videolar\\Clipper",
+    clipsDir: "Videos\\Clipper",
     minimizeToTray: true,
     showTrayStatusBadge: true,
     soundEnabled: true,
@@ -66,7 +66,7 @@ const BROWSER_PREVIEW_SNAPSHOT: AppSnapshot = {
   clipsDirExists: false,
   ffmpegStatus: {
     kind: "missing",
-    reason: "Tarayıcı önizleme modunda yerel sidecar çalıştırılamaz.",
+    reason: "Local sidecar cannot run in browser preview mode.",
   },
   encoderReport: {
     state: "detecting",
@@ -78,7 +78,8 @@ const BROWSER_PREVIEW_SNAPSHOT: AppSnapshot = {
     captureBackendLabel: null,
     activeOutputIdx: 0,
     monitorNotice: null,
-    audioModeLabel: "Önizleme",
+    audioMode: "preparing",
+    audioModeLabel: "Preview",
     tempBufferDir: "AppData\\Local\\com.clipper.desktop\\temp_buffer",
     segmentDurationSecs: 1,
     maxSegments: 30,
@@ -166,14 +167,14 @@ export async function reprobeEncoders(): Promise<AppSnapshot> {
 
 export async function saveClipNow(): Promise<ClipSavePayload> {
   if (!isTauriRuntime()) {
-    throw new Error("Klip alma yalnızca masaüstü uygulamasında çalışır.");
+    throw new Error("Clip saving only works in the desktop app.");
   }
   return invoke<ClipSavePayload>("save_clip_now");
 }
 
 export async function takeScreenshotNow(): Promise<ClipSavePayload> {
   if (!isTauriRuntime()) {
-    throw new Error("Ekran görüntüsü alma yalnızca masaüstü uygulamasında çalışır.");
+    throw new Error("Screenshots only work in the desktop app.");
   }
   return invoke<ClipSavePayload>("take_screenshot_now");
 }
@@ -244,7 +245,7 @@ export async function trimClip(params: {
   overwrite: boolean;
 }): Promise<ClipItem> {
   if (!isTauriRuntime()) {
-    throw new Error("Kırpma yalnızca masaüstü uygulamasında çalışır.");
+    throw new Error("Trimming only works in the desktop app.");
   }
   return invoke<ClipItem>("trim_clip", params);
 }

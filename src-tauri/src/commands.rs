@@ -76,7 +76,7 @@ pub async fn update_settings(
         };
         if let Err(err) = res {
             return Err(AppError::Settings(format!(
-                "Otomatik başlatma güncellenemedi: {err}"
+                "Failed to update autostart: {err}"
             )));
         }
     }
@@ -142,7 +142,7 @@ pub async fn reprobe_encoders(app: AppHandle) -> Result<AppSnapshot, AppError> {
         Some(path) => tokio::task::spawn_blocking(move || encoder::detect_best_encoder(&path))
             .await
             .map_err(|err| AppError::Recorder(err.to_string()))?,
-        None => EncoderReport::unavailable("FFmpeg sidecar bulunamadı.".to_string()),
+        None => EncoderReport::unavailable("FFmpeg sidecar not found.".to_string()),
     };
     state.set_encoder_report(report);
 
@@ -211,16 +211,18 @@ pub fn reveal_clip_in_folder(app: AppHandle, path: String) -> Result<(), AppErro
 pub fn open_clips_folder(app: AppHandle) -> Result<(), AppError> {
     let clips_dir = PathBuf::from(app.state::<AppState>().current_settings().clips_dir);
     std::fs::create_dir_all(&clips_dir)
-        .map_err(|err| AppError::Clip(format!("Klip klasörü oluşturulamadı: {err}")))?;
+        .map_err(|err| AppError::Clip(format!("Failed to create clips folder: {err}")))?;
     library::reveal_in_explorer(&clips_dir).map_err(AppError::Clip)
 }
 
 #[tauri::command]
 pub async fn pick_clips_directory(app: AppHandle) -> Result<Option<String>, AppError> {
-    let current = PathBuf::from(app.state::<AppState>().current_settings().clips_dir);
+    let settings = app.state::<AppState>().current_settings();
+    let current = PathBuf::from(settings.clips_dir);
+    let title = crate::i18n::strings(&settings.language).pick_clips_folder_title;
     let app_for_dialog = app.clone();
     let picked = tokio::task::spawn_blocking(move || {
-        let mut builder = app_for_dialog.dialog().file().set_title("Klip Kayıt Klasörünü Seç");
+        let mut builder = app_for_dialog.dialog().file().set_title(title);
         if current.is_dir() {
             builder = builder.set_directory(current);
         }
@@ -243,7 +245,7 @@ pub async fn trim_clip(
     let state = app.state::<AppState>();
     let ffmpeg_path = state
         .ffmpeg_binary_path()
-        .ok_or_else(|| AppError::Clip("Gömülü FFmpeg sidecar bulunamadı.".to_string()))?;
+        .ok_or_else(|| AppError::Clip("Bundled FFmpeg sidecar not found.".to_string()))?;
     let clips_dir = PathBuf::from(state.current_settings().clips_dir);
     let source = PathBuf::from(source_path);
 
@@ -260,13 +262,15 @@ pub async fn trim_clip(
 
 #[tauri::command]
 pub async fn pick_sound_file(app: AppHandle) -> Result<Option<String>, AppError> {
+    let lang = app.state::<AppState>().current_settings().language;
+    let s = crate::i18n::strings(&lang);
     let app_for_dialog = app.clone();
     let picked = tokio::task::spawn_blocking(move || {
         app_for_dialog
             .dialog()
             .file()
-            .set_title("Klip Onay Sesini Seç (.wav)")
-            .add_filter("WAV Ses Dosyası", &["wav"])
+            .set_title(s.pick_sound_title)
+            .add_filter(s.wav_filter_label, &["wav"])
             .blocking_pick_file()
     })
     .await

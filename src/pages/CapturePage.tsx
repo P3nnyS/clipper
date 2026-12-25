@@ -209,12 +209,32 @@ export function CapturePage({
           <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
             <MiniStat
               label={t("capture.videoSource")}
-              value={recorder?.captureBackendLabel ?? t("capture.standby")}
+              value={
+                recorder?.captureBackend
+                  ? `${
+                      recorder.captureBackend === "ddagrab"
+                        ? t("capture.backendDxgi")
+                        : t("capture.backendFallback")
+                    } · ${t("common.display", { index: recorder.activeOutputIdx })}`
+                  : t("capture.standby")
+              }
               icon={Monitor}
             />
             <MiniStat
               label={t("capture.audioChannels")}
-              value={recorder?.audioModeLabel ?? "—"}
+              value={
+                recorder?.audioMode === "system_mic"
+                  ? t("audio.systemAndMic")
+                  : recorder?.audioMode === "system_only"
+                    ? t("audio.systemOnly")
+                    : recorder?.audioMode === "mic_only"
+                      ? t("audio.micOnly")
+                      : recorder?.audioMode === "muted"
+                        ? t("audio.muted")
+                        : recorder?.audioMode === "preparing"
+                          ? t("audio.preparing")
+                          : (recorder?.audioModeLabel ?? "—")
+              }
               icon={settings?.systemAudioEnabled ? Volume2 : VolumeX}
             />
             <MiniStat
@@ -320,6 +340,7 @@ export function CapturePage({
                 probe={probe}
                 selected={activeEncoder?.kind === probe.kind}
                 selectedLabel={t("capture.selected")}
+                cpuFallbackLabel={t("encoder.cpuFallback")}
               />
             ))
           ) : (
@@ -465,9 +486,11 @@ interface EncoderTileProps {
   probe: EncoderProbeResult;
   selected: boolean;
   selectedLabel: string;
+  cpuFallbackLabel: string;
 }
 
-function EncoderTile({ probe, selected, selectedLabel }: EncoderTileProps) {
+function EncoderTile({ probe, selected, selectedLabel, cpuFallbackLabel }: EncoderTileProps) {
+  const vendorLabel = probe.kind === "libx264" ? cpuFallbackLabel : probe.vendorLabel;
   return (
     <div
       className={cn(
@@ -480,7 +503,7 @@ function EncoderTile({ probe, selected, selectedLabel }: EncoderTileProps) {
       )}
     >
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[11px] font-medium text-ink-subtle">{probe.vendorLabel}</span>
+        <span className="text-[11px] font-medium text-ink-subtle">{vendorLabel}</span>
         {selected ? (
           <span className="inline-flex items-center gap-1 rounded bg-accent-soft px-1.5 py-0.5 text-[10px] font-semibold text-accent-bright">
             {selectedLabel}

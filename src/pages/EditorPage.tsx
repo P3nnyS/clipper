@@ -410,7 +410,7 @@ export function EditorPage({
               <div
                 role="slider"
                 tabIndex={0}
-                aria-label="Kırpma başlangıcı"
+                aria-label={t("editor.trimStartAria")}
                 aria-valuemin={0}
                 aria-valuemax={duration}
                 aria-valuenow={trimStart}
@@ -425,7 +425,7 @@ export function EditorPage({
               <div
                 role="slider"
                 tabIndex={0}
-                aria-label="Kırpma bitişi"
+                aria-label={t("editor.trimEndAria")}
                 aria-valuemin={0}
                 aria-valuemax={duration}
                 aria-valuenow={trimEnd}

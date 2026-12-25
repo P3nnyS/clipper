@@ -106,11 +106,14 @@ export interface AudioAvailability {
   micAudioAvailable: boolean;
 }
 
+export type AudioMode = "preparing" | "system_mic" | "system_only" | "mic_only" | "muted";
+
 export interface RecorderSnapshot {
   captureBackend: "ddagrab" | "gdigrab" | null;
   captureBackendLabel: string | null;
   activeOutputIdx: number;
   monitorNotice: string | null;
+  audioMode: AudioMode;
   audioModeLabel: string;
   tempBufferDir: string;
   segmentDurationSecs: number;

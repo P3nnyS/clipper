@@ -123,13 +123,13 @@ pub fn parse_png_dimensions(path: &Path) -> Option<(u32, u32)> {
 pub fn ensure_path_within_dir(clips_dir: &Path, target: &Path) -> Result<PathBuf, String> {
     let canonical_base = clips_dir
         .canonicalize()
-        .map_err(|err| format!("Klip klasörüne erişilemedi: {err}"))?;
+        .map_err(|err| format!("Failed to access clips folder: {err}"))?;
     let canonical_target = target
         .canonicalize()
-        .map_err(|err| format!("Hedef dosya bulunamadı: {err}"))?;
+        .map_err(|err| format!("Target file not found: {err}"))?;
 
     if !canonical_target.starts_with(&canonical_base) {
-        return Err("Güvenlik ihlali: dosya klip klasörünün dışında.".to_string());
+        return Err("Security violation: file is outside the clips folder.".to_string());
     }
     Ok(canonical_target)
 }
@@ -162,7 +162,7 @@ fn ensure_thumbs_dir(clips_dir: &Path) -> Result<PathBuf, String> {
     let thumbs_dir = clips_dir.join(THUMBS_DIR_NAME);
     let newly_created = !thumbs_dir.exists();
     std::fs::create_dir_all(&thumbs_dir)
-        .map_err(|err| format!("Küçük resim klasörü oluşturulamadı: {err}"))?;
+        .map_err(|err| format!("Failed to create thumbnails folder: {err}"))?;
     if newly_created {
         set_hidden_attribute(&thumbs_dir);
     }
@@ -275,10 +275,10 @@ pub fn build_screenshot_item(screenshot_path: &Path, width: u32, height: u32) ->
     let file_name = screenshot_path
         .file_name()
         .and_then(|n| n.to_str())
-        .ok_or_else(|| "Geçersiz dosya adı.".to_string())?
+        .ok_or_else(|| "Invalid file name.".to_string())?
         .to_string();
     let meta = std::fs::metadata(screenshot_path)
-        .map_err(|err| format!("Dosya bilgisi okunamadı: {err}"))?;
+        .map_err(|err| format!("Failed to read file metadata: {err}"))?;
     let created_at_unix_secs = meta
         .created()
         .or_else(|_| meta.modified())
@@ -313,11 +313,11 @@ pub fn build_clip_item_fast(
     let file_name = clip_path
         .file_name()
         .and_then(|n| n.to_str())
-        .ok_or_else(|| "Geçersiz dosya adı.".to_string())?
+        .ok_or_else(|| "Invalid file name.".to_string())?
         .to_string();
 
     let meta = std::fs::metadata(clip_path)
-        .map_err(|err| format!("Dosya bilgisi okunamadı: {err}"))?;
+        .map_err(|err| format!("Failed to read file metadata: {err}"))?;
     let size_bytes = meta.len();
     let modified_nanos = file_modified_nanos(&meta);
     let created_at_unix_secs = meta
@@ -358,11 +358,11 @@ pub fn build_clip_item(
     let file_name = clip_path
         .file_name()
         .and_then(|n| n.to_str())
-        .ok_or_else(|| "Geçersiz dosya adı.".to_string())?
+        .ok_or_else(|| "Invalid file name.".to_string())?
         .to_string();
 
     let meta = std::fs::metadata(clip_path)
-        .map_err(|err| format!("Dosya bilgisi okunamadı: {err}"))?;
+        .map_err(|err| format!("Failed to read file metadata: {err}"))?;
     let size_bytes = meta.len();
     let modified_nanos = file_modified_nanos(&meta);
     let created_at_unix_secs = meta
@@ -498,7 +498,7 @@ pub fn delete_clip(clips_dir: &Path, target_path: &Path) -> Result<(), String> {
     let canonical = ensure_path_within_dir(clips_dir, target_path)?;
     let thumb = thumbnail_path_for(clips_dir, &canonical);
     std::fs::remove_file(&canonical)
-        .map_err(|err| format!("Klip silinemedi: {err}"))?;
+        .map_err(|err| format!("Failed to delete clip: {err}"))?;
     if thumb.is_file() {
         let _ = std::fs::remove_file(thumb);
     }
@@ -598,7 +598,7 @@ pub fn reveal_in_explorer(target_path: &Path) -> Result<(), String> {
     #[cfg(windows)]
     {
         if !target_path.exists() {
-            return Err("Dosya veya klasör bulunamadı.".to_string());
+            return Err("File or folder not found.".to_string());
         }
         let mut cmd = Command::new("explorer.exe");
         if target_path.is_file() {
@@ -607,13 +607,13 @@ pub fn reveal_in_explorer(target_path: &Path) -> Result<(), String> {
             cmd.arg(target_path);
         }
         cmd.spawn()
-            .map_err(|err| format!("Dosya Gezgini açılamadı: {err}"))?;
+            .map_err(|err| format!("Failed to open File Explorer: {err}"))?;
         Ok(())
     }
     #[cfg(not(windows))]
     {
         let _ = target_path;
-        Err("Dosya Gezgini yalnızca Windows üzerinde desteklenir.".to_string())
+        Err("File Explorer is only supported on Windows.".to_string())
     }
 }
 
@@ -645,7 +645,7 @@ pub fn trim_clip(
     overwrite: bool,
 ) -> Result<ClipItem, String> {
     if !start_secs.is_finite() || !end_secs.is_finite() || start_secs < 0.0 || end_secs - start_secs < 0.2 {
-        return Err("Geçersiz kırpma aralığı (en az 0.2 saniye seçilmelidir).".to_string());
+        return Err("Invalid trim range (select at least 0.2 seconds).".to_string());
     }
 
     let canonical_source = ensure_path_within_dir(clips_dir, source_path)?;
@@ -695,7 +695,7 @@ pub fn trim_clip(
 
     let output = cmd.output().map_err(|err| {
         let _ = std::fs::remove_file(&tmp_output);
-        format!("Kırpma işlemi başlatılamadı: {err}")
+        format!("Failed to start trim: {err}")
     })?;
 
     if !output.status.success() {
@@ -703,9 +703,9 @@ pub fn trim_clip(
         let stderr = String::from_utf8_lossy(&output.stderr);
         let detail = stderr.trim();
         return Err(if detail.is_empty() {
-            format!("FFmpeg kırpma hatası: {}", output.status)
+            format!("FFmpeg trim error: {}", output.status)
         } else {
-            format!("FFmpeg kırpma hatası: {detail}")
+            format!("FFmpeg trim error: {detail}")
         });
     }
 
@@ -714,17 +714,17 @@ pub fn trim_clip(
         let backup = dest_path.with_extension("old.bak");
         let _ = std::fs::remove_file(&backup);
         std::fs::rename(&dest_path, &backup)
-            .map_err(|err| format!("Orijinal klip yedeklenemedi: {err}"))?;
+            .map_err(|err| format!("Failed to back up original clip: {err}"))?;
         if let Err(err) = std::fs::rename(&tmp_output, &dest_path) {
             let _ = std::fs::rename(&backup, &dest_path);
             let _ = std::fs::remove_file(&tmp_output);
-            return Err(format!("Kırpılmış klip kaydedilemedi: {err}"));
+            return Err(format!("Failed to save trimmed clip: {err}"));
         }
         let _ = std::fs::remove_file(&backup);
     } else {
         std::fs::rename(&tmp_output, &dest_path).map_err(|err| {
             let _ = std::fs::remove_file(&tmp_output);
-            format!("Kırpılmış klip taşınamadı: {err}")
+            format!("Failed to move trimmed clip: {err}")
         })?;
     }
 

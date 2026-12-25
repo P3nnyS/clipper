@@ -54,7 +54,7 @@ impl EncoderKind {
             Self::Nvenc => "NVIDIA GPU",
             Self::Amf => "AMD GPU",
             Self::Qsv => "Intel GPU",
-            Self::Libx264 => "İşlemci (Yedek)",
+            Self::Libx264 => "CPU (Fallback)",
         }
     }
 
@@ -196,7 +196,7 @@ fn run_single_probe(ffmpeg_path: &Path, kind: EncoderKind) -> EncoderProbeResult
     };
 
     let Some(exit_status) = status else {
-        return build_probe_result(kind, false, Some("Süre aşımı (6 sn).".to_string()));
+        return build_probe_result(kind, false, Some("Timed out (6 s).".to_string()));
     };
 
     if exit_status.success() {
@@ -221,8 +221,8 @@ fn summarize_probe_error(stderr: &str, code: Option<i32>) -> String {
         Some(line) if line.len() > 140 => format!("{}…", &line[..140]),
         Some(line) => line.to_string(),
         None => format!(
-            "Desteklenmiyor (çıkış kodu: {})",
-            code.map(|c| c.to_string()).unwrap_or_else(|| "bilinmiyor".to_string())
+            "Unsupported (exit code: {})",
+            code.map(|c| c.to_string()).unwrap_or_else(|| "unknown".to_string())
         ),
     }
 }
