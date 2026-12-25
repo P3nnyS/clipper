@@ -1,4 +1,6 @@
+import { useCallback, useEffect, useState } from "react";
 import {
+  AlertTriangle,
   CheckCircle2,
   Cpu,
   Folder,
@@ -6,6 +8,7 @@ import {
   HardDrive,
   Info,
   Keyboard,
+  Monitor,
   PanelBottomClose,
   Power,
   RefreshCw,
@@ -15,9 +18,15 @@ import {
 import { HotkeyInput } from "../components/ui/HotkeyInput";
 import { StatusBadge } from "../components/ui/StatusBadge";
 import { ToggleSwitch } from "../components/ui/ToggleSwitch";
-import { openClipsFolder, pickClipsDirectory } from "../lib/ipc";
+import { listMonitors, openClipsFolder, pickClipsDirectory } from "../lib/ipc";
 import { cn, formatBytes } from "../lib/utils";
-import type { AppSnapshot, FfmpegStatus, SettingsPatch } from "../types/app";
+import type {
+  AppSnapshot,
+  FfmpegStatus,
+  MonitorInfo,
+  QualityProfile,
+  SettingsPatch,
+} from "../types/app";
 
 interface SettingsPageProps {
   snapshot: AppSnapshot | null;
@@ -31,6 +40,17 @@ interface SettingsPageProps {
 
 const CLIP_DURATIONS = [15, 30, 60];
 const FPS_OPTIONS = [30, 60];
+const STORAGE_LIMITS: Array<{ gb: number; label: string }> = [
+  { gb: 0, label: "Kapalı" },
+  { gb: 10, label: "10 GB" },
+  { gb: 25, label: "25 GB" },
+  { gb: 50, label: "50 GB" },
+];
+const QUALITY_PROFILES: Array<{ id: QualityProfile; label: string; desc: string }> = [
+  { id: "balanced", label: "Dengeli", desc: "CQ 24 · 192 kbps AAC" },
+  { id: "high", label: "Yüksek", desc: "CQ 20 · 192 kbps AAC" },
+  { id: "ultra", label: "Ultra", desc: "CQ 17 · 256 kbps AAC" },
+];
 
 function getFfmpegDisplay(status: FfmpegStatus | undefined): {
   badgeTone: "ok" | "amber" | "rec" | "neutral";
@@ -84,6 +104,34 @@ export function SettingsPage({
   const activeEncoder = encoder?.active;
   const recorder = snapshot?.recorder;
   const settings = snapshot?.settings;
+  const monitorMode = settings?.monitorMode ?? { kind: "fixed", outputIdx: 0 };
+
+  const [monitors, setMonitors] = useState<MonitorInfo[]>([]);
+  const [monitorsLoading, setMonitorsLoading] = useState(false);
+  const [draftSysVol, setDraftSysVol] = useState(settings?.systemAudioVolumePct ?? 100);
+  const [draftMicVol, setDraftMicVol] = useState(settings?.micVolumePct ?? 100);
+
+  useEffect(() => {
+    setDraftSysVol(settings?.systemAudioVolumePct ?? 100);
+  }, [settings?.systemAudioVolumePct]);
+
+  useEffect(() => {
+    setDraftMicVol(settings?.micVolumePct ?? 100);
+  }, [settings?.micVolumePct]);
+
+  const refreshMonitors = useCallback(async () => {
+    setMonitorsLoading(true);
+    try {
+      const list = await listMonitors();
+      setMonitors(list);
+    } finally {
+      setMonitorsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshMonitors();
+  }, [refreshMonitors]);
 
   const handleChooseClipsDir = async () => {
     const selected = await pickClipsDirectory();
@@ -197,30 +245,121 @@ export function SettingsPage({
             </div>
           </div>
 
-          <div className="flex items-center justify-between gap-6 px-5 py-4">
+          <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
             <div>
-              <p className="text-sm font-medium text-ink">Sistem Sesi (WASAPI Loopback)</p>
-              <p className="mt-0.5 text-xs text-ink-muted">Oyun ve masaüstü ses çıkışını kaydeder.</p>
+              <p className="text-sm font-medium text-ink">Video ve Ses Kalite Profili</p>
+              <p className="mt-0.5 text-xs text-ink-muted">
+                VBR CQ + Spatial AQ (NVENC) veya eşdeğeri AMF/QSV/x264 ayarlarını uygular.
+              </p>
             </div>
-            <ToggleSwitch
-              label="Sistem Sesi"
-              checked={settings?.systemAudioEnabled ?? true}
-              disabled={isBusy || !snapshot}
-              onChange={(next) => void onPatchSettings({ systemAudioEnabled: next })}
-            />
+            <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-line bg-canvas p-1">
+              {QUALITY_PROFILES.map((prof) => {
+                const selected = (settings?.qualityProfile ?? "high") === prof.id;
+                return (
+                  <button
+                    key={prof.id}
+                    type="button"
+                    disabled={isBusy || !snapshot}
+                    title={prof.desc}
+                    onClick={() => void onPatchSettings({ qualityProfile: prof.id })}
+                    className={cn(
+                      "rounded-md px-3 py-1 text-xs font-medium transition-colors disabled:opacity-50",
+                      selected
+                        ? "bg-accent text-[#141008]"
+                        : "text-ink-muted hover:bg-elevated hover:text-ink",
+                    )}
+                  >
+                    {prof.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          <div className="flex items-center justify-between gap-6 px-5 py-4">
-            <div>
-              <p className="text-sm font-medium text-ink">Mikrofon Kaydı</p>
-              <p className="mt-0.5 text-xs text-ink-muted">Varsayılan mikrofonu klibe ekler.</p>
+          <div className="space-y-3 px-5 py-4">
+            <div className="flex items-center justify-between gap-6">
+              <div>
+                <p className="text-sm font-medium text-ink">Sistem Sesi (WASAPI Loopback)</p>
+                <p className="mt-0.5 text-xs text-ink-muted">
+                  Oyun ve masaüstü ses çıkışını kaydeder (100% değerinde ekstra filtre eklenmez).
+                </p>
+              </div>
+              <ToggleSwitch
+                label="Sistem Sesi"
+                checked={settings?.systemAudioEnabled ?? true}
+                disabled={isBusy || !snapshot}
+                onChange={(next) => void onPatchSettings({ systemAudioEnabled: next })}
+              />
             </div>
-            <ToggleSwitch
-              label="Mikrofon Kaydı"
-              checked={settings?.micEnabled ?? true}
-              disabled={isBusy || !snapshot}
-              onChange={(next) => void onPatchSettings({ micEnabled: next })}
-            />
+            <div className="flex items-center gap-3">
+              <span className="w-20 text-[11px] text-ink-subtle">Kazanç</span>
+              <input
+                type="range"
+                min={0}
+                max={200}
+                step={5}
+                value={draftSysVol}
+                disabled={isBusy || !(settings?.systemAudioEnabled ?? true)}
+                onChange={(e) => setDraftSysVol(Number(e.target.value))}
+                onPointerUp={() => {
+                  if (draftSysVol !== settings?.systemAudioVolumePct) {
+                    void onPatchSettings({ systemAudioVolumePct: draftSysVol });
+                  }
+                }}
+                onKeyUp={() => {
+                  if (draftSysVol !== settings?.systemAudioVolumePct) {
+                    void onPatchSettings({ systemAudioVolumePct: draftSysVol });
+                  }
+                }}
+                className="flex-1 accent-amber-500 disabled:opacity-40"
+              />
+              <span className="w-12 text-right font-mono text-xs tabular-nums text-ink">
+                {draftSysVol}%
+              </span>
+            </div>
+          </div>
+
+          <div className="space-y-3 px-5 py-4">
+            <div className="flex items-center justify-between gap-6">
+              <div>
+                <p className="text-sm font-medium text-ink">Mikrofon Kaydı</p>
+                <p className="mt-0.5 text-xs text-ink-muted">
+                  Varsayılan mikrofonu klibe ekler (100% değerinde ekstra filtre eklenmez).
+                </p>
+              </div>
+              <ToggleSwitch
+                label="Mikrofon Kaydı"
+                checked={settings?.micEnabled ?? true}
+                disabled={isBusy || !snapshot}
+                onChange={(next) => void onPatchSettings({ micEnabled: next })}
+              />
+            </div>
+            <div className="flex items-center gap-3">
+              <span className="w-20 text-[11px] text-ink-subtle">Kazanç</span>
+              <input
+                type="range"
+                min={0}
+                max={200}
+                step={5}
+                value={draftMicVol}
+                disabled={isBusy || !(settings?.micEnabled ?? true)}
+                onChange={(e) => setDraftMicVol(Number(e.target.value))}
+                onPointerUp={() => {
+                  if (draftMicVol !== settings?.micVolumePct) {
+                    void onPatchSettings({ micVolumePct: draftMicVol });
+                  }
+                }}
+                onKeyUp={() => {
+                  if (draftMicVol !== settings?.micVolumePct) {
+                    void onPatchSettings({ micVolumePct: draftMicVol });
+                  }
+                }}
+                className="flex-1 accent-amber-500 disabled:opacity-40"
+              />
+              <span className="w-12 text-right font-mono text-xs tabular-nums text-ink">
+                {draftMicVol}%
+              </span>
+            </div>
           </div>
 
           <div className="flex items-center justify-between gap-6 px-5 py-4">
@@ -239,6 +378,150 @@ export function SettingsPage({
               disabled={isBusy || !snapshot}
               onChange={(next) => void onPatchSettings({ soundEnabled: next })}
             />
+          </div>
+        </div>
+      </section>
+
+      {/* Multi-Monitor (DXGI ddagrab) Selector */}
+      <section className="rounded-2xl border border-line bg-surface">
+        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3.5">
+          <div className="flex items-center gap-2">
+            <Monitor className="h-4 w-4 text-accent" />
+            <h2 className="text-sm font-semibold text-ink">Kayıt Monitörü (DXGI)</h2>
+          </div>
+          <div className="flex items-center gap-2">
+            <StatusBadge
+              tone="ok"
+              label={
+                monitorMode.kind === "auto_focus"
+                  ? `Aktif Pencere · Ekran ${recorder?.activeOutputIdx ?? 0}`
+                  : `Sabit · output_idx=${recorder?.activeOutputIdx ?? monitorMode.outputIdx}`
+              }
+            />
+            <button
+              type="button"
+              disabled={monitorsLoading}
+              onClick={() => void refreshMonitors()}
+              className="inline-flex h-7 items-center gap-1 rounded-md border border-line-strong bg-elevated px-2 text-[11px] font-medium text-ink-muted hover:bg-interactive hover:text-ink disabled:opacity-50"
+            >
+              <RefreshCw className={cn("h-3 w-3", monitorsLoading && "animate-spin")} />
+              Yenile
+            </button>
+          </div>
+        </header>
+
+        <div className="space-y-4 px-5 py-4">
+          {recorder?.monitorNotice && (
+            <div className="flex items-start gap-2.5 rounded-xl border border-accent/40 bg-accent-soft px-3.5 py-2.5 text-xs text-[#ffd98a]">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-accent-bright" />
+              <span>{recorder.monitorNotice}</span>
+            </div>
+          )}
+
+          {/* Mode switch */}
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <p className="text-sm font-medium text-ink">Monitör Seçim Modu</p>
+              <p className="mt-0.5 text-xs text-ink-muted">
+                Otomatik odak modunda yalnızca aktif pencere başka monitörde en az 2.5 sn sabit
+                kaldığında kayıt motoru yeniden başlatılır.
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5 rounded-lg border border-line bg-canvas p-1">
+              <button
+                type="button"
+                disabled={isBusy || !snapshot}
+                onClick={() =>
+                  void onPatchSettings({
+                    monitorMode: {
+                      kind: "fixed",
+                      outputIdx: recorder?.activeOutputIdx ?? 0,
+                    },
+                  })
+                }
+                className={cn(
+                  "rounded-md px-3 py-1 text-xs font-medium transition-colors disabled:opacity-50",
+                  monitorMode.kind === "fixed"
+                    ? "bg-accent text-[#141008]"
+                    : "text-ink-muted hover:bg-elevated hover:text-ink",
+                )}
+              >
+                Sabit Monitör
+              </button>
+              <button
+                type="button"
+                disabled={isBusy || !snapshot}
+                onClick={() => void onPatchSettings({ monitorMode: { kind: "auto_focus" } })}
+                className={cn(
+                  "rounded-md px-3 py-1 text-xs font-medium transition-colors disabled:opacity-50",
+                  monitorMode.kind === "auto_focus"
+                    ? "bg-accent text-[#141008]"
+                    : "text-ink-muted hover:bg-elevated hover:text-ink",
+                )}
+              >
+                Otomatik Odak
+              </button>
+            </div>
+          </div>
+
+          {/* Connected monitors grid */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {monitors.length === 0 ? (
+              <p className="col-span-full text-xs text-ink-subtle">
+                {monitorsLoading
+                  ? "Bağlı monitörler taranıyor…"
+                  : "Bağlı monitör bilgisi alınamadı."}
+              </p>
+            ) : (
+              monitors.map((mon) => {
+                const isSelected =
+                  monitorMode.kind === "fixed" && monitorMode.outputIdx === mon.outputIdx;
+                const isActivelyRecording = (recorder?.activeOutputIdx ?? 0) === mon.outputIdx;
+                return (
+                  <button
+                    key={mon.outputIdx}
+                    type="button"
+                    disabled={isBusy || !snapshot}
+                    onClick={() =>
+                      void onPatchSettings({
+                        monitorMode: { kind: "fixed", outputIdx: mon.outputIdx },
+                      })
+                    }
+                    className={cn(
+                      "flex flex-col items-start rounded-xl border p-3.5 text-left transition-colors disabled:opacity-50",
+                      isSelected
+                        ? "border-accent/60 bg-accent/[0.07]"
+                        : isActivelyRecording
+                          ? "border-line-strong bg-elevated/80"
+                          : "border-line bg-canvas/50 hover:border-line-strong hover:bg-elevated/50",
+                    )}
+                  >
+                    <div className="flex w-full items-center justify-between gap-2">
+                      <span className="truncate text-xs font-semibold text-ink">
+                        {mon.displayName}
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {mon.isPrimary && (
+                          <span className="rounded bg-elevated px-1.5 py-0.5 text-[10px] font-medium text-ink-muted">
+                            Birincil
+                          </span>
+                        )}
+                        <span className="rounded bg-canvas px-1.5 py-0.5 font-mono text-[10px] font-semibold text-accent-bright">
+                          #{mon.outputIdx}
+                        </span>
+                      </div>
+                    </div>
+                    <p className="mt-1.5 font-mono text-[11px] tabular-nums text-ink-muted">
+                      {mon.width}×{mon.height} · {mon.refreshHz} Hz
+                    </p>
+                    <p className="mt-0.5 font-mono text-[10px] text-ink-subtle">
+                      {mon.deviceName}
+                      {isActivelyRecording && " · Aktif kayıt"}
+                    </p>
+                  </button>
+                );
+              })
+            )}
           </div>
         </div>
       </section>
@@ -276,6 +559,36 @@ export function SettingsPage({
                 <FolderOpen className="h-3.5 w-3.5" />
                 Aç
               </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-line bg-canvas/70 px-3.5 py-3">
+            <div>
+              <p className="text-xs font-medium text-ink">Otomatik Depolama Sınırı</p>
+              <p className="mt-0.5 text-[11px] text-ink-muted">
+                Yeni klip kaydedildiğinde sınır aşılırsa en eski klipler ve küçük resimleri silinir.
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5 rounded-lg border border-line bg-canvas p-1">
+              {STORAGE_LIMITS.map((opt) => {
+                const selected = (settings?.maxStorageGb ?? 0) === opt.gb;
+                return (
+                  <button
+                    key={opt.gb}
+                    type="button"
+                    disabled={isBusy || !snapshot}
+                    onClick={() => void onPatchSettings({ maxStorageGb: opt.gb })}
+                    className={cn(
+                      "rounded-md px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-50",
+                      selected
+                        ? "bg-accent text-[#141008]"
+                        : "text-ink-muted hover:bg-elevated hover:text-ink",
+                    )}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -381,7 +694,10 @@ export function SettingsPage({
 
           <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
             <div className="text-xs text-ink-muted">
-              Çıkış yapıldığında FFmpeg zarifçe sonlandırılır ve <span className="font-mono text-ink">temp_buffer</span> silinir.
+              Tepsiye gizlendiğinde WebView2 (<span className="font-mono text-ink">TrySuspend</span>)
+              ve Windows Verimlilik Modu (<span className="font-mono text-ink">EcoQoS</span>)
+              otomatik devreye girer; arka plandaki FFmpeg kaydı kesintisiz sürer. Çıkışta{" "}
+              <span className="font-mono text-ink">temp_buffer</span> silinir.
             </div>
             <div className="flex items-center gap-2">
               <button
@@ -436,14 +752,17 @@ export function SettingsPage({
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <InfoRow
+              label="Sürüm"
+              value={`Clipper v${snapshot?.appVersion ?? "0.2.0"}`}
+            />
+            <InfoRow
               label="Aktif Kodlayıcı"
               value={activeEncoder?.displayName ?? "Taranıyor…"}
               icon={Cpu}
             />
-            <InfoRow label="Platform" value={snapshot?.platform ?? "Yükleniyor…"} />
             <InfoRow
               label="Aşama"
-              value={`Faz ${snapshot?.phase ?? 3} · Yayın Sürümü`}
+              value="v0.2.0 · Yayın Sürümü"
               icon={CheckCircle2}
             />
           </div>

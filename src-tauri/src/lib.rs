@@ -6,6 +6,8 @@ mod error;
 mod ffmpeg;
 mod hotkey;
 mod library;
+mod monitor;
+mod power;
 mod recorder;
 mod settings;
 mod sound;
@@ -112,12 +114,15 @@ pub fn run() {
             let registered = hotkey::apply_hotkey(app.handle(), &initial_hotkey).is_ok();
             app.state::<AppState>().set_hotkey_registered(registered);
 
-            // Start silently in the system tray when launched via OS autostart (--minimized).
+            // Start silently in the system tray (WebView2 suspended + Efficiency Mode) when launched via autostart.
             let launched_minimized = std::env::args().any(|arg| arg == "--minimized");
-            if !launched_minimized {
+            if launched_minimized {
+                power::enter_tray_efficiency_mode(app.handle());
+            } else {
                 window::show_main_window(app.handle());
             }
 
+            monitor::spawn_monitor_watcher(app.handle().clone());
             bootstrap_capture_engine(app.handle().clone());
             Ok(())
         })
@@ -127,6 +132,7 @@ pub fn run() {
                 if !state.is_quitting() && state.should_minimize_to_tray() {
                     api.prevent_close();
                     let _ = window.hide();
+                    power::enter_tray_efficiency_mode(window.app_handle());
                     let _ = window.emit(WINDOW_HIDDEN_TO_TRAY_EVENT, ());
                 } else {
                     state.mark_quitting();
@@ -138,6 +144,7 @@ pub fn run() {
             commands::set_recording_status,
             commands::toggle_recording_status,
             commands::update_settings,
+            commands::list_monitors,
             commands::reprobe_encoders,
             commands::save_clip_now,
             commands::list_clips,

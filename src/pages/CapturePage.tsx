@@ -123,6 +123,13 @@ export function CapturePage({
         </div>
       </div>
 
+      {recorder?.monitorNotice && (
+        <div className="flex items-start gap-2.5 rounded-xl border border-accent/40 bg-accent-soft p-3.5 text-xs text-[#ffd98a]">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-accent-bright" />
+          <span>{recorder.monitorNotice}</span>
+        </div>
+      )}
+
       {recorder?.lastError && (
         <div className="flex items-start gap-2.5 rounded-xl border border-[#ff4557]/35 bg-rec-soft p-3.5 text-xs text-[#ff9aa4]">
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />

@@ -3,10 +3,30 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
+use crate::monitor::MonitorMode;
+
 pub const SETTINGS_FILE_NAME: &str = "settings.json";
 pub const DEFAULT_HOTKEY: &str = "Ctrl+Shift+F10";
 pub const DEFAULT_CLIP_DURATION_SECS: u32 = 30;
 pub const SEGMENT_DURATION_SECS: u32 = 2;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum QualityProfile {
+    Balanced,
+    #[default]
+    High,
+    Ultra,
+}
+
+impl QualityProfile {
+    pub fn audio_bitrate(self) -> &'static str {
+        match self {
+            Self::Ultra => "256k",
+            Self::Balanced | Self::High => "192k",
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -15,16 +35,24 @@ pub struct AppSettings {
     pub clip_duration_secs: u32,
     /// Capture frame rate (30 or 60 FPS).
     pub fps: u32,
-    /// Global shortcut string (default: "Alt+F10").
+    /// Global shortcut string (default: "Ctrl+Shift+F10").
     pub hotkey: String,
     pub mic_enabled: bool,
     pub system_audio_enabled: bool,
+    /// Per-channel volume gain in percent (0..=200, default 100 = zero filter overhead).
+    pub system_audio_volume_pct: u32,
+    pub mic_volume_pct: u32,
+    /// Quality profile (Balanced / High / Ultra, default High).
+    pub quality_profile: QualityProfile,
+    /// Auto storage cap in GB (0 = disabled; 10, 25, 50).
+    pub max_storage_gb: u32,
     /// Absolute path where saved `.mp4` clips are stored.
     pub clips_dir: String,
     pub minimize_to_tray: bool,
     pub show_tray_status_badge: bool,
     pub sound_enabled: bool,
     pub autostart_enabled: bool,
+    pub monitor_mode: MonitorMode,
 }
 
 impl Default for AppSettings {
@@ -35,11 +63,16 @@ impl Default for AppSettings {
             hotkey: DEFAULT_HOTKEY.to_string(),
             mic_enabled: true,
             system_audio_enabled: true,
+            system_audio_volume_pct: 100,
+            mic_volume_pct: 100,
+            quality_profile: QualityProfile::default(),
+            max_storage_gb: 0,
             clips_dir: String::new(),
             minimize_to_tray: true,
             show_tray_status_badge: true,
             sound_enabled: true,
             autostart_enabled: false,
+            monitor_mode: MonitorMode::default(),
         }
     }
 }
@@ -52,11 +85,16 @@ pub struct SettingsPatch {
     pub hotkey: Option<String>,
     pub mic_enabled: Option<bool>,
     pub system_audio_enabled: Option<bool>,
+    pub system_audio_volume_pct: Option<u32>,
+    pub mic_volume_pct: Option<u32>,
+    pub quality_profile: Option<QualityProfile>,
+    pub max_storage_gb: Option<u32>,
     pub clips_dir: Option<String>,
     pub minimize_to_tray: Option<bool>,
     pub show_tray_status_badge: Option<bool>,
     pub sound_enabled: Option<bool>,
     pub autostart_enabled: Option<bool>,
+    pub monitor_mode: Option<MonitorMode>,
 }
 
 impl SettingsPatch {
@@ -65,6 +103,10 @@ impl SettingsPatch {
             || self.fps.is_some()
             || self.mic_enabled.is_some()
             || self.system_audio_enabled.is_some()
+            || self.system_audio_volume_pct.is_some()
+            || self.mic_volume_pct.is_some()
+            || self.quality_profile.is_some()
+            || self.monitor_mode.is_some()
     }
 }
 
@@ -97,9 +139,16 @@ pub fn sanitize_fps(fps: u32) -> u32 {
     if fps >= 60 { 60 } else { 30 }
 }
 
+pub fn sanitize_volume_pct(pct: u32) -> u32 {
+    pct.min(200)
+}
+
 pub fn normalize_settings(mut settings: AppSettings, fallback_clips_dir: &Path) -> AppSettings {
     settings.clip_duration_secs = sanitize_clip_duration(settings.clip_duration_secs);
     settings.fps = sanitize_fps(settings.fps);
+    settings.system_audio_volume_pct = sanitize_volume_pct(settings.system_audio_volume_pct);
+    settings.mic_volume_pct = sanitize_volume_pct(settings.mic_volume_pct);
+    settings.max_storage_gb = settings.max_storage_gb.min(500);
     if settings.hotkey.trim().is_empty() {
         settings.hotkey = DEFAULT_HOTKEY.to_string();
     } else {
@@ -168,11 +217,16 @@ mod tests {
             hotkey: "Ctrl+Shift+F9".to_string(),
             mic_enabled: false,
             system_audio_enabled: true,
+            system_audio_volume_pct: 125,
+            mic_volume_pct: 250,
+            quality_profile: QualityProfile::Ultra,
+            max_storage_gb: 25,
             clips_dir: "D:\\MyClips".to_string(),
             minimize_to_tray: false,
             show_tray_status_badge: true,
             sound_enabled: false,
             autostart_enabled: true,
+            monitor_mode: MonitorMode::Fixed { output_idx: 1 },
         };
         let normalized = normalize_settings(prefs, &fallback);
         save_settings(&file, &normalized).unwrap();
@@ -187,6 +241,11 @@ mod tests {
         assert!(!reloaded.minimize_to_tray);
         assert!(!reloaded.sound_enabled);
         assert!(reloaded.autostart_enabled);
+        assert_eq!(reloaded.system_audio_volume_pct, 125);
+        assert_eq!(reloaded.mic_volume_pct, 200);
+        assert_eq!(reloaded.quality_profile, QualityProfile::Ultra);
+        assert_eq!(reloaded.max_storage_gb, 25);
+        assert_eq!(reloaded.monitor_mode, MonitorMode::Fixed { output_idx: 1 });
 
         let _ = std::fs::remove_dir_all(&dir);
     }

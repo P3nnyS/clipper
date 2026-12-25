@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::ffmpeg::configure_background_command;
+use crate::settings::QualityProfile;
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(6);
 
@@ -254,29 +255,42 @@ pub fn select_best_from_probes(probes: Vec<EncoderProbeResult>) -> EncoderReport
     }
 }
 
-/// Returns tuned low-latency H.264 encoder arguments aligned to 2-second IDR keyframes.
-pub fn build_encoder_args(kind: EncoderKind, fps: u32, segment_duration_secs: u32) -> Vec<String> {
+/// Returns tuned low-latency H.264 encoder arguments aligned to 2-second IDR keyframes
+/// for the requested quality profile (`Balanced`, `High`, `Ultra`).
+pub fn build_encoder_args(
+    kind: EncoderKind,
+    fps: u32,
+    segment_duration_secs: u32,
+    profile: QualityProfile,
+) -> Vec<String> {
     let gop = (fps.max(1) * segment_duration_secs.max(1)).to_string();
     let mut args = vec!["-c:v".to_string(), kind.ffmpeg_name().to_string()];
 
     match kind {
         EncoderKind::Nvenc => {
+            let (preset, cq, bitrate, maxrate, bufsize) = match profile {
+                QualityProfile::Balanced => ("p4", "24", "10M", "16M", "24M"),
+                QualityProfile::High => ("p4", "20", "18M", "28M", "40M"),
+                QualityProfile::Ultra => ("p5", "17", "30M", "45M", "64M"),
+            };
             args.extend(
                 [
                     "-preset",
-                    "p1",
+                    preset,
                     "-tune",
                     "ll",
                     "-rc",
                     "vbr",
                     "-cq",
-                    "24",
+                    cq,
                     "-b:v",
-                    "8M",
+                    bitrate,
                     "-maxrate",
-                    "12M",
+                    maxrate,
                     "-bufsize",
-                    "16M",
+                    bufsize,
+                    "-spatial-aq",
+                    "1",
                     "-g",
                     &gop,
                     "-keyint_min",
@@ -291,20 +305,27 @@ pub fn build_encoder_args(kind: EncoderKind, fps: u32, segment_duration_secs: u3
             );
         }
         EncoderKind::Amf => {
+            let (quality, qvbr, bitrate, maxrate, bufsize) = match profile {
+                QualityProfile::Balanced => ("speed", "24", "10M", "16M", "24M"),
+                QualityProfile::High => ("balanced", "20", "18M", "28M", "40M"),
+                QualityProfile::Ultra => ("quality", "17", "30M", "45M", "64M"),
+            };
             args.extend(
                 [
                     "-usage",
                     "ultralowlatency",
                     "-quality",
-                    "speed",
+                    quality,
                     "-rc",
                     "vbr_peak",
+                    "-qvbr_quality_level",
+                    qvbr,
                     "-b:v",
-                    "8M",
+                    bitrate,
                     "-maxrate",
-                    "12M",
+                    maxrate,
                     "-bufsize",
-                    "16M",
+                    bufsize,
                     "-g",
                     &gop,
                     "-keyint_min",
@@ -317,18 +338,23 @@ pub fn build_encoder_args(kind: EncoderKind, fps: u32, segment_duration_secs: u3
             );
         }
         EncoderKind::Qsv => {
+            let (preset, global_q, bitrate, maxrate, bufsize) = match profile {
+                QualityProfile::Balanced => ("veryfast", "24", "10M", "16M", "24M"),
+                QualityProfile::High => ("faster", "20", "18M", "28M", "40M"),
+                QualityProfile::Ultra => ("fast", "17", "30M", "45M", "64M"),
+            };
             args.extend(
                 [
                     "-preset",
-                    "veryfast",
+                    preset,
                     "-global_quality",
-                    "24",
+                    global_q,
                     "-b:v",
-                    "8M",
+                    bitrate,
                     "-maxrate",
-                    "12M",
+                    maxrate,
                     "-bufsize",
-                    "16M",
+                    bufsize,
                     "-g",
                     &gop,
                     "-keyint_min",
@@ -341,18 +367,23 @@ pub fn build_encoder_args(kind: EncoderKind, fps: u32, segment_duration_secs: u3
             );
         }
         EncoderKind::Libx264 => {
+            let (preset, crf, maxrate, bufsize) = match profile {
+                QualityProfile::Balanced => ("ultrafast", "24", "12M", "18M"),
+                QualityProfile::High => ("superfast", "20", "22M", "32M"),
+                QualityProfile::Ultra => ("veryfast", "17", "35M", "50M"),
+            };
             args.extend(
                 [
                     "-preset",
-                    "ultrafast",
+                    preset,
                     "-tune",
                     "zerolatency",
                     "-crf",
-                    "24",
+                    crf,
                     "-maxrate",
-                    "10M",
+                    maxrate,
                     "-bufsize",
-                    "15M",
+                    bufsize,
                     "-pix_fmt",
                     "yuv420p",
                     "-g",

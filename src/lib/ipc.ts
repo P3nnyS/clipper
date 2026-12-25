@@ -5,6 +5,7 @@ import type {
   AppSnapshot,
   ClipItem,
   ClipSavePayload,
+  MonitorInfo,
   RecorderMetricsEvent,
   RecordingStatus,
   SettingsPatch,
@@ -34,15 +35,21 @@ const BROWSER_PREVIEW_SNAPSHOT: AppSnapshot = {
     hotkey: "Ctrl+Shift+F10",
     micEnabled: true,
     systemAudioEnabled: true,
+    systemAudioVolumePct: 100,
+    micVolumePct: 100,
+    qualityProfile: "high",
+    maxStorageGb: 0,
     clipsDir: "Videolar\\Clipper",
     minimizeToTray: true,
     showTrayStatusBadge: true,
     soundEnabled: true,
     autostartEnabled: false,
+    monitorMode: { kind: "fixed", outputIdx: 0 },
   },
   settingsFile: "AppData\\Roaming\\com.clipper.desktop\\settings.json",
   hotkeyRegistered: false,
   isSavingClip: false,
+  efficiencyModeActive: false,
   clipsDirExists: false,
   ffmpegStatus: {
     kind: "missing",
@@ -56,6 +63,8 @@ const BROWSER_PREVIEW_SNAPSHOT: AppSnapshot = {
   recorder: {
     captureBackend: null,
     captureBackendLabel: null,
+    activeOutputIdx: 0,
+    monitorNotice: null,
     audioModeLabel: "Önizleme",
     tempBufferDir: "AppData\\Local\\com.clipper.desktop\\temp_buffer",
     segmentDurationSecs: 2,
@@ -71,7 +80,7 @@ const BROWSER_PREVIEW_SNAPSHOT: AppSnapshot = {
       micAudioAvailable: false,
     },
   },
-  appVersion: "0.1.0",
+  appVersion: "0.2.0",
   platform: "browser-preview",
   phase: 3,
   trayActive: false,
@@ -126,6 +135,13 @@ export async function updateSettings(patch: SettingsPatch): Promise<AppSnapshot>
     return previewState;
   }
   return invoke<AppSnapshot>("update_settings", { patch });
+}
+
+export async function listMonitors(): Promise<MonitorInfo[]> {
+  if (!isTauriRuntime()) {
+    return [];
+  }
+  return invoke<MonitorInfo[]>("list_monitors");
 }
 
 export async function reprobeEncoders(): Promise<AppSnapshot> {

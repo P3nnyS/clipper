@@ -21,6 +21,7 @@ pub struct ClipSavePayload {
     pub clip: ClipItem,
     pub segments_used: usize,
     pub elapsed_ms: u64,
+    pub pruned_count: usize,
 }
 
 /// Returns the completed `.ts` segments ready to be concatenated, strictly skipping
@@ -60,6 +61,116 @@ pub fn build_concat_list_content(segments: &[PathBuf]) -> String {
     out
 }
 
+/// Cleans an executable stem or app label into a filesystem-safe clip filename prefix.
+pub fn sanitize_app_prefix(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("explorer")
+        || trimmed.eq_ignore_ascii_case("ShellExperienceHost")
+        || trimmed.eq_ignore_ascii_case("SearchHost")
+        || trimmed.eq_ignore_ascii_case("StartMenuExperienceHost")
+    {
+        return "Desktop".to_string();
+    }
+
+    let mut out = String::with_capacity(trimmed.len().min(32));
+    let mut last_was_sep = false;
+    for ch in trimmed.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch);
+            last_was_sep = false;
+        } else if (ch == '-' || ch == '_' || ch == ' ') && !out.is_empty() && !last_was_sep {
+            out.push(if ch == ' ' { '_' } else { ch });
+            last_was_sep = true;
+        }
+        if out.len() >= 32 {
+            break;
+        }
+    }
+
+    let cleaned = out.trim_matches(|c| c == '_' || c == '-');
+    if cleaned.is_empty() {
+        "Desktop".to_string()
+    } else {
+        cleaned.to_string()
+    }
+}
+
+#[cfg(windows)]
+fn foreground_app_prefix() -> String {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+    use windows::core::PWSTR;
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId,
+    };
+
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.0.is_null() {
+            return "Desktop".to_string();
+        }
+
+        let mut class_buf = [0u16; 64];
+        let class_len = GetClassNameW(hwnd, &mut class_buf);
+        if class_len > 0 {
+            let class_name = OsString::from_wide(&class_buf[..class_len as usize])
+                .to_string_lossy()
+                .into_owned();
+            if matches!(
+                class_name.as_str(),
+                "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+            ) {
+                return "Desktop".to_string();
+            }
+        }
+
+        let mut pid: u32 = 0;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == 0 {
+            return "Desktop".to_string();
+        }
+
+        let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return "Desktop".to_string();
+        };
+
+        let mut path_buf = vec![0u16; 512];
+        let mut path_len = path_buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(
+            handle,
+            PROCESS_NAME_FORMAT(0),
+            PWSTR(path_buf.as_mut_ptr()),
+            &mut path_len,
+        )
+        .is_ok();
+        let _ = CloseHandle(handle);
+
+        if !ok || path_len == 0 {
+            return "Desktop".to_string();
+        }
+
+        let full_path = OsString::from_wide(&path_buf[..path_len as usize])
+            .to_string_lossy()
+            .into_owned();
+        let stem = Path::new(&full_path)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Desktop");
+        sanitize_app_prefix(stem)
+    }
+}
+
+#[cfg(not(windows))]
+fn foreground_app_prefix() -> String {
+    "Desktop".to_string()
+}
+
 #[cfg(windows)]
 fn local_timestamp_stamp() -> String {
     use windows::Win32::System::SystemInformation::GetLocalTime;
@@ -79,19 +190,20 @@ fn local_timestamp_stamp() -> String {
     format!("{secs}")
 }
 
-pub fn generate_unique_clip_path(clips_dir: &Path) -> PathBuf {
+pub fn generate_unique_clip_path(clips_dir: &Path, app_prefix: &str) -> PathBuf {
+    let prefix = sanitize_app_prefix(app_prefix);
     let stamp = local_timestamp_stamp();
-    let base = clips_dir.join(format!("Clip_{stamp}.mp4"));
+    let base = clips_dir.join(format!("{prefix}_{stamp}.mp4"));
     if !base.exists() {
         return base;
     }
     for idx in 2..=999 {
-        let candidate = clips_dir.join(format!("Clip_{stamp}_{idx}.mp4"));
+        let candidate = clips_dir.join(format!("{prefix}_{stamp}_{idx}.mp4"));
         if !candidate.exists() {
             return candidate;
         }
     }
-    clips_dir.join(format!("Clip_{stamp}_extra.mp4"))
+    clips_dir.join(format!("{prefix}_{stamp}_extra.mp4"))
 }
 
 fn run_concat_ffmpeg(
@@ -181,9 +293,11 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
     let buffer_dir = app.state::<RecorderManager>().temp_buffer_dir().to_path_buf();
     let is_recording = app.state::<RecorderManager>().is_running();
     let max_completed = (settings.clip_duration_secs / SEGMENT_DURATION_SECS).max(1) as usize;
+    let max_storage_gb = settings.max_storage_gb;
     let started = std::time::Instant::now();
+    let app_prefix = foreground_app_prefix();
 
-    let (clip_item, segments_used) = tokio::task::spawn_blocking(move || {
+    let (clip_item, segments_used, pruned_count) = tokio::task::spawn_blocking(move || {
         std::fs::create_dir_all(&clips_dir)
             .map_err(|err| format!("Klip klasörü oluşturulamadı: {err}"))?;
 
@@ -196,11 +310,12 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
             );
         }
 
-        let output_path = generate_unique_clip_path(&clips_dir);
+        let output_path = generate_unique_clip_path(&clips_dir, &app_prefix);
         run_concat_ffmpeg(&ffmpeg_path, &selected, &buffer_dir, &output_path)?;
 
         let item = library::build_clip_item(&ffmpeg_path, &clips_dir, &output_path, true)?;
-        Ok::<(ClipItem, usize), String>((item, selected.len()))
+        let pruned = library::enforce_storage_limit(&clips_dir, max_storage_gb, Some(&output_path));
+        Ok::<(ClipItem, usize, usize), String>((item, selected.len(), pruned))
     })
     .await
     .map_err(|err| format!("Klip kayıt görevi hatası: {err}"))??;
@@ -210,6 +325,7 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
         clip: clip_item.clone(),
         segments_used,
         elapsed_ms,
+        pruned_count,
     };
 
     if settings.sound_enabled {
@@ -257,6 +373,16 @@ mod tests {
         let paused_picked = select_completed_segments(segs, false, 15);
         assert_eq!(paused_picked.len(), 4);
         assert_eq!(paused_picked.last().unwrap(), &PathBuf::from("seg_000004.ts"));
+    }
+
+    #[test]
+    fn sanitizes_foreground_app_prefixes_safely() {
+        assert_eq!(sanitize_app_prefix("Valorant"), "Valorant");
+        assert_eq!(sanitize_app_prefix("VALORANT-Win64-Shipping"), "VALORANT-Win64-Shipping");
+        assert_eq!(sanitize_app_prefix("explorer"), "Desktop");
+        assert_eq!(sanitize_app_prefix("ShellExperienceHost"), "Desktop");
+        assert_eq!(sanitize_app_prefix("My:Game*?<> / 2!"), "MyGame_2");
+        assert_eq!(sanitize_app_prefix("   "), "Desktop");
     }
 
     #[test]

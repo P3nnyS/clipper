@@ -304,6 +304,91 @@ pub fn delete_clip(clips_dir: &Path, target_path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Removes the oldest clips (and matching `.thumbs/*.jpg` files) until total folder size
+/// fits within `max_storage_gb` (`0` = disabled). Never removes `protected_path`.
+pub fn enforce_storage_limit(
+    clips_dir: &Path,
+    max_storage_gb: u32,
+    protected_path: Option<&Path>,
+) -> usize {
+    if max_storage_gb == 0 {
+        return 0;
+    }
+    let limit_bytes = u64::from(max_storage_gb) * 1024 * 1024 * 1024;
+    enforce_storage_limit_bytes(clips_dir, limit_bytes, protected_path)
+}
+
+pub fn enforce_storage_limit_bytes(
+    clips_dir: &Path,
+    limit_bytes: u64,
+    protected_path: Option<&Path>,
+) -> usize {
+    if !clips_dir.exists() {
+        return 0;
+    }
+    let Ok(entries) = std::fs::read_dir(clips_dir) else {
+        return 0;
+    };
+
+    let protected_canon = protected_path.and_then(|p| p.canonicalize().ok());
+    let mut files: Vec<(PathBuf, u64, std::time::SystemTime)> = Vec::new();
+    let mut total_bytes: u64 = 0;
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let lower = name.to_lowercase();
+        if !lower.ends_with(".mp4") || lower.ends_with(".part.mp4") {
+            continue;
+        }
+        if let Ok(meta) = entry.metadata() {
+            let size = meta.len();
+            let stamp = meta
+                .created()
+                .or_else(|_| meta.modified())
+                .unwrap_or(std::time::UNIX_EPOCH);
+            total_bytes = total_bytes.saturating_add(size);
+            files.push((path, size, stamp));
+        }
+    }
+
+    if total_bytes <= limit_bytes {
+        return 0;
+    }
+
+    // Oldest first so we prune aged clips while preserving recent highlights.
+    files.sort_by(|a, b| a.2.cmp(&b.2).then_with(|| a.0.file_name().cmp(&b.0.file_name())));
+
+    let mut removed = 0usize;
+    for (path, size, _) in files {
+        if total_bytes <= limit_bytes {
+            break;
+        }
+        if let Some(ref protected) = protected_canon {
+            if let Ok(canon) = path.canonicalize() {
+                if &canon == protected {
+                    continue;
+                }
+            }
+        }
+        let thumb = thumbnail_path_for(clips_dir, &path);
+        if std::fs::remove_file(&path).is_ok() {
+            if thumb.is_file() {
+                let _ = std::fs::remove_file(thumb);
+            }
+            total_bytes = total_bytes.saturating_sub(size);
+            removed += 1;
+        }
+    }
+
+    removed
+}
+
 pub fn reveal_in_explorer(target_path: &Path) -> Result<(), String> {
     #[cfg(windows)]
     {
@@ -453,5 +538,37 @@ mod tests {
         assert_eq!(w, Some(2560));
         assert_eq!(h, Some(1440));
         assert_eq!(fps, Some(30.0));
+    }
+
+    #[test]
+    fn enforces_storage_limit_removing_oldest_clips_and_thumbs() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("clipper_storage_test_{nonce}"));
+        let thumbs = dir.join(THUMBS_DIR_NAME);
+        std::fs::create_dir_all(&thumbs).unwrap();
+
+        let old_clip = dir.join("Clip_2026-01-01_00-00-00.mp4");
+        let mid_clip = dir.join("Clip_2026-01-02_00-00-00.mp4");
+        let new_clip = dir.join("Clip_2026-01-03_00-00-00.mp4");
+
+        std::fs::write(&old_clip, vec![0u8; 4000]).unwrap();
+        std::fs::write(thumbs.join("Clip_2026-01-01_00-00-00.jpg"), vec![0u8; 10]).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        std::fs::write(&mid_clip, vec![0u8; 4000]).unwrap();
+        std::fs::write(thumbs.join("Clip_2026-01-02_00-00-00.jpg"), vec![0u8; 10]).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        std::fs::write(&new_clip, vec![0u8; 4000]).unwrap();
+
+        let removed = enforce_storage_limit_bytes(&dir, 8500, Some(&new_clip));
+        assert_eq!(removed, 1);
+        assert!(!old_clip.exists());
+        assert!(!thumbs.join("Clip_2026-01-01_00-00-00.jpg").exists());
+        assert!(mid_clip.exists());
+        assert!(new_clip.exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
