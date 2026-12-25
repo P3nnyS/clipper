@@ -143,6 +143,7 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
             <EditorPage
               clips={videoClips.filter((c) => !c.isProcessing)}
               selectedClip={editingClip}
+              activeEncoderName={snapshot?.encoderReport.active?.ffmpegName}
               onSelectClip={setEditingClip}
               onClipUpdated={(updated) => {
                 setEditingClip(updated);

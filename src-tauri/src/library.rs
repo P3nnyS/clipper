@@ -975,39 +975,55 @@ pub fn trim_clip_with_mode(
         None
     };
 
-    let args = clipper::build_trim_ffmpeg_args(
-        &canonical_source,
-        &tmp_output,
-        start_secs,
-        end_secs,
-        trim_mode,
-        encoder_kind,
-        fps,
-        profile,
-        resolution,
-    );
+    let candidates = clipper::trim_encoder_candidates(trim_mode, encoder_kind);
+    let mut last_err: Option<String> = None;
+    let mut succeeded = false;
 
-    let mut cmd = Command::new(ffmpeg_path);
-    cmd.args(&args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
-    configure_background_command(&mut cmd);
+    for candidate in candidates {
+        let args = clipper::build_trim_ffmpeg_args(
+            &canonical_source,
+            &tmp_output,
+            start_secs,
+            end_secs,
+            trim_mode,
+            candidate,
+            fps,
+            profile,
+            resolution,
+        );
 
-    let output = cmd.output().map_err(|err| {
+        let mut cmd = Command::new(ffmpeg_path);
+        cmd.args(&args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped());
+        configure_background_command(&mut cmd);
+
+        match cmd.output() {
+            Ok(output) if output.status.success() => {
+                succeeded = true;
+                break;
+            }
+            Ok(output) => {
+                let _ = std::fs::remove_file(&tmp_output);
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                let detail = stderr.trim();
+                last_err = Some(if detail.is_empty() {
+                    format!("FFmpeg trim error: {}", output.status)
+                } else {
+                    format!("FFmpeg trim error: {detail}")
+                });
+            }
+            Err(err) => {
+                let _ = std::fs::remove_file(&tmp_output);
+                return Err(format!("Failed to start trim: {err}"));
+            }
+        }
+    }
+
+    if !succeeded {
         let _ = std::fs::remove_file(&tmp_output);
-        format!("Failed to start trim: {err}")
-    })?;
-
-    if !output.status.success() {
-        let _ = std::fs::remove_file(&tmp_output);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let detail = stderr.trim();
-        return Err(if detail.is_empty() {
-            format!("FFmpeg trim error: {}", output.status)
-        } else {
-            format!("FFmpeg trim error: {detail}")
-        });
+        return Err(last_err.unwrap_or_else(|| "FFmpeg trim failed.".to_string()));
     }
 
     if overwrite {
@@ -1023,6 +1039,10 @@ pub fn trim_clip_with_mode(
         }
         let _ = std::fs::remove_file(&backup);
         remove_cached_sidecars(clips_dir, &dest_path);
+        if let Ok(mut cache) = metadata_cache().lock() {
+            cache.remove(&dest_path);
+            cache.remove(source_path);
+        }
     } else {
         std::fs::rename(&tmp_output, &dest_path).map_err(|err| {
             let _ = std::fs::remove_file(&tmp_output);

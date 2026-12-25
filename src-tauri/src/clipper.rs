@@ -44,6 +44,16 @@ pub enum TrimMode {
     FrameAccurate,
 }
 
+/// Returns ordered encoder attempts for trimming: frame-accurate hardware encodes fall back
+/// once to `libx264` if the GPU encoder fails (e.g. concurrent session limit during recording).
+pub fn trim_encoder_candidates(mode: TrimMode, preferred: EncoderKind) -> Vec<EncoderKind> {
+    match mode {
+        TrimMode::LosslessCopy => vec![preferred],
+        TrimMode::FrameAccurate if preferred.is_hardware() => vec![preferred, EncoderKind::Libx264],
+        TrimMode::FrameAccurate => vec![EncoderKind::Libx264],
+    }
+}
+
 /// Builds FFmpeg CLI arguments for either fast lossless (`-c copy`) or frame-accurate
 /// re-encoded trimming (active GPU encoder with `libx264` fallback).
 #[allow(clippy::too_many_arguments)]
@@ -1561,5 +1571,29 @@ mod tests {
         assert!(acc_cpu.windows(2).any(|w| w == ["-c:v", "libx264"]));
         assert!(acc_cpu.windows(2).any(|w| w == ["-pix_fmt", "yuv420p"]));
         assert!(acc_cpu.windows(2).any(|w| w == ["-b:a", "192k"]));
+    }
+
+    #[test]
+    fn returns_libx264_fallback_candidate_for_hardware_frame_accurate_trim() {
+        assert_eq!(
+            trim_encoder_candidates(TrimMode::LosslessCopy, EncoderKind::Nvenc),
+            vec![EncoderKind::Nvenc]
+        );
+        assert_eq!(
+            trim_encoder_candidates(TrimMode::FrameAccurate, EncoderKind::Nvenc),
+            vec![EncoderKind::Nvenc, EncoderKind::Libx264]
+        );
+        assert_eq!(
+            trim_encoder_candidates(TrimMode::FrameAccurate, EncoderKind::Amf),
+            vec![EncoderKind::Amf, EncoderKind::Libx264]
+        );
+        assert_eq!(
+            trim_encoder_candidates(TrimMode::FrameAccurate, EncoderKind::Qsv),
+            vec![EncoderKind::Qsv, EncoderKind::Libx264]
+        );
+        assert_eq!(
+            trim_encoder_candidates(TrimMode::FrameAccurate, EncoderKind::Libx264),
+            vec![EncoderKind::Libx264]
+        );
     }
 }
