@@ -1,13 +1,29 @@
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 
 use crate::recorder::{self, RecorderManager};
-use crate::state::{AppState, APP_STATE_CHANGED_EVENT};
+use crate::state::AppState;
 
-pub const AUTO_FOCUS_DEBOUNCE: Duration = Duration::from_millis(2500);
+pub const AUTO_FOCUS_DEBOUNCE: Duration = Duration::from_millis(1500);
 const WATCH_POLL_INTERVAL: Duration = Duration::from_millis(500);
+
+/// Returns true for Windows shell/desktop/taskbar window classes that should not trigger monitor switches.
+pub fn is_shell_window_class(class_name: &str) -> bool {
+    matches!(
+        class_name,
+        "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "Progman" | "WorkerW"
+    )
+}
+
+/// Finds the DXGI monitor containing the given virtual-desktop point `(cx, cy)`.
+pub fn monitor_idx_for_point(monitors: &[MonitorInfo], cx: i32, cy: i32) -> Option<u32> {
+    monitors
+        .iter()
+        .find(|m| cx >= m.left && cx < m.right && cy >= m.top && cy < m.bottom)
+        .map(|m| m.output_idx)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -59,6 +75,10 @@ impl MonitorDebounceState {
             pending_since: None,
             debounce,
         }
+    }
+
+    pub fn active_idx(&self) -> u32 {
+        self.active_idx
     }
 
     pub fn sync_active(&mut self, idx: u32) {
@@ -138,13 +158,16 @@ mod imp {
     use std::os::windows::ffi::{OsStrExt, OsStringExt};
 
     use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{POINT, RECT};
     use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1};
     use windows::Win32::Graphics::Gdi::{
-        EnumDisplayDevicesW, EnumDisplaySettingsW, GetMonitorInfoW, MonitorFromWindow,
-        DEVMODEW, DISPLAY_DEVICEW, ENUM_CURRENT_SETTINGS, MONITORINFOEXW,
-        MONITOR_DEFAULTTOPRIMARY,
+        EnumDisplayDevicesW, EnumDisplaySettingsW, GetMonitorInfoW, MonitorFromPoint,
+        MonitorFromWindow, DEVMODEW, DISPLAY_DEVICEW, ENUM_CURRENT_SETTINGS, MONITORINFOEXW,
+        MONITOR_DEFAULTTONEAREST,
     };
-    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, MONITORINFOF_PRIMARY};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClassNameW, GetForegroundWindow, GetWindowRect, MONITORINFOF_PRIMARY,
+    };
 
     fn utf16_null_to_string(buf: &[u16]) -> String {
         let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
@@ -286,30 +309,54 @@ mod imp {
         if hwnd.0.is_null() {
             return None;
         }
-        let hmon = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY) };
-        if hmon.0.is_null() {
-            return None;
+
+        // Ignore desktop and taskbar focus so clicking the shell never changes the active recording monitor.
+        let mut class_buf = [0u16; 64];
+        let class_len = unsafe { GetClassNameW(hwnd, &mut class_buf) };
+        if class_len > 0 {
+            let class_name = utf16_null_to_string(&class_buf[..class_len as usize]);
+            if is_shell_window_class(&class_name) {
+                return None;
+            }
         }
 
-        let mut info = MONITORINFOEXW::default();
-        info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
-        if !unsafe { GetMonitorInfoW(hmon, &mut info.monitorInfo) }.as_bool() {
-            return None;
+        let mut rect = RECT::default();
+        let has_rect = unsafe { GetWindowRect(hwnd, &mut rect) }.is_ok();
+        let center = has_rect.then_some((
+            (rect.left + rect.right) / 2,
+            (rect.top + rect.bottom) / 2,
+        ));
+
+        // Resolve via the window center point first, falling back to nearest monitor for the HWND.
+        let hmon = unsafe {
+            if let Some((cx, cy)) = center {
+                MonitorFromPoint(POINT { x: cx, y: cy }, MONITOR_DEFAULTTONEAREST)
+            } else {
+                MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)
+            }
+        };
+
+        if !hmon.0.is_null() {
+            let mut info = MONITORINFOEXW::default();
+            info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+            if unsafe { GetMonitorInfoW(hmon, &mut info.monitorInfo) }.as_bool() {
+                let dev_name = utf16_null_to_string(&info.szDevice);
+                if let Some(found) = monitors
+                    .iter()
+                    .find(|m| m.device_name.eq_ignore_ascii_case(&dev_name))
+                {
+                    return Some(found.output_idx);
+                }
+                if (info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY) != 0 {
+                    if let Some(primary) = monitors.iter().find(|m| m.is_primary) {
+                        return Some(primary.output_idx);
+                    }
+                }
+            }
         }
 
-        let dev_name = utf16_null_to_string(&info.szDevice);
-        if let Some(found) = monitors
-            .iter()
-            .find(|m| m.device_name.eq_ignore_ascii_case(&dev_name))
-        {
-            return Some(found.output_idx);
-        }
-
-        if (info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY) != 0 {
-            return monitors
-                .iter()
-                .find(|m| m.is_primary)
-                .map(|m| m.output_idx);
+        if let Some((cx, cy)) = center {
+            return monitor_idx_for_point(monitors, cx, cy);
         }
 
         None
@@ -337,7 +384,7 @@ pub fn foreground_monitor_output_idx(monitors: &[MonitorInfo]) -> Option<u32> {
     imp::foreground_monitor_output_idx(monitors)
 }
 
-/// Spawns a lightweight monitor watcher handling `auto_focus` (2.5s debounce) and
+/// Spawns a lightweight monitor watcher handling `auto_focus` (1.5s debounce) and
 /// unplugged-monitor recovery back to primary (`output_idx = 0`).
 pub fn spawn_monitor_watcher(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
@@ -360,9 +407,13 @@ pub fn spawn_monitor_watcher(app: AppHandle) {
                 continue;
             }
 
+            // Read settings live every tick so switching Fixed -> AutoFocus takes effect immediately.
             let settings = state.current_settings();
             let current_active = state.active_output_idx();
-            debounce.sync_active(current_active);
+            // Only resync debounce when the actual active monitor changed externally (never wipe pending timers!).
+            if debounce.active_idx() != current_active {
+                debounce.sync_active(current_active);
+            }
 
             match settings.monitor_mode {
                 MonitorMode::AutoFocus => {
@@ -376,21 +427,17 @@ pub fn spawn_monitor_watcher(app: AppHandle) {
                     .await
                     .ok()
                     .flatten();
-                    let (target, notice) =
-                        resolve_target_output_idx(&settings.monitor_mode, &monitors, fg_idx);
-                    if let Some(msg) = notice {
-                        state.set_monitor_notice(Some(msg));
-                        if let Ok(snapshot) = state.snapshot(&app) {
-                            let _ = app.emit(APP_STATE_CHANGED_EVENT, snapshot);
-                        }
-                    }
 
-                    if let Some(switch_to) = debounce.observe(target, Instant::now()) {
+                    // Ignore shell/desktop/taskbar focus changes (keep current active monitor untouched).
+                    let Some(observed) = fg_idx else {
+                        continue;
+                    };
+
+                    if let Some(switch_to) = debounce.observe(observed, Instant::now()) {
                         let _ = recorder::restart_for_monitor(&app, switch_to, None).await;
                     }
                 }
                 MonitorMode::Fixed { output_idx } => {
-                    // Check unplug fallback roughly every 2.5s only when a non-primary monitor is active.
                     if output_idx == 0 && current_active == 0 {
                         continue;
                     }
@@ -450,19 +497,33 @@ mod tests {
     }
 
     #[test]
-    fn debounces_auto_focus_switches_until_settled_for_2_5s() {
+    fn debounces_auto_focus_switches_until_settled_for_1_5s() {
         let t0 = Instant::now();
         let mut sm = MonitorDebounceState::new(0, AUTO_FOCUS_DEBOUNCE);
 
         // First observation of monitor 1 arms pending timer without switching.
         assert_eq!(sm.observe(1, t0), None);
         // Fluctuation back to monitor 0 cancels pending switch.
-        assert_eq!(sm.observe(0, t0 + Duration::from_millis(1200)), None);
-        // Switching again restarts the 2.5s timer.
-        assert_eq!(sm.observe(1, t0 + Duration::from_millis(1500)), None);
-        assert_eq!(sm.observe(1, t0 + Duration::from_millis(3900)), None);
-        // At >= 2.5s elapsed (1500 + 2500 = 4000), switch commits.
-        assert_eq!(sm.observe(1, t0 + Duration::from_millis(4050)), Some(1));
+        assert_eq!(sm.observe(0, t0 + Duration::from_millis(800)), None);
+        // Switching again restarts the 1.5s timer.
+        assert_eq!(sm.observe(1, t0 + Duration::from_millis(1000)), None);
+        assert_eq!(sm.observe(1, t0 + Duration::from_millis(2400)), None);
+        // At >= 1.5s elapsed (1000 + 1500 = 2500), switch commits.
+        assert_eq!(sm.observe(1, t0 + Duration::from_millis(2550)), Some(1));
+    }
+
+    #[test]
+    fn ignores_shell_classes_and_matches_monitor_by_center_point() {
+        assert!(is_shell_window_class("Shell_TrayWnd"));
+        assert!(is_shell_window_class("Shell_SecondaryTrayWnd"));
+        assert!(is_shell_window_class("Progman"));
+        assert!(is_shell_window_class("WorkerW"));
+        assert!(!is_shell_window_class("VALORANTUnrealWindow"));
+
+        let monitors = sample_monitors();
+        assert_eq!(monitor_idx_for_point(&monitors, 1200, 700), Some(0));
+        assert_eq!(monitor_idx_for_point(&monitors, -960, 500), Some(1));
+        assert_eq!(monitor_idx_for_point(&monitors, 5000, 5000), None);
     }
 
     #[test]

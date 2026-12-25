@@ -130,7 +130,7 @@ export function App() {
 
           {/* In-app clip saved toast */}
           {lastSavedToast && (
-            <div className="fixed bottom-5 right-5 z-50 flex max-w-sm items-center gap-3 rounded-xl border border-accent/45 bg-[#151a23]/95 px-4 py-3 shadow-2xl backdrop-blur-md">
+            <div className="fixed bottom-5 right-5 z-50 flex max-w-sm items-center gap-3 rounded-xl border border-accent/45 bg-[#151a23] px-4 py-3 shadow-2xl">
               <CheckCircle2 className="h-5 w-5 shrink-0 text-ok" />
               <div className="min-w-0 flex-1">
                 <p className="text-xs font-semibold text-ink">Klip kaydedildi</p>

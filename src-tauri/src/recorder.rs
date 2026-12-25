@@ -520,6 +520,7 @@ fn spawn_pruner_task(
     tauri::async_runtime::spawn(async move {
         let mut ticker = tokio::time::interval(PRUNE_INTERVAL);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut last_emitted: Option<(usize, usize, bool)> = None;
 
         loop {
             tokio::select! {
@@ -538,6 +539,7 @@ fn spawn_pruner_task(
                     let mut crashed_session: Option<(RunningSession, String)> = None;
                     let state = app.state::<AppState>();
                     let recorder = app.state::<RecorderManager>();
+                    let mut is_running_now = false;
 
                     if let Ok(mut session_guard) = recorder.session.lock() {
                         if let Some(session) = session_guard.as_mut() {
@@ -550,6 +552,8 @@ fn spawn_pruner_task(
                                 if let Some(dead) = session_guard.take() {
                                     crashed_session = Some((dead, msg));
                                 }
+                            } else {
+                                is_running_now = true;
                             }
                         }
                     }
@@ -569,12 +573,14 @@ fn spawn_pruner_task(
                     let completed = count.saturating_sub(1).min(max_completed);
                     state.update_buffer_usage(count, completed, bytes);
 
-                    // Skip IPC telemetry emissions while the window is hidden in the system tray.
+                    // Emit only when visible AND segment count or running state actually changed.
                     let window_visible = app
                         .get_webview_window(window::MAIN_WINDOW_LABEL)
                         .and_then(|w| w.is_visible().ok())
                         .unwrap_or(false);
-                    if window_visible {
+                    let signature = (count, completed, is_running_now);
+                    if window_visible && last_emitted != Some(signature) {
+                        last_emitted = Some(signature);
                         let _ = app.emit(
                             RECORDER_METRICS_EVENT,
                             serde_json::json!({

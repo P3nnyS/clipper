@@ -285,13 +285,13 @@ export function ClipsPage({
                   </div>
 
                   {resolutionBadge && (
-                    <span className="absolute left-2.5 top-2.5 rounded bg-black/70 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white backdrop-blur-sm">
+                    <span className="absolute left-2.5 top-2.5 rounded bg-black/80 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white">
                       {resolutionBadge}
                       {clip.fps ? ` · ${Math.round(clip.fps)}` : ""}
                     </span>
                   )}
 
-                  <span className="absolute bottom-2.5 right-2.5 rounded bg-black/75 px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-white backdrop-blur-sm">
+                  <span className="absolute bottom-2.5 right-2.5 rounded bg-black/80 px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-white">
                     {formatDuration(clip.durationSecs)}
                   </span>
                 </button>

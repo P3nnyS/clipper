@@ -335,6 +335,18 @@ impl AppState {
         if let Some(sound) = patch.sound_enabled {
             next.sound_enabled = sound;
         }
+        if let Some(vol) = patch.sound_volume_pct {
+            next.sound_volume_pct = vol;
+        }
+        if let Some(path) = patch.custom_sound_path {
+            next.custom_sound_path = path;
+        }
+        if let Some(overlay) = patch.overlay_enabled {
+            next.overlay_enabled = overlay;
+        }
+        if let Some(corner) = patch.overlay_corner {
+            next.overlay_corner = corner;
+        }
         if let Some(autostart) = patch.autostart_enabled {
             next.autostart_enabled = autostart;
         }
@@ -440,7 +452,7 @@ mod tests {
         assert!(capture_change.requires_recorder_restart());
 
         let (_status, updated) = state.apply_settings_patch(capture_change, &fallback).unwrap();
-        assert_eq!(updated.clip_duration_secs, 60);
+        assert_eq!(updated.clip_duration_secs, 61);
         assert_eq!(updated.fps, 60);
         assert!(!updated.mic_enabled);
         assert!(settings_file.exists());

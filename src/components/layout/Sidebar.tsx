@@ -85,8 +85,8 @@ export function Sidebar({
             <span
               className={cn(
                 "h-2 w-2 shrink-0 rounded-full",
-                isActive && "bg-rec rec-pulse",
-                isStarting && "bg-accent animate-pulse",
+                isActive && "bg-rec shadow-[0_0_6px_rgba(255,69,87,0.55)]",
+                isStarting && "bg-accent",
                 status === "paused" && "bg-accent",
                 isError && "bg-rec",
               )}

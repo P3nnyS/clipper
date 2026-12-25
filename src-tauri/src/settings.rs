@@ -8,7 +8,16 @@ use crate::monitor::MonitorMode;
 pub const SETTINGS_FILE_NAME: &str = "settings.json";
 pub const DEFAULT_HOTKEY: &str = "Ctrl+Shift+F10";
 pub const DEFAULT_CLIP_DURATION_SECS: u32 = 30;
-pub const SEGMENT_DURATION_SECS: u32 = 2;
+pub const SEGMENT_DURATION_SECS: u32 = 1;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum OverlayCorner {
+    #[default]
+    #[serde(rename = "top-right")]
+    TopRight,
+    #[serde(rename = "top-left")]
+    TopLeft,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -51,6 +60,13 @@ pub struct AppSettings {
     pub minimize_to_tray: bool,
     pub show_tray_status_badge: bool,
     pub sound_enabled: bool,
+    /// Clip confirmation sound gain (0..=200%, default 100%).
+    pub sound_volume_pct: u32,
+    /// Optional custom `.wav` file path; empty means built-in 2-note chime.
+    pub custom_sound_path: String,
+    /// Ultra-light Win32 layered corner badge (`WDA_EXCLUDEFROMCAPTURE`).
+    pub overlay_enabled: bool,
+    pub overlay_corner: OverlayCorner,
     pub autostart_enabled: bool,
     pub monitor_mode: MonitorMode,
 }
@@ -71,6 +87,10 @@ impl Default for AppSettings {
             minimize_to_tray: true,
             show_tray_status_badge: true,
             sound_enabled: true,
+            sound_volume_pct: 100,
+            custom_sound_path: String::new(),
+            overlay_enabled: true,
+            overlay_corner: OverlayCorner::default(),
             autostart_enabled: false,
             monitor_mode: MonitorMode::default(),
         }
@@ -93,6 +113,10 @@ pub struct SettingsPatch {
     pub minimize_to_tray: Option<bool>,
     pub show_tray_status_badge: Option<bool>,
     pub sound_enabled: Option<bool>,
+    pub sound_volume_pct: Option<u32>,
+    pub custom_sound_path: Option<String>,
+    pub overlay_enabled: Option<bool>,
+    pub overlay_corner: Option<OverlayCorner>,
     pub autostart_enabled: Option<bool>,
     pub monitor_mode: Option<MonitorMode>,
 }
@@ -148,6 +172,8 @@ pub fn normalize_settings(mut settings: AppSettings, fallback_clips_dir: &Path) 
     settings.fps = sanitize_fps(settings.fps);
     settings.system_audio_volume_pct = sanitize_volume_pct(settings.system_audio_volume_pct);
     settings.mic_volume_pct = sanitize_volume_pct(settings.mic_volume_pct);
+    settings.sound_volume_pct = sanitize_volume_pct(settings.sound_volume_pct);
+    settings.custom_sound_path = settings.custom_sound_path.trim().to_string();
     settings.max_storage_gb = settings.max_storage_gb.min(500);
     if settings.hotkey.trim().is_empty() {
         settings.hotkey = DEFAULT_HOTKEY.to_string();
@@ -225,6 +251,10 @@ mod tests {
             minimize_to_tray: false,
             show_tray_status_badge: true,
             sound_enabled: false,
+            sound_volume_pct: 140,
+            custom_sound_path: "C:\\Sounds\\pop.wav".to_string(),
+            overlay_enabled: false,
+            overlay_corner: OverlayCorner::TopLeft,
             autostart_enabled: true,
             monitor_mode: MonitorMode::Fixed { output_idx: 1 },
         };
@@ -233,7 +263,7 @@ mod tests {
         assert!(file.exists());
 
         let reloaded = load_settings(&file, &fallback);
-        assert_eq!(reloaded.clip_duration_secs, 60);
+        assert_eq!(reloaded.clip_duration_secs, 61);
         assert_eq!(reloaded.fps, 60);
         assert_eq!(reloaded.hotkey, "Ctrl+Shift+F9");
         assert!(!reloaded.mic_enabled);
@@ -245,6 +275,10 @@ mod tests {
         assert_eq!(reloaded.mic_volume_pct, 200);
         assert_eq!(reloaded.quality_profile, QualityProfile::Ultra);
         assert_eq!(reloaded.max_storage_gb, 25);
+        assert_eq!(reloaded.sound_volume_pct, 140);
+        assert_eq!(reloaded.custom_sound_path, "C:\\Sounds\\pop.wav");
+        assert!(!reloaded.overlay_enabled);
+        assert_eq!(reloaded.overlay_corner, OverlayCorner::TopLeft);
         assert_eq!(reloaded.monitor_mode, MonitorMode::Fixed { output_idx: 1 });
 
         let _ = std::fs::remove_dir_all(&dir);

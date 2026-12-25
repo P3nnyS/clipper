@@ -39,7 +39,11 @@ export function StatusBadge({ tone, label, pulse = false, className }: StatusBad
       )}
     >
       <span
-        className={cn("h-1.5 w-1.5 rounded-full shrink-0", styles.dot, pulse && tone === "rec" && "rec-pulse")}
+        className={cn(
+          "h-1.5 w-1.5 rounded-full shrink-0",
+          styles.dot,
+          pulse && tone === "rec" && "shadow-[0_0_5px_rgba(255,69,87,0.6)]",
+        )}
       />
       {label}
     </span>

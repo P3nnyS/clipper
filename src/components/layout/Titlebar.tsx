@@ -81,8 +81,8 @@ export function Titlebar({ activePage, recordingStatus, minimizeToTray }: Titleb
           <span
             className={cn(
               "h-1.5 w-1.5 rounded-full",
-              isActive && "bg-rec rec-pulse",
-              recordingStatus === "starting" && "bg-accent animate-pulse",
+              isActive && "bg-rec shadow-[0_0_5px_rgba(255,69,87,0.55)]",
+              recordingStatus === "starting" && "bg-accent",
               recordingStatus === "paused" && "bg-accent",
               recordingStatus === "error" && "bg-rec",
             )}
