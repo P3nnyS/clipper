@@ -258,5 +258,8 @@
   "hotkey.invalid": "Dùng Ctrl/Alt/Shift + phím hoặc F1–F12.",
   "toast.clipSaved": "Đã lưu clip",
   "toast.screenshotSaved": "Đã lưu ảnh chụp",
-  "toast.pruned": "đã xóa {count} cũ"
+  "toast.pruned": "đã xóa {count} cũ",
+  "viewer.prevClip": "Clip trước",
+  "viewer.nextClip": "Clip tiếp theo",
+  "viewer.loop": "Lặp"
 }

@@ -17,6 +17,7 @@ import { deleteClip, openClipsFolder, revealClipInFolder, toAssetUrl } from "../
 import { cn, formatBytes, formatClipDate, formatDuration } from "../lib/utils";
 import type { AppSnapshot, ClipItem, NavPage } from "../types/app";
 import { StatusBadge } from "../components/ui/StatusBadge";
+import { ClipViewerModal } from "../components/viewer/ClipViewerModal";
 
 type SortMode = "newest" | "longest" | "largest";
 
@@ -49,6 +50,7 @@ export function ClipsPage({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [viewingClip, setViewingClip] = useState<ClipItem | null>(null);
 
   const status = snapshot?.recordingStatus ?? "paused";
   const isActive = status === "active";
@@ -267,7 +269,7 @@ export function ClipsPage({
                 <button
                   type="button"
                   disabled={isProcessing}
-                  onClick={() => onOpenInEditor(clip)}
+                  onClick={() => setViewingClip(clip)}
                   className="relative aspect-video w-full overflow-hidden bg-[#0a0c10] text-start disabled:cursor-wait"
                 >
                   {isProcessing ? (
@@ -408,6 +410,19 @@ export function ClipsPage({
             );
           })}
         </div>
+      )}
+
+      {viewingClip && (
+        <ClipViewerModal
+          clip={viewingClip}
+          clips={filteredClips.filter((c) => !c.isProcessing)}
+          onClose={() => setViewingClip(null)}
+          onSelectClip={(next) => setViewingClip(next)}
+          onOpenInEditor={(target) => {
+            setViewingClip(null);
+            onOpenInEditor(target);
+          }}
+        />
       )}
     </div>
   );

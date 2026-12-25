@@ -258,5 +258,8 @@
   "hotkey.invalid": "Ctrl/Alt/Shift + キー または F1–F12。",
   "toast.clipSaved": "クリップ保存完了",
   "toast.screenshotSaved": "スクショ保存完了",
-  "toast.pruned": "古い{count}件を削除"
+  "toast.pruned": "古い{count}件を削除",
+  "viewer.prevClip": "前のクリップ",
+  "viewer.nextClip": "次のクリップ",
+  "viewer.loop": "ループ"
 }

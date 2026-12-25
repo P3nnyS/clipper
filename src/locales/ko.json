@@ -258,5 +258,8 @@
   "hotkey.invalid": "Ctrl/Alt/Shift + 키 또는 F1–F12 사용.",
   "toast.clipSaved": "클립 저장됨",
   "toast.screenshotSaved": "스크린샷 저장됨",
-  "toast.pruned": "오래된 {count}개 삭제됨"
+  "toast.pruned": "오래된 {count}개 삭제됨",
+  "viewer.prevClip": "이전 클립",
+  "viewer.nextClip": "다음 클립",
+  "viewer.loop": "반복"
 }

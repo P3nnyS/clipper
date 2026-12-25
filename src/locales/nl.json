@@ -258,5 +258,8 @@
   "hotkey.invalid": "Gebruik Ctrl/Alt/Shift + toets of F1–F12.",
   "toast.clipSaved": "Clip opgeslagen",
   "toast.screenshotSaved": "Screenshot opgeslagen",
-  "toast.pruned": "{count} oude verwijderd"
+  "toast.pruned": "{count} oude verwijderd",
+  "viewer.prevClip": "Vorige clip",
+  "viewer.nextClip": "Volgende clip",
+  "viewer.loop": "Herhalen"
 }

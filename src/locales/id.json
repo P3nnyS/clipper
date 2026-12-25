@@ -258,5 +258,8 @@
   "hotkey.invalid": "Gunakan Ctrl/Alt/Shift + tombol atau F1–F12.",
   "toast.clipSaved": "Klip disimpan",
   "toast.screenshotSaved": "Screenshot disimpan",
-  "toast.pruned": "{count} lama dihapus"
+  "toast.pruned": "{count} lama dihapus",
+  "viewer.prevClip": "Klip sebelumnya",
+  "viewer.nextClip": "Klip berikutnya",
+  "viewer.loop": "Ulang"
 }

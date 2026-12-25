@@ -258,5 +258,8 @@
   "hotkey.invalid": "Użyj Ctrl/Alt/Shift + klawisz lub F1–F12.",
   "toast.clipSaved": "Klip zapisany",
   "toast.screenshotSaved": "Zrzut zapisany",
-  "toast.pruned": "usunięto {count} starych"
+  "toast.pruned": "usunięto {count} starych",
+  "viewer.prevClip": "Poprzedni klip",
+  "viewer.nextClip": "Następny klip",
+  "viewer.loop": "Pętla"
 }

@@ -258,5 +258,8 @@
   "hotkey.invalid": "Ctrl/Alt/Shift + πλήκτρο ή F1–F12.",
   "toast.clipSaved": "Το κλιπ αποθηκεύτηκε",
   "toast.screenshotSaved": "Το στιγμιότυπο αποθηκεύτηκε",
-  "toast.pruned": "διαγράφηκαν {count} παλιά"
+  "toast.pruned": "διαγράφηκαν {count} παλιά",
+  "viewer.prevClip": "Προηγούμενο κλιπ",
+  "viewer.nextClip": "Επόμενο κλιπ",
+  "viewer.loop": "Επανάληψη"
 }

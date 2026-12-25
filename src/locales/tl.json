@@ -258,5 +258,8 @@
   "hotkey.invalid": "Gumamit ng Ctrl/Alt/Shift + key o F1–F12.",
   "toast.clipSaved": "Na-save ang clip",
   "toast.screenshotSaved": "Na-save ang screenshot",
-  "toast.pruned": "{count} luma tinanggal"
+  "toast.pruned": "{count} luma tinanggal",
+  "viewer.prevClip": "Nakaraang clip",
+  "viewer.nextClip": "Susunod na clip",
+  "viewer.loop": "Loop"
 }

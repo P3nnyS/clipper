@@ -258,5 +258,8 @@
   "hotkey.invalid": "Ctrl/Alt/Shift + клавиша или F1–F12.",
   "toast.clipSaved": "Клип сохранён",
   "toast.screenshotSaved": "Скриншот сохранён",
-  "toast.pruned": "удалено старых: {count}"
+  "toast.pruned": "удалено старых: {count}",
+  "viewer.prevClip": "Предыдущий клип",
+  "viewer.nextClip": "Следующий клип",
+  "viewer.loop": "Повтор"
 }

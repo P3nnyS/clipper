@@ -258,5 +258,8 @@
   "hotkey.invalid": "Ctrl/Alt/Shift + tuş veya F1–F12 kullanın.",
   "toast.clipSaved": "Klip kaydedildi",
   "toast.screenshotSaved": "Ekran görüntüsü kaydedildi",
-  "toast.pruned": "{count} eski silindi"
+  "toast.pruned": "{count} eski silindi",
+  "viewer.prevClip": "Önceki klip",
+  "viewer.nextClip": "Sonraki klip",
+  "viewer.loop": "Döngü"
 }

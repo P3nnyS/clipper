@@ -258,5 +258,8 @@
   "hotkey.invalid": "ใช้ Ctrl/Alt/Shift + ปุ่ม หรือ F1–F12",
   "toast.clipSaved": "บันทึกคลิปแล้ว",
   "toast.screenshotSaved": "บันทึกภาพแล้ว",
-  "toast.pruned": "ลบไฟล์เก่า {count} รายการ"
+  "toast.pruned": "ลบไฟล์เก่า {count} รายการ",
+  "viewer.prevClip": "คลิปก่อนหน้า",
+  "viewer.nextClip": "คลิปถัดไป",
+  "viewer.loop": "วนซ้ำ"
 }

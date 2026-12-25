@@ -258,5 +258,8 @@
   "hotkey.invalid": "Folosește Ctrl/Alt/Shift + tastă sau F1–F12.",
   "toast.clipSaved": "Clip salvat",
   "toast.screenshotSaved": "Captură salvată",
-  "toast.pruned": "{count} vechi șterse"
+  "toast.pruned": "{count} vechi șterse",
+  "viewer.prevClip": "Clipul anterior",
+  "viewer.nextClip": "Clipul următor",
+  "viewer.loop": "Buclă"
 }

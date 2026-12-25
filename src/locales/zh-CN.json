@@ -258,5 +258,8 @@
   "hotkey.invalid": "请使用 Ctrl/Alt/Shift + 按键或 F1–F12。",
   "toast.clipSaved": "剪辑已保存",
   "toast.screenshotSaved": "截图已保存",
-  "toast.pruned": "已清理 {count} 个旧文件"
+  "toast.pruned": "已清理 {count} 个旧文件",
+  "viewer.prevClip": "上一个剪辑",
+  "viewer.nextClip": "下一个剪辑",
+  "viewer.loop": "循环"
 }
