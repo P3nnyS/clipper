@@ -24,6 +24,12 @@ export type QualityProfile = "balanced" | "high" | "ultra";
 export type OverlayCorner = "top-right" | "top-left";
 
 export type MediaKind = "video" | "screenshot";
+export type TrimMode = "lossless_copy" | "frame_accurate";
+
+export interface EditorTimelineAssets {
+  filmstripPath: string | null;
+  waveformPeaks: number[];
+}
 
 export interface AppSettings {
   language: string;

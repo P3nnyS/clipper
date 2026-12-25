@@ -5,12 +5,12 @@ use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_dialog::DialogExt;
 
 use crate::audio;
-use crate::clipper::{self, ClipSavePayload};
-use crate::encoder::{self, EncoderReport};
+use crate::clipper::{self, ClipSavePayload, TrimMode, CLIP_SAVED_EVENT};
+use crate::encoder::{self, EncoderKind, EncoderReport};
 use crate::error::AppError;
 use crate::ffmpeg;
 use crate::hotkey;
-use crate::library::{self, ClipItem, CLIPS_CHANGED_EVENT};
+use crate::library::{self, ClipItem, EditorTimelineAssets, CLIPS_CHANGED_EVENT};
 use crate::monitor::{self, MonitorInfo};
 use crate::overlay;
 use crate::recorder;
@@ -235,13 +235,10 @@ pub async fn pick_clips_directory(app: AppHandle) -> Result<Option<String>, AppE
 }
 
 #[tauri::command]
-pub async fn trim_clip(
+pub async fn get_editor_timeline_assets(
     app: AppHandle,
     source_path: String,
-    start_secs: f64,
-    end_secs: f64,
-    overwrite: bool,
-) -> Result<ClipItem, AppError> {
+) -> Result<EditorTimelineAssets, AppError> {
     let state = app.state::<AppState>();
     let ffmpeg_path = state
         .ffmpeg_binary_path()
@@ -249,8 +246,76 @@ pub async fn trim_clip(
     let clips_dir = PathBuf::from(state.current_settings().clips_dir);
     let source = PathBuf::from(source_path);
 
+    tokio::task::spawn_blocking(move || {
+        library::get_or_build_editor_timeline_assets(&ffmpeg_path, &clips_dir, &source)
+    })
+    .await
+    .map_err(|err| AppError::Clip(err.to_string()))?
+    .map_err(AppError::Clip)
+}
+
+#[tauri::command]
+pub async fn save_video_frame_png(
+    app: AppHandle,
+    source_path: String,
+    time_secs: f64,
+) -> Result<ClipSavePayload, AppError> {
+    let started = std::time::Instant::now();
+    let state = app.state::<AppState>();
+    let ffmpeg_path = state
+        .ffmpeg_binary_path()
+        .ok_or_else(|| AppError::Clip("Bundled FFmpeg sidecar not found.".to_string()))?;
+    let clips_dir = PathBuf::from(state.current_settings().clips_dir);
+    let source = PathBuf::from(source_path);
+
+    let item = tokio::task::spawn_blocking(move || {
+        library::save_video_frame_png(&ffmpeg_path, &clips_dir, &source, time_secs)
+    })
+    .await
+    .map_err(|err| AppError::Clip(err.to_string()))?
+    .map_err(AppError::Clip)?;
+
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    let payload = clipper::build_clip_saved_payload(item, 0, elapsed_ms, 0);
+    let _ = app.emit(CLIP_SAVED_EVENT, &payload);
+    Ok(payload)
+}
+
+#[tauri::command]
+pub async fn trim_clip(
+    app: AppHandle,
+    source_path: String,
+    start_secs: f64,
+    end_secs: f64,
+    overwrite: bool,
+    trim_mode: Option<TrimMode>,
+) -> Result<ClipItem, AppError> {
+    let state = app.state::<AppState>();
+    let ffmpeg_path = state
+        .ffmpeg_binary_path()
+        .ok_or_else(|| AppError::Clip("Bundled FFmpeg sidecar not found.".to_string()))?;
+    let settings = state.current_settings();
+    let clips_dir = PathBuf::from(settings.clips_dir);
+    let encoder_kind = state
+        .capture_launch_params()
+        .map(|(_, kind, _)| kind)
+        .unwrap_or(EncoderKind::Libx264);
+    let mode = trim_mode.unwrap_or_default();
+    let source = PathBuf::from(source_path);
+
     let trimmed = tokio::task::spawn_blocking(move || {
-        library::trim_clip(&ffmpeg_path, &clips_dir, &source, start_secs, end_secs, overwrite)
+        library::trim_clip_with_mode(
+            &ffmpeg_path,
+            &clips_dir,
+            &source,
+            start_secs,
+            end_secs,
+            overwrite,
+            mode,
+            encoder_kind,
+            settings.fps,
+            settings.quality_profile,
+        )
     })
     .await
     .map_err(|err| AppError::Clip(err.to_string()))?

@@ -174,6 +174,8 @@ pub fn run() {
             commands::pick_sound_file,
             commands::preview_sound,
             commands::preview_overlay,
+            commands::get_editor_timeline_assets,
+            commands::save_video_frame_png,
             commands::trim_clip,
             commands::suspend_hotkey,
             commands::resume_hotkey,
