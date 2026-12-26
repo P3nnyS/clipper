@@ -14,6 +14,7 @@ import type {
   LibraryMetaMap,
   MonitorInfo,
   RecorderMetricsEvent,
+  RecorderNoticeEvent,
   RecordingStatus,
   SettingsPatch,
   TimeRange,
@@ -22,6 +23,7 @@ import type {
 
 export const APP_STATE_CHANGED_EVENT = "app-state-changed";
 export const RECORDER_METRICS_EVENT = "recorder-metrics";
+export const RECORDER_NOTICE_EVENT = "recorder-notice";
 export const CLIPS_CHANGED_EVENT = "clips-changed";
 export const LIBRARY_META_CHANGED_EVENT = "library-meta-changed";
 export const CLIP_SAVED_EVENT = "clip-saved";
@@ -527,6 +529,17 @@ export async function subscribeClipThumbnailReady(
     return () => {};
   }
   return listen<ClipThumbnailReadyEvent>(CLIP_THUMBNAIL_READY_EVENT, (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function subscribeRecorderNotice(
+  handler: (payload: RecorderNoticeEvent) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<RecorderNoticeEvent>(RECORDER_NOTICE_EVENT, (event) => {
     handler(event.payload);
   });
 }

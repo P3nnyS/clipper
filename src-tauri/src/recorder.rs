@@ -21,7 +21,41 @@ use crate::tray;
 use crate::window;
 
 pub const RECORDER_METRICS_EVENT: &str = "recorder-metrics";
+pub const RECORDER_NOTICE_EVENT: &str = "recorder-notice";
 pub const BUFFER_SAFETY_MARGIN_SECS: u32 = 6;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecorderNoticePayload {
+    pub kind: String,
+    pub title: String,
+    pub body: String,
+}
+
+pub fn build_recorder_notice(kind: &str, title: &str, body: &str) -> RecorderNoticePayload {
+    RecorderNoticePayload {
+        kind: kind.to_string(),
+        title: title.to_string(),
+        body: body.to_string(),
+    }
+}
+
+/// Formats bookmark offsets as `mm:ss` (or `h:mm:ss` once >= 1 hour).
+pub fn format_bookmark_timestamp(secs: f64) -> String {
+    let total = if secs.is_finite() {
+        secs.max(0.0).floor() as u64
+    } else {
+        0
+    };
+    let h = total / 3600;
+    let m = (total % 3600) / 60;
+    let s = total % 60;
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m:02}:{s:02}")
+    }
+}
 
 const PRUNE_INTERVAL: Duration = Duration::from_millis(1000);
 const STALE_STARTUP_GRACE: Duration = Duration::from_millis(2500);
@@ -1479,6 +1513,12 @@ pub async fn start_manual_recording(app: &AppHandle) -> Result<(), String> {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_secs())
                 .unwrap_or(0);
+            let manual_file_name = final_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("Recording.mp4")
+                .to_string();
+            let active_idx = session.output_idx;
             if let Ok(mut guard) = recorder.manual_session.lock() {
                 *guard = Some(ManualRecordingSession {
                     session,
@@ -1491,6 +1531,22 @@ pub async fn start_manual_recording(app: &AppHandle) -> Result<(), String> {
             }
             state.set_manual_recording_state(true, Some(started_unix), 0);
             crate::logger::info("Manual recording started.");
+            let s_settings = state.current_settings();
+            let loc = crate::i18n::strings(&s_settings.language);
+            if s_settings.overlay_enabled {
+                crate::overlay::show_overlay_badge(
+                    active_idx,
+                    s_settings.overlay_corner,
+                    s_settings.overlay_scale_pct,
+                    s_settings.overlay_custom_image_path,
+                    loc.recording_started_title.to_string(),
+                    manual_file_name.clone(),
+                );
+            }
+            let _ = app.emit(
+                RECORDER_NOTICE_EVENT,
+                build_recorder_notice("recording_started", loc.recording_started_title, &manual_file_name),
+            );
             if let Ok((st, s)) = state.set_recording_status(RecordingStatus::Active) {
                 tray::sync_tray(app, st, s.show_tray_status_badge);
             }
@@ -1563,6 +1619,22 @@ pub async fn stop_manual_recording(app: &AppHandle) -> Result<Option<crate::clip
                 let _ = app.emit(crate::library_meta::LIBRARY_META_CHANGED_EVENT, ());
             }
         }
+        let loc = crate::i18n::strings(&settings.language);
+        if settings.overlay_enabled {
+            let badge_sub = format!(
+                "{} · {}",
+                format_bookmark_timestamp(clip_item.duration_secs),
+                clip_item.file_name
+            );
+            crate::overlay::show_overlay_badge(
+                state.active_output_idx(),
+                settings.overlay_corner,
+                settings.overlay_scale_pct,
+                settings.overlay_custom_image_path.clone(),
+                loc.recording_saved_title.to_string(),
+                badge_sub,
+            );
+        }
         let payload = crate::clipper::build_clip_saved_payload(clip_item.clone(), 0, elapsed_ms, 0);
         let _ = app.emit(crate::clipper::CLIP_SAVED_EVENT, &payload);
         let _ = app.emit(crate::library::CLIPS_CHANGED_EVENT, ());
@@ -1606,7 +1678,7 @@ pub async fn stop_manual_recording(app: &AppHandle) -> Result<Option<crate::clip
 
 pub fn add_manual_bookmark(app: &AppHandle) -> Result<f64, String> {
     let recorder = app.state::<RecorderManager>();
-    let (secs, count) = {
+    let (secs, count, active_idx) = {
         let mut guard = recorder
             .manual_session
             .lock()
@@ -1619,10 +1691,27 @@ pub fn add_manual_bookmark(app: &AppHandle) -> Result<f64, String> {
         if !is_dup {
             manual.markers.push(elapsed);
         }
-        (elapsed, manual.markers.len())
+        (elapsed, manual.markers.len(), manual.session.output_idx)
     };
     let state = app.state::<AppState>();
     state.set_manual_recording_markers_count(count);
+    let s_settings = state.current_settings();
+    let loc = crate::i18n::strings(&s_settings.language);
+    let ts = format_bookmark_timestamp(secs);
+    if s_settings.overlay_enabled {
+        crate::overlay::show_overlay_badge(
+            active_idx,
+            s_settings.overlay_corner,
+            s_settings.overlay_scale_pct,
+            s_settings.overlay_custom_image_path,
+            loc.bookmark_added_title.to_string(),
+            ts.clone(),
+        );
+    }
+    let _ = app.emit(
+        RECORDER_NOTICE_EVENT,
+        build_recorder_notice("bookmark_added", loc.bookmark_added_title, &ts),
+    );
     if let Ok(snapshot) = state.snapshot(app) {
         let _ = app.emit(APP_STATE_CHANGED_EVENT, snapshot);
     }
@@ -1969,5 +2058,18 @@ mod tests {
         assert!(list_segments_sorted(&dir).is_empty());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn formats_bookmark_timestamps_and_notice_payloads() {
+        assert_eq!(format_bookmark_timestamp(0.0), "00:00");
+        assert_eq!(format_bookmark_timestamp(42.8), "00:42");
+        assert_eq!(format_bookmark_timestamp(125.0), "02:05");
+        assert_eq!(format_bookmark_timestamp(3723.4), "1:02:03");
+        assert_eq!(format_bookmark_timestamp(-5.0), "00:00");
+        let n = build_recorder_notice("bookmark_added", "Bookmark Added", "00:42");
+        assert_eq!(n.kind, "bookmark_added");
+        assert_eq!(n.title, "Bookmark Added");
+        assert_eq!(n.body, "00:42");
     }
 }

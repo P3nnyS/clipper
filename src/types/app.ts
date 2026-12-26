@@ -206,6 +206,12 @@ export interface RecorderMetricsEvent {
   bufferBytes: number;
 }
 
+export interface RecorderNoticeEvent {
+  kind: string;
+  title: string;
+  body: string;
+}
+
 export interface ClipItem {
   id: string;
   fileName: string;

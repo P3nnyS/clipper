@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { AlertCircle, CheckCircle2, Maximize2, Scissors, X } from "lucide-react";
+import { AlertCircle, Bookmark, CheckCircle2, CircleDot, FolderOpen, Maximize2, Scissors, X } from "lucide-react";
+import { revealClipInFolder } from "./lib/ipc";
 import { Titlebar } from "./components/layout/Titlebar";
 import { Sidebar } from "./components/layout/Sidebar";
 import { useAppState } from "./hooks/useAppState";
@@ -30,6 +31,7 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
     isSavingClip,
     isTakingScreenshot,
     lastSavedToast,
+    noticeToast,
     error,
     isBusy,
     isDesktop,
@@ -47,6 +49,7 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
     captureScreenshotNow,
     removeClipLocal,
     dismissToast,
+    dismissNoticeToast,
     clearError,
     minimizeToTrayNow,
     exitApp,
@@ -215,8 +218,39 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
             />
           )}
 
+          {noticeToast && (
+            <div
+              className={
+                lastSavedToast
+                  ? "fixed bottom-24 end-5 z-50 flex max-w-xs items-center gap-2.5 rounded-xl border border-line-strong bg-[#151a23] px-3.5 py-2.5 shadow-2xl"
+                  : "fixed bottom-5 end-5 z-50 flex max-w-xs items-center gap-2.5 rounded-xl border border-line-strong bg-[#151a23] px-3.5 py-2.5 shadow-2xl"
+              }
+            >
+              {noticeToast.kind === "bookmark_added" ? (
+                <Bookmark className="h-4 w-4 shrink-0 text-emerald-400" />
+              ) : (
+                <CircleDot className="h-4 w-4 shrink-0 text-rec" />
+              )}
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-semibold text-ink">{noticeToast.title}</p>
+                {noticeToast.body && (
+                  <p className="truncate font-mono text-[11px] text-ink-muted">
+                    {noticeToast.body}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={dismissNoticeToast}
+                className="shrink-0 text-ink-subtle hover:text-ink"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
           {lastSavedToast && (
-            <div className="fixed bottom-5 end-5 z-50 flex max-w-sm items-center gap-3 rounded-xl border border-accent/45 bg-[#151a23] px-4 py-3 shadow-2xl">
+            <div className="fixed bottom-5 end-5 z-50 flex max-w-md items-center gap-2.5 rounded-xl border border-accent/45 bg-[#151a23] px-4 py-3 shadow-2xl">
               <CheckCircle2 className="h-5 w-5 shrink-0 text-ok" />
               <div className="min-w-0 flex-1">
                 <p className="text-xs font-semibold text-ink">
@@ -231,6 +265,18 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
                     : ""}
                 </p>
               </div>
+              <button
+                type="button"
+                onClick={() => {
+                  void revealClipInFolder(lastSavedToast.clip.path);
+                  dismissToast();
+                }}
+                title={t("common.revealInFolder")}
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-line-strong bg-elevated px-2.5 py-1.5 text-[11px] font-medium text-ink hover:bg-interactive"
+              >
+                <FolderOpen className="h-3 w-3" />
+                {t("common.open")}
+              </button>
               <button
                 type="button"
                 onClick={() => {

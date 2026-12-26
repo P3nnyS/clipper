@@ -22,6 +22,7 @@ import {
   subscribeClipThumbnailReady,
   subscribeLibraryMetaChanged,
   subscribeRecorderMetrics,
+  subscribeRecorderNotice,
   toggleManualRecording,
   toggleRecordingStatus,
   updateSettings,
@@ -32,6 +33,7 @@ import type {
   ClipItem,
   ClipSavePayload,
   LibraryMetaMap,
+  RecorderNoticeEvent,
   SettingsPatch,
 } from "../types/app";
 
@@ -43,6 +45,7 @@ interface UseAppStateResult {
   isSavingClip: boolean;
   isTakingScreenshot: boolean;
   lastSavedToast: ClipSavePayload | null;
+  noticeToast: RecorderNoticeEvent | null;
   error: string | null;
   isBusy: boolean;
   isDesktop: boolean;
@@ -65,6 +68,7 @@ interface UseAppStateResult {
   captureScreenshotNow: () => Promise<ClipSavePayload | null>;
   removeClipLocal: (id: string) => void;
   dismissToast: () => void;
+  dismissNoticeToast: () => void;
   clearError: () => void;
   minimizeToTrayNow: () => Promise<void>;
   exitApp: () => Promise<void>;
@@ -78,6 +82,7 @@ export function useAppState(): UseAppStateResult {
   const [isSavingClip, setIsSavingClip] = useState(false);
   const [isTakingScreenshot, setIsTakingScreenshot] = useState(false);
   const [lastSavedToast, setLastSavedToast] = useState<ClipSavePayload | null>(null);
+  const [noticeToast, setNoticeToast] = useState<RecorderNoticeEvent | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isBusy, setIsBusy] = useState(false);
   const [nowUnixSecs, setNowUnixSecs] = useState(() => Math.floor(Date.now() / 1000));
@@ -121,6 +126,7 @@ export function useAppState(): UseAppStateResult {
     let unlistenFailed: (() => void) | undefined;
     let unlistenThumb: (() => void) | undefined;
     let unlistenMeta: (() => void) | undefined;
+    let unlistenNotice: (() => void) | undefined;
 
     (async () => {
       try {
@@ -223,6 +229,12 @@ export function useAppState(): UseAppStateResult {
           );
         }
       });
+
+      unlistenNotice = await subscribeRecorderNotice((notice) => {
+        if (active) {
+          setNoticeToast(notice);
+        }
+      });
     })();
 
     const onVisibilityChange = () => {
@@ -243,6 +255,7 @@ export function useAppState(): UseAppStateResult {
       unlistenFailed?.();
       unlistenThumb?.();
       unlistenMeta?.();
+      unlistenNotice?.();
     };
   }, [refreshClips, refreshLibraryMeta]);
 
@@ -255,6 +268,16 @@ export function useAppState(): UseAppStateResult {
     }, 5500);
     return () => window.clearTimeout(timer);
   }, [lastSavedToast]);
+
+  useEffect(() => {
+    if (!noticeToast) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setNoticeToast(null);
+    }, 3500);
+    return () => window.clearTimeout(timer);
+  }, [noticeToast]);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -458,6 +481,7 @@ export function useAppState(): UseAppStateResult {
     isSavingClip,
     isTakingScreenshot,
     lastSavedToast,
+    noticeToast,
     error,
     isBusy,
     isDesktop: isTauriRuntime(),
@@ -476,6 +500,7 @@ export function useAppState(): UseAppStateResult {
     captureScreenshotNow,
     removeClipLocal,
     dismissToast: () => setLastSavedToast(null),
+    dismissNoticeToast: () => setNoticeToast(null),
     clearError: () => setError(null),
     minimizeToTrayNow,
     exitApp,
