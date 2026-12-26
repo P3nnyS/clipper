@@ -184,6 +184,7 @@ pub fn run() {
             commands::get_editor_timeline_assets,
             commands::save_video_frame_png,
             commands::trim_clip,
+            commands::export_gif,
             commands::suspend_hotkey,
             commands::resume_hotkey,
             commands::hide_to_tray,

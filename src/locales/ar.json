@@ -322,5 +322,22 @@
   "editor.audioFadeIn": "تلاشي دخول",
   "editor.audioFadeOut": "تلاشي خروج",
   "editor.audioNormalize": "توحيد الصوت (dynaudnorm + limiter)",
-  "editor.autoSwitchedAccurateAudio": "يتطلب مزج الصوت أو التلاشي أو التوحيد وضع الدقة بالإطار؛ تم التبديل تلقائيًا."
+  "editor.autoSwitchedAccurateAudio": "يتطلب مزج الصوت أو التلاشي أو التوحيد وضع الدقة بالإطار؛ تم التبديل تلقائيًا.",
+  "editor.shareExportBtn": "مشاركة / تصدير",
+  "editor.shareExportTitle": "المشاركة والتصدير",
+  "editor.exportSpeedLabel": "سرعة التصدير",
+  "editor.targetSizeTitle": "الحجم المستهدف (MP4)",
+  "editor.targetSizeCustom": "مخصص",
+  "editor.targetSizeLowBitrate": "معدل البت أقل من 900 kbps. يُفضّل 720p / 30 FPS أو تقصير المقطع.",
+  "editor.targetSizeDownscale720p": "خفض الدقة إلى 720p / 30 FPS",
+  "editor.exportTargetBtn": "تصدير MP4 (~{mb} MB)",
+  "editor.targetSizePickFirst": "اختر حجمًا",
+  "editor.gifTitle": "تصدير GIF قصير",
+  "editor.gifDurationWarn": "يُوصى بمدة لا تزيد عن 20 ثانية لملفات GIF.",
+  "editor.exportGifBtn": "تصدير GIF",
+  "editor.exportingGif": "جارٍ تصدير GIF…",
+  "editor.gifSaved": "تم حفظ GIF: {name}",
+  "editor.openExportsFolder": "فتح المجلد",
+  "editor.copyPath": "نسخ المسار",
+  "editor.pathCopied": "تم نسخ المسار."
 }

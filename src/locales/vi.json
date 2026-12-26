@@ -322,5 +322,22 @@
   "editor.audioFadeIn": "Mờ dần vào",
   "editor.audioFadeOut": "Mờ dần ra",
   "editor.audioNormalize": "Chuẩn hóa âm thanh (dynaudnorm + limiter)",
-  "editor.autoSwitchedAccurateAudio": "Tùy chỉnh âm thanh, fade hoặc chuẩn hóa cần chế độ Chính xác khung hình; đã tự động chuyển."
+  "editor.autoSwitchedAccurateAudio": "Tùy chỉnh âm thanh, fade hoặc chuẩn hóa cần chế độ Chính xác khung hình; đã tự động chuyển.",
+  "editor.shareExportBtn": "Chia sẻ / Xuất",
+  "editor.shareExportTitle": "Chia sẻ & Xuất",
+  "editor.exportSpeedLabel": "Tốc độ xuất",
+  "editor.targetSizeTitle": "Dung lượng mục tiêu (MP4)",
+  "editor.targetSizeCustom": "Tùy chỉnh",
+  "editor.targetSizeLowBitrate": "Bitrate dưới 900 kbps. Nên bật 720p / 30 FPS hoặc cắt ngắn hơn.",
+  "editor.targetSizeDownscale720p": "Giảm xuống 720p / 30 FPS",
+  "editor.exportTargetBtn": "Xuất MP4 (~{mb} MB)",
+  "editor.targetSizePickFirst": "Chọn dung lượng",
+  "editor.gifTitle": "Xuất GIF ngắn",
+  "editor.gifDurationWarn": "Nên giữ GIF <= 20 giây.",
+  "editor.exportGifBtn": "Xuất GIF",
+  "editor.exportingGif": "Đang xuất GIF…",
+  "editor.gifSaved": "Đã lưu GIF: {name}",
+  "editor.openExportsFolder": "Mở thư mục",
+  "editor.copyPath": "Sao chép đường dẫn",
+  "editor.pathCopied": "Đã sao chép đường dẫn."
 }

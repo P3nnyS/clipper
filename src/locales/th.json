@@ -322,5 +322,22 @@
   "editor.audioFadeIn": "เฟดเข้า",
   "editor.audioFadeOut": "เฟดออก",
   "editor.audioNormalize": "ปรับระดับเสียงให้สม่ำเสมอ (dynaudnorm + limiter)",
-  "editor.autoSwitchedAccurateAudio": "การปรับแต่งเสียงต้องใช้โหมดแม่นยำระดับเฟรม ระบบสลับให้อัตโนมัติแล้ว"
+  "editor.autoSwitchedAccurateAudio": "การปรับแต่งเสียงต้องใช้โหมดแม่นยำระดับเฟรม ระบบสลับให้อัตโนมัติแล้ว",
+  "editor.shareExportBtn": "แชร์ / ส่งออก",
+  "editor.shareExportTitle": "แชร์และส่งออก",
+  "editor.exportSpeedLabel": "ความเร็วการส่งออก",
+  "editor.targetSizeTitle": "ขนาดไฟล์เป้าหมาย (MP4)",
+  "editor.targetSizeCustom": "กำหนดเอง",
+  "editor.targetSizeLowBitrate": "บิตเรตต่ำกว่า 900 kbps แนะนำให้ใช้ 720p / 30 FPS หรือตัดให้สั้นลง",
+  "editor.targetSizeDownscale720p": "ลดขนาดเป็น 720p / 30 FPS",
+  "editor.exportTargetBtn": "ส่งออก MP4 (~{mb} MB)",
+  "editor.targetSizePickFirst": "เลือกขนาดเป้าหมาย",
+  "editor.gifTitle": "ส่งออก GIF สั้น",
+  "editor.gifDurationWarn": "แนะนำไม่เกิน 20 วินาทีสำหรับ GIF",
+  "editor.exportGifBtn": "ส่งออก GIF",
+  "editor.exportingGif": "กำลังสร้าง GIF…",
+  "editor.gifSaved": "บันทึก GIF แล้ว: {name}",
+  "editor.openExportsFolder": "เปิดโฟลเดอร์",
+  "editor.copyPath": "คัดลอกพาธ",
+  "editor.pathCopied": "คัดลอกพาธแล้ว"
 }

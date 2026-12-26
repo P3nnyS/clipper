@@ -322,5 +322,22 @@
   "editor.audioFadeIn": "Fade In",
   "editor.audioFadeOut": "Fade Out",
   "editor.audioNormalize": "Normalizează audio (dynaudnorm + limiter)",
-  "editor.autoSwitchedAccurateAudio": "Mixajul, fade-ul sau normalizarea necesită modul Cadru exact; comutat automat."
+  "editor.autoSwitchedAccurateAudio": "Mixajul, fade-ul sau normalizarea necesită modul Cadru exact; comutat automat.",
+  "editor.shareExportBtn": "Partajare / Export",
+  "editor.shareExportTitle": "Partajare și export",
+  "editor.exportSpeedLabel": "Viteză export",
+  "editor.targetSizeTitle": "Dimensiune țintă (MP4)",
+  "editor.targetSizeCustom": "Pers.",
+  "editor.targetSizeLowBitrate": "Bitrate sub 900 kbps. Activează 720p / 30 FPS sau scurtează clipul.",
+  "editor.targetSizeDownscale720p": "Redu la 720p / 30 FPS",
+  "editor.exportTargetBtn": "Exportă MP4 (~{mb} MB)",
+  "editor.targetSizePickFirst": "Alege o dimensiune",
+  "editor.gifTitle": "Export GIF scurt",
+  "editor.gifDurationWarn": "Recomandat <= 20 s pentru GIF.",
+  "editor.exportGifBtn": "Exportă GIF",
+  "editor.exportingGif": "Se exportă GIF…",
+  "editor.gifSaved": "GIF salvat: {name}",
+  "editor.openExportsFolder": "Deschide folder",
+  "editor.copyPath": "Copiază calea",
+  "editor.pathCopied": "Cale copiată."
 }

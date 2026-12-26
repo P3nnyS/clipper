@@ -6,8 +6,10 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Crop,
   Film,
+  FolderOpen,
   HelpCircle,
   Loader2,
   Maximize2,
@@ -17,11 +19,13 @@ import {
   Repeat,
   RotateCcw,
   Scissors,
+  Share2,
   SlidersHorizontal,
   Trash2,
   Undo2,
   Volume2,
   VolumeX,
+  X,
 } from "lucide-react";
 import { CropOverlay } from "../components/editor/CropOverlay";
 import { ScreenshotCropView } from "../components/editor/ScreenshotCropView";
@@ -32,7 +36,10 @@ import {
 } from "../hooks/useVideoPlayback";
 import { useI18n } from "../i18n";
 import {
+  exportGif,
   getEditorTimelineAssets,
+  openClipsFolder,
+  revealClipInFolder,
   saveVideoFramePng,
   toAssetUrl,
   trimClip,
@@ -77,6 +84,10 @@ interface EditorSegment {
 const MIN_TRIM_GAP_SECS = 0.3;
 const MIN_SPLIT_PIECE_SECS = 0.25;
 const SPEED_OPTIONS = [0.25, 0.5, 1, 1.5, 2] as const;
+const EXPORT_SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
+const TARGET_SIZE_PRESETS = [0, 10, 25, 50] as const;
+const GIF_WIDTH_OPTIONS = [480, 640, 720] as const;
+const GIF_FPS_OPTIONS = [15, 20, 24] as const;
 const FADE_OPTIONS = [0, 0.5, 1, 2, 3] as const;
 const DEFAULT_AUDIO_MIX: AudioMixOptions = {
   systemVolumePct: 100,
@@ -155,6 +166,20 @@ export function EditorPage({
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [audioPanelOpen, setAudioPanelOpen] = useState(false);
   const [audioMix, setAudioMix] = useState<AudioMixOptions>(DEFAULT_AUDIO_MIX);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [exportSpeed, setExportSpeed] = useState<number>(1);
+  const [targetSizePreset, setTargetSizePreset] = useState<number>(0);
+  const [customTargetMb, setCustomTargetMb] = useState<string>("15");
+  const [useCustomTarget, setUseCustomTarget] = useState(false);
+  const [downscale720p, setDownscale720p] = useState(false);
+  const [gifWidth, setGifWidth] = useState<number>(640);
+  const [gifFps, setGifFps] = useState<number>(20);
+  const [isExportingGif, setIsExportingGif] = useState(false);
+  const [lastExportInfo, setLastExportInfo] = useState<{
+    path: string;
+    label: string;
+    isGif: boolean;
+  } | null>(null);
   const [trimStart, setTrimStart] = useState(0);
   const [trimEnd, setTrimEnd] = useState(0);
   const [effectStart, setEffectStart] = useState(0);
@@ -256,8 +281,42 @@ export function EditorPage({
     return audioMix.volumePct !== 100;
   }, [audioMix, isMultiTrack]);
 
+  const isCustomExportSpeed = Math.abs(exportSpeed - 1) > 0.01;
   const isMultiSegmentCut = keptRanges.length > 1;
-  const requiresFrameAccurate = isMultiSegmentCut || cropEnabled || hasCustomAudioMix;
+  const requiresFrameAccurate =
+    isMultiSegmentCut || cropEnabled || hasCustomAudioMix || isCustomExportSpeed;
+
+  const effectiveTargetMb = useMemo(() => {
+    if (useCustomTarget) {
+      const parsed = Number(customTargetMb);
+      return Number.isFinite(parsed) && parsed >= 0.5 ? parsed : null;
+    }
+    return targetSizePreset > 0 ? targetSizePreset : null;
+  }, [customTargetMb, targetSizePreset, useCustomTarget]);
+
+  const outputDurationSecs = Math.max(0.1, netKeptDuration / Math.max(0.25, exportSpeed));
+
+  const targetBitrateEstimate = useMemo(() => {
+    if (!effectiveTargetMb) return null;
+    const safeTotalKbps =
+      ((effectiveTargetMb * 1024 * 1024 * 8) / 1000 / outputDurationSecs) * 0.91;
+    const hasAud =
+      !muteExportAudio &&
+      (timelineAssets ? timelineAssets.audioTrackCount > 0 : true);
+    const audioKbps = !hasAud
+      ? 0
+      : safeTotalKbps < 1000
+        ? 64
+        : safeTotalKbps < 1800
+          ? 96
+          : 128;
+    const videoKbps = Math.max(120, Math.floor(safeTotalKbps - audioKbps));
+    return {
+      videoKbps,
+      audioKbps,
+      low: videoKbps < 900,
+    };
+  }, [effectiveTargetMb, muteExportAudio, outputDurationSecs, timelineAssets]);
 
   // Auto-switch to Frame-Accurate when cutting out middle segments, enabling Crop/Spotlight, or customizing audio mix.
   useEffect(() => {
@@ -313,6 +372,12 @@ export function EditorPage({
     setCropAspect(null);
     setAudioMix(DEFAULT_AUDIO_MIX);
     setAudioPanelOpen(false);
+    setShareOpen(false);
+    setExportSpeed(1);
+    setTargetSizePreset(0);
+    setUseCustomTarget(false);
+    setDownscale720p(false);
+    setLastExportInfo(null);
     setVideoNaturalSize({ w: clip?.width ?? 0, h: clip?.height ?? 0 });
     setIsPlaying(false);
     setPreviewingRange(false);
@@ -774,21 +839,25 @@ export function EditorPage({
     setIsDraggingEffect(false);
   };
 
-  const handleTrimSave = async () => {
+  const handleTrimSave = async (overrideTargetMb?: number | null) => {
     if (!clip || duration <= 0 || keptRanges.length === 0) return;
     setIsTrimming(true);
     setErrorMessage(null);
     setStatusMessage(null);
+    setLastExportInfo(null);
 
     try {
+      const targetMb = overrideTargetMb === undefined ? undefined : (overrideTargetMb ?? undefined);
+      const isTargetExport = targetMb !== undefined && targetMb > 0;
       const el = videoRef.current;
       el?.pause();
-      if (overwrite && el) {
+      if (overwrite && !isTargetExport && el) {
         setReleaseVideoForOverwrite(true);
         releaseVideoElement(el);
         await new Promise((resolve) => window.setTimeout(resolve, 120));
       }
-      const effectiveMode: TrimMode = requiresFrameAccurate ? "frame_accurate" : trimMode;
+      const effectiveMode: TrimMode =
+        requiresFrameAccurate || isTargetExport ? "frame_accurate" : trimMode;
       const exportStart = keptRanges[0]?.startSecs ?? trimStart;
       const exportEnd = keptRanges[keptRanges.length - 1]?.endSecs ?? trimEnd;
       const exportCrop: CropRegion | undefined = cropEnabled
@@ -806,16 +875,31 @@ export function EditorPage({
         sourcePath: clip.path,
         startSecs: exportStart,
         endSecs: exportEnd,
-        overwrite,
+        overwrite: isTargetExport ? false : overwrite,
         trimMode: effectiveMode,
         segments: segments.length > 1 || skippedRanges.length > 0 ? keptRanges : undefined,
         muteAudio: muteExportAudio,
         cropRegion: exportCrop,
         audioMix: hasCustomAudioMix ? audioMix : undefined,
+        exportSpeed: isCustomExportSpeed ? exportSpeed : undefined,
+        targetSizeMb: targetMb,
+        downscale720p30fps: isTargetExport ? downscale720p : false,
       });
       setCacheBust(Date.now());
       onClipUpdated(result);
-      if (overwrite) {
+      if (isTargetExport) {
+        setShareOpen(false);
+        setLastExportInfo({
+          path: result.path,
+          label: `${result.fileName} (${formatBytes(result.sizeBytes)})`,
+          isGif: false,
+        });
+        setStatusMessage(
+          t("editor.savedNew", {
+            name: `${result.fileName} (${formatBytes(result.sizeBytes)})`,
+          }),
+        );
+      } else if (overwrite) {
         setStatusMessage(t("editor.savedOverwrite", { name: result.fileName }));
       } else if (effectiveMode === "frame_accurate") {
         setStatusMessage(t("editor.savedAccurate", { name: result.fileName }));
@@ -827,6 +911,62 @@ export function EditorPage({
     } finally {
       setReleaseVideoForOverwrite(false);
       setIsTrimming(false);
+    }
+  };
+
+  const handleExportGif = async () => {
+    if (!clip || duration <= 0 || keptRanges.length === 0) return;
+    setIsExportingGif(true);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    setLastExportInfo(null);
+    try {
+      const exportStart = keptRanges[0]?.startSecs ?? trimStart;
+      const exportEnd = keptRanges[keptRanges.length - 1]?.endSecs ?? trimEnd;
+      const exportCrop: CropRegion | undefined = cropEnabled
+        ? {
+            ...cropRegion,
+            strength: cropRegion.strength ?? "balanced",
+            scope: cropRegion.scope ?? "whole_clip",
+            ...(cropRegion.scope === "selected_range"
+              ? { rangeStartSecs: effectStart, rangeEndSecs: effectEnd }
+              : {}),
+          }
+        : undefined;
+      const res = await exportGif({
+        sourcePath: clip.path,
+        startSecs: exportStart,
+        endSecs: exportEnd,
+        segments: segments.length > 1 || skippedRanges.length > 0 ? keptRanges : undefined,
+        cropRegion: exportCrop,
+        exportSpeed: isCustomExportSpeed ? exportSpeed : undefined,
+        widthPx: gifWidth,
+        fps: gifFps,
+      });
+      setShareOpen(false);
+      setLastExportInfo({
+        path: res.path,
+        label: `${res.fileName} (${formatBytes(res.sizeBytes)})`,
+        isGif: true,
+      });
+      setStatusMessage(
+        t("editor.gifSaved", {
+          name: `${res.fileName} (${formatBytes(res.sizeBytes)})`,
+        }),
+      );
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsExportingGif(false);
+    }
+  };
+
+  const handleCopyPath = async (targetPath: string) => {
+    try {
+      await navigator.clipboard.writeText(targetPath);
+      setStatusMessage(t("editor.pathCopied"));
+    } catch {
+      // Ignore clipboard failures.
     }
   };
 
@@ -2106,34 +2246,274 @@ export function EditorPage({
               </label>
             </div>
 
-            <button
-              type="button"
-              disabled={isTrimming || netKeptDuration < MIN_TRIM_GAP_SECS}
-              onClick={() => void handleTrimSave()}
-              className={cn(
-                "inline-flex h-8 items-center gap-2 rounded-lg px-4 text-xs font-semibold transition-colors disabled:opacity-50",
-                overwrite
-                  ? "bg-rec text-white hover:bg-[#ff5d6d]"
-                  : "bg-accent text-[#141008] hover:bg-accent-bright",
-              )}
-            >
-              {isTrimming ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Scissors className="h-3.5 w-3.5" />
-              )}
-              {isTrimming
-                ? t("editor.trimming")
-                : overwrite
-                  ? t("editor.overwriteAndSave")
-                  : t("editor.trimAndSave")}
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={isTrimming || isExportingGif || netKeptDuration < MIN_TRIM_GAP_SECS}
+                onClick={() => setShareOpen(true)}
+                className={cn(
+                  "inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors disabled:opacity-50",
+                  shareOpen || isCustomExportSpeed || effectiveTargetMb
+                    ? "border-accent/60 bg-accent-soft text-accent-bright"
+                    : "border-line-strong bg-elevated text-ink hover:bg-interactive",
+                )}
+              >
+                <Share2 className="h-3.5 w-3.5" />
+                {t("editor.shareExportBtn")}
+              </button>
+
+              <button
+                type="button"
+                disabled={isTrimming || isExportingGif || netKeptDuration < MIN_TRIM_GAP_SECS}
+                onClick={() => void handleTrimSave(null)}
+                className={cn(
+                  "inline-flex h-8 items-center gap-2 rounded-lg px-4 text-xs font-semibold transition-colors disabled:opacity-50",
+                  overwrite
+                    ? "bg-rec text-white hover:bg-[#ff5d6d]"
+                    : "bg-accent text-[#141008] hover:bg-accent-bright",
+                )}
+              >
+                {isTrimming ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Scissors className="h-3.5 w-3.5" />
+                )}
+                {isTrimming
+                  ? t("editor.trimming")
+                  : overwrite
+                    ? t("editor.overwriteAndSave")
+                    : t("editor.trimAndSave")}
+              </button>
+            </div>
           </div>
 
+          {shareOpen && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              onClick={() => setShareOpen(false)}
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="w-full max-w-md space-y-4 rounded-2xl border border-line-strong bg-[#151921] p-5 shadow-2xl"
+              >
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Share2 className="h-4 w-4 text-accent-bright" />
+                    <h2 className="text-sm font-semibold text-ink">
+                      {t("editor.shareExportTitle")}
+                    </h2>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShareOpen(false)}
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-canvas text-ink-muted hover:text-ink"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+
+                {/* Export Speed */}
+                <div className="space-y-1.5 rounded-xl border border-line bg-canvas/70 p-3">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-medium text-ink">{t("editor.exportSpeedLabel")}</span>
+                    <span className="font-mono text-[11px] text-accent-bright">
+                      {formatTimePrecise(outputDurationSecs)}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-6 gap-1">
+                    {EXPORT_SPEED_OPTIONS.map((sp) => (
+                      <button
+                        key={sp}
+                        type="button"
+                        onClick={() => setExportSpeed(sp)}
+                        className={cn(
+                          "rounded-md py-1 font-mono text-[11px] font-medium transition-colors",
+                          exportSpeed === sp
+                            ? "bg-accent font-semibold text-[#141008]"
+                            : "bg-surface text-ink-muted hover:text-ink",
+                        )}
+                      >
+                        {sp}×
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Target File Size */}
+                <div className="space-y-2.5 rounded-xl border border-line bg-canvas/70 p-3">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-medium text-ink">{t("editor.targetSizeTitle")}</span>
+                    {targetBitrateEstimate && (
+                      <span
+                        className={cn(
+                          "font-mono text-[11px]",
+                          targetBitrateEstimate.low ? "text-accent-bright" : "text-ok",
+                        )}
+                      >
+                        ~{targetBitrateEstimate.videoKbps} kbps
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1">
+                    {TARGET_SIZE_PRESETS.map((mb) => (
+                      <button
+                        key={mb}
+                        type="button"
+                        onClick={() => {
+                          setUseCustomTarget(false);
+                          setTargetSizePreset(mb);
+                        }}
+                        className={cn(
+                          "rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors",
+                          !useCustomTarget && targetSizePreset === mb
+                            ? "bg-accent font-semibold text-[#141008]"
+                            : "bg-surface text-ink-muted hover:text-ink",
+                        )}
+                      >
+                        {mb === 0 ? t("common.disabled") : `${mb} MB`}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => setUseCustomTarget(true)}
+                      className={cn(
+                        "rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors",
+                        useCustomTarget
+                          ? "bg-accent font-semibold text-[#141008]"
+                          : "bg-surface text-ink-muted hover:text-ink",
+                      )}
+                    >
+                      {t("editor.targetSizeCustom")}
+                    </button>
+                    {useCustomTarget && (
+                      <input
+                        type="number"
+                        min={1}
+                        max={2048}
+                        value={customTargetMb}
+                        onChange={(e) => setCustomTargetMb(e.target.value)}
+                        className="h-7 w-16 rounded border border-line-strong bg-surface px-1.5 font-mono text-xs text-ink focus:border-accent/60 focus:outline-none"
+                      />
+                    )}
+                  </div>
+                  {targetBitrateEstimate?.low && (
+                    <p className="text-[11px] text-[#ffd98a]">
+                      {t("editor.targetSizeLowBitrate")}
+                    </p>
+                  )}
+                  <label className="flex cursor-pointer items-center gap-2 text-[11px] text-ink-muted">
+                    <input
+                      type="checkbox"
+                      checked={downscale720p}
+                      onChange={(e) => setDownscale720p(e.target.checked)}
+                      className="h-3.5 w-3.5 accent-amber-500"
+                    />
+                    <span>{t("editor.targetSizeDownscale720p")}</span>
+                  </label>
+                  <button
+                    type="button"
+                    disabled={!effectiveTargetMb || isTrimming || isExportingGif}
+                    onClick={() => void handleTrimSave(effectiveTargetMb)}
+                    className="inline-flex h-8 w-full items-center justify-center gap-2 rounded-lg bg-accent px-3 text-xs font-semibold text-[#141008] hover:bg-accent-bright disabled:opacity-45"
+                  >
+                    {isTrimming && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    {effectiveTargetMb
+                      ? t("editor.exportTargetBtn", { mb: effectiveTargetMb })
+                      : t("editor.targetSizePickFirst")}
+                  </button>
+                </div>
+
+                {/* Short GIF Export */}
+                <div className="space-y-2.5 rounded-xl border border-line bg-canvas/70 p-3">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-medium text-ink">{t("editor.gifTitle")}</span>
+                    <span className="text-[10px] text-ink-subtle">exports/</span>
+                  </div>
+                  {outputDurationSecs > 20 && (
+                    <p className="text-[11px] text-[#ffd98a]">{t("editor.gifDurationWarn")}</p>
+                  )}
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <div className="flex items-center gap-1">
+                      {GIF_WIDTH_OPTIONS.map((w) => (
+                        <button
+                          key={w}
+                          type="button"
+                          onClick={() => setGifWidth(w)}
+                          className={cn(
+                            "rounded px-2 py-0.5 font-mono",
+                            gifWidth === w
+                              ? "bg-interactive text-accent-bright"
+                              : "bg-surface text-ink-muted hover:text-ink",
+                          )}
+                        >
+                          {w}px
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex items-center gap-1">
+                      {GIF_FPS_OPTIONS.map((f) => (
+                        <button
+                          key={f}
+                          type="button"
+                          onClick={() => setGifFps(f)}
+                          className={cn(
+                            "rounded px-2 py-0.5 font-mono",
+                            gifFps === f
+                              ? "bg-interactive text-accent-bright"
+                              : "bg-surface text-ink-muted hover:text-ink",
+                          )}
+                        >
+                          {f} FPS
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isTrimming || isExportingGif}
+                    onClick={() => void handleExportGif()}
+                    className="inline-flex h-8 w-full items-center justify-center gap-2 rounded-lg border border-accent/45 bg-accent-soft px-3 text-xs font-semibold text-accent-bright hover:bg-accent/25 disabled:opacity-45"
+                  >
+                    {isExportingGif && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    {isExportingGif ? t("editor.exportingGif") : t("editor.exportGifBtn")}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
           {statusMessage && (
-            <div className="flex items-center gap-2 rounded-lg border border-ok/35 bg-ok-soft px-3 py-1.5 text-xs text-[#6ee7a0]">
-              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-              <span>{statusMessage}</span>
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-ok/35 bg-ok-soft px-3 py-1.5 text-xs text-[#6ee7a0]">
+              <div className="flex min-w-0 items-center gap-2">
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{statusMessage}</span>
+              </div>
+              {lastExportInfo && (
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      lastExportInfo.isGif
+                        ? void openClipsFolder("exports")
+                        : void revealClipInFolder(lastExportInfo.path)
+                    }
+                    className="inline-flex items-center gap-1 rounded border border-ok/40 bg-black/25 px-2 py-0.5 text-[11px] font-medium hover:bg-black/40"
+                  >
+                    <FolderOpen className="h-3 w-3" />
+                    {lastExportInfo.isGif ? t("editor.openExportsFolder") : t("common.revealInFolder")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyPath(lastExportInfo.path)}
+                    className="inline-flex items-center gap-1 rounded border border-ok/40 bg-black/25 px-2 py-0.5 text-[11px] font-medium hover:bg-black/40"
+                  >
+                    <Copy className="h-3 w-3" />
+                    {t("editor.copyPath")}
+                  </button>
+                </div>
+              )}
             </div>
           )}
 

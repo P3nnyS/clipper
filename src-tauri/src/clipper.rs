@@ -218,7 +218,7 @@ pub fn build_export_audio_filter_chain(
     }
 }
 
-pub(crate) fn append_multitrack_titles(args: &mut Vec<String>, audio_track_count: u32) {
+pub fn append_multitrack_titles(args: &mut Vec<String>, audio_track_count: u32) {
     if audio_track_count >= 3 {
         args.extend(
             [
@@ -233,6 +233,238 @@ pub(crate) fn append_multitrack_titles(args: &mut Vec<String>, audio_track_count
             .map(str::to_string),
         );
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TargetBitratePlan {
+    pub video_kbps: u32,
+    pub audio_kbps: u32,
+    pub low_bitrate_warning: bool,
+}
+
+/// Computes target video/audio bitrates (kbps) using a 0.91 safety margin so MP4 exports
+/// stay comfortably below `target_mb` (e.g. Discord 10/25/50 MB limits).
+pub fn calculate_target_video_bitrate_kbps(
+    target_mb: f64,
+    out_duration_secs: f64,
+    include_audio: bool,
+) -> Result<TargetBitratePlan, String> {
+    if !target_mb.is_finite() || target_mb < 0.5 || target_mb > 2048.0 {
+        return Err("Target file size must be between 0.5 MB and 2048 MB.".to_string());
+    }
+    if !out_duration_secs.is_finite() || out_duration_secs <= 0.1 {
+        return Err("Output duration is too short for target size calculation.".to_string());
+    }
+
+    let safe_total_kbps =
+        (target_mb * 1024.0 * 1024.0 * 8.0 / 1000.0) / out_duration_secs * 0.91;
+    let audio_kbps = if !include_audio {
+        0
+    } else if safe_total_kbps < 1000.0 {
+        64
+    } else if safe_total_kbps < 1800.0 {
+        96
+    } else {
+        128
+    };
+    let video_kbps = (safe_total_kbps - audio_kbps as f64).floor().max(120.0) as u32;
+    let low_bitrate_warning = video_kbps < 900;
+
+    Ok(TargetBitratePlan {
+        video_kbps,
+        audio_kbps,
+        low_bitrate_warning,
+    })
+}
+
+pub fn sanitize_export_speed(speed: f64) -> f64 {
+    if !speed.is_finite() || speed <= 0.0 {
+        return 1.0;
+    }
+    speed.clamp(0.25, 4.0)
+}
+
+pub fn is_custom_export_speed(speed: f64) -> bool {
+    let s = sanitize_export_speed(speed);
+    (s - 1.0).abs() > 0.01
+}
+
+/// Builds a pitch-preserving FFmpeg `atempo` filter chain for any playback speed factor.
+pub fn build_atempo_chain(speed: f64) -> Option<String> {
+    if !is_custom_export_speed(speed) {
+        return None;
+    }
+    let mut remaining = sanitize_export_speed(speed);
+    let mut factors = Vec::new();
+    while remaining > 2.0 + 1e-6 {
+        factors.push(2.0);
+        remaining /= 2.0;
+    }
+    while remaining < 0.5 - 1e-6 {
+        factors.push(0.5);
+        remaining /= 0.5;
+    }
+    factors.push(remaining);
+    Some(
+        factors
+            .into_iter()
+            .map(|f| format!("atempo={f:.4}"))
+            .collect::<Vec<_>>()
+            .join(","),
+    )
+}
+
+/// Builds capped-bitrate H.264 encoder arguments for `Target Size` exports.
+pub fn build_target_size_encoder_args(
+    encoder_kind: EncoderKind,
+    fps: u32,
+    video_kbps: u32,
+) -> Vec<String> {
+    let safe_fps = fps.max(1);
+    let gop = safe_fps;
+    let v_str = format!("{video_kbps}k");
+    let buf_str = format!("{}k", video_kbps.saturating_mul(2).max(300));
+    let mut args: Vec<String> = match encoder_kind {
+        EncoderKind::Nvenc => vec![
+            "-c:v", "h264_nvenc", "-preset", "p4", "-rc", "vbr", "-b:v", &v_str, "-maxrate",
+            &v_str, "-bufsize", &buf_str, "-g",
+        ]
+        .into_iter()
+        .map(str::to_string)
+        .collect(),
+        EncoderKind::Amf => vec![
+            "-c:v", "h264_amf", "-rc", "vbr_peak", "-b:v", &v_str, "-maxrate", &v_str,
+            "-bufsize", &buf_str, "-g",
+        ]
+        .into_iter()
+        .map(str::to_string)
+        .collect(),
+        EncoderKind::Qsv => vec![
+            "-c:v", "h264_qsv", "-b:v", &v_str, "-maxrate", &v_str, "-bufsize", &buf_str, "-g",
+        ]
+        .into_iter()
+        .map(str::to_string)
+        .collect(),
+        EncoderKind::Libx264 => vec![
+            "-c:v", "libx264", "-preset", "medium", "-b:v", &v_str, "-maxrate", &v_str,
+            "-bufsize", &buf_str, "-pix_fmt", "yuv420p", "-g",
+        ]
+        .into_iter()
+        .map(str::to_string)
+        .collect(),
+    };
+    args.push(gop.to_string());
+    args.extend(
+        ["-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]
+            .into_iter()
+            .map(str::to_string),
+    );
+    args
+}
+
+/// Builds FFmpeg CLI arguments for a two-stage `palettegen` + `paletteuse` short GIF export,
+/// honoring trim range, optional multi-segment cut-outs, crop/spotlight, and export speed.
+#[allow(clippy::too_many_arguments)]
+pub fn build_gif_export_ffmpeg_args(
+    source_path: &Path,
+    output_path: &Path,
+    start_secs: f64,
+    end_secs: f64,
+    segments: Option<&[TimeRange]>,
+    resolution: Option<(u32, u32)>,
+    crop_region: Option<CropRegion>,
+    speed: f64,
+    width_px: u32,
+    fps: u32,
+) -> Vec<String> {
+    let safe_width = width_px.clamp(240, 1280) & !1;
+    let safe_fps = fps.clamp(5, 30);
+    let safe_speed = sanitize_export_speed(speed);
+    let custom_speed = is_custom_export_speed(safe_speed);
+
+    let mut filter_parts = Vec::new();
+    let mut current_v = if let Some(segs) = segments.filter(|s| s.len() > 1) {
+        let mut concat_in = String::new();
+        for (i, seg) in segs.iter().enumerate() {
+            filter_parts.push(format!(
+                "[0:v]trim=start={:.3}:end={:.3},setpts=PTS-STARTPTS[gv{i}]",
+                seg.start_secs, seg.end_secs
+            ));
+            concat_in.push_str(&format!("[gv{i}]"));
+        }
+        filter_parts.push(format!("{concat_in}concat=n={}:v=1:a=0[graw]", segs.len()));
+        "graw"
+    } else {
+        "0:v"
+    };
+
+    if let (Some(region), Some((sw, sh))) = (crop_region, resolution) {
+        let mapped = if matches!(region.scope, CropScope::SelectedRange) {
+            if let (Some(rs), Some(re)) = (region.range_start_secs, region.range_end_secs) {
+                let kept: Vec<TimeRange> = match segments {
+                    Some(list) if !list.is_empty() => list.to_vec(),
+                    _ => vec![TimeRange { start_secs, end_secs }],
+                };
+                Some(map_source_range_to_output_timeline(&kept, rs, re))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let Ok(chain) = build_crop_filter_chain_with_ranges(
+            current_v,
+            "gcrop",
+            region,
+            sw,
+            sh,
+            mapped.as_deref(),
+        ) {
+            filter_parts.push(chain);
+            current_v = "gcrop";
+        }
+    }
+
+    let mut post_v = Vec::new();
+    if custom_speed {
+        post_v.push(format!("setpts=PTS/{safe_speed:.4}"));
+    }
+    post_v.push(format!("fps={safe_fps}"));
+    post_v.push(format!("scale={safe_width}:-1:flags=lanczos"));
+    filter_parts.push(format!(
+        "[{current_v}]{},split[gs0][gs1];[gs0]palettegen=stats_mode=diff[gp];[gs1][gp]paletteuse=dither=bayer:bayer_scale=5[gout]",
+        post_v.join(",")
+    ));
+
+    let mut args = vec![
+        "-hide_banner".to_string(),
+        "-loglevel".to_string(),
+        "error".to_string(),
+        "-y".to_string(),
+        "-i".to_string(),
+        source_path.to_string_lossy().into_owned(),
+    ];
+
+    if segments.map_or(true, |s| s.len() <= 1) {
+        let clip_len = (end_secs - start_secs).max(0.2);
+        args.extend([
+            "-ss".to_string(),
+            format!("{start_secs:.3}"),
+            "-t".to_string(),
+            format!("{clip_len:.3}"),
+        ]);
+    }
+
+    args.extend([
+        "-filter_complex".to_string(),
+        filter_parts.join(";"),
+        "-map".to_string(),
+        "[gout]".to_string(),
+        "-loop".to_string(),
+        "0".to_string(),
+        output_path.to_string_lossy().into_owned(),
+    ]);
+    args
 }
 
 pub const CLIP_SAVED_EVENT: &str = "clip-saved";
@@ -765,21 +997,34 @@ pub fn build_trim_ffmpeg_args_full(
     filter_accel: FilterAccel,
     audio_track_count: u32,
     audio_mix: Option<AudioMixOptions>,
+    export_speed: f64,
+    target_size_mb: Option<f64>,
+    downscale_720p_30fps: bool,
 ) -> Vec<String> {
+    let safe_speed = sanitize_export_speed(export_speed);
+    let custom_speed = is_custom_export_speed(safe_speed);
     let is_multi_track = audio_track_count >= 3;
     let has_audio = audio_track_count > 0;
     let effective_mute = is_audio_effectively_muted(mute_audio, audio_mix, is_multi_track) || !has_audio;
     let use_custom_audio = !effective_mute
-        && audio_mix.is_some_and(|opts| has_custom_audio_mix(opts, is_multi_track));
+        && (custom_speed || audio_mix.is_some_and(|opts| has_custom_audio_mix(opts, is_multi_track)));
     let start_str = format!("{start_secs:.3}");
     let end_str = format!("{end_secs:.3}");
     let clip_len = (end_secs - start_secs).max(0.2);
+    let out_clip_len = (clip_len / safe_speed).max(0.1);
     let duration_str = format!("{clip_len:.3}");
-    let effective_mode = if crop_region.is_some() || use_custom_audio {
+    let use_target_size = target_size_mb.is_some();
+    let effective_mode = if crop_region.is_some()
+        || use_custom_audio
+        || custom_speed
+        || use_target_size
+        || downscale_720p_30fps
+    {
         TrimMode::FrameAccurate
     } else {
         mode
     };
+    let effective_fps = if downscale_720p_30fps { 30 } else { fps.max(1) };
     let mut args = vec![
         "-hide_banner".to_string(),
         "-loglevel".to_string(),
@@ -808,7 +1053,9 @@ pub fn build_trim_ffmpeg_args_full(
             );
         }
         TrimMode::FrameAccurate => {
-            let use_cuda_4strip = matches!(filter_accel, FilterAccel::CudaHybrid4Strip)
+            let allow_cuda_4strip = !custom_speed && !downscale_720p_30fps;
+            let use_cuda_4strip = allow_cuda_4strip
+                && matches!(filter_accel, FilterAccel::CudaHybrid4Strip)
                 && matches!(encoder_kind, EncoderKind::Nvenc)
                 && crop_region.is_some_and(|r| {
                     matches!(r.effect, CropEffect::Spotlight)
@@ -835,9 +1082,10 @@ pub fn build_trim_ffmpeg_args_full(
 
             let mut filter_parts: Vec<String> = Vec::new();
             let mut mapped_video = "0:v:0";
+            let mut v_label = "0:v";
             if let (Some(region), Some((sw, sh))) = (crop_region, resolution) {
                 let chain_res = if use_cuda_4strip {
-                    build_cuda_4strip_spotlight_chain("0:v", "vout", region, sw, sh)
+                    build_cuda_4strip_spotlight_chain("0:v", "vout_c", region, sw, sh)
                 } else if matches!(region.effect, CropEffect::Spotlight)
                     && matches!(region.scope, CropScope::SelectedRange)
                 {
@@ -852,7 +1100,7 @@ pub fn build_trim_ffmpeg_args_full(
                         {
                             build_sliced_spotlight_chain(
                                 "0:v",
-                                "vout",
+                                "vout_c",
                                 region,
                                 (sw, sh),
                                 clip_len,
@@ -861,7 +1109,7 @@ pub fn build_trim_ffmpeg_args_full(
                         } else {
                             build_crop_filter_chain_with_ranges(
                                 "0:v",
-                                "vout",
+                                "vout_c",
                                 region,
                                 sw,
                                 sh,
@@ -869,7 +1117,7 @@ pub fn build_trim_ffmpeg_args_full(
                             )
                         }
                     } else {
-                        build_crop_filter_chain_with_ranges("0:v", "vout", region, sw, sh, None)
+                        build_crop_filter_chain_with_ranges("0:v", "vout_c", region, sw, sh, None)
                     }
                 } else {
                     let mapped = if matches!(region.scope, CropScope::SelectedRange) {
@@ -889,7 +1137,7 @@ pub fn build_trim_ffmpeg_args_full(
                     };
                     build_crop_filter_chain_with_ranges(
                         "0:v",
-                        "vout",
+                        "vout_c",
                         region,
                         sw,
                         sh,
@@ -899,12 +1147,58 @@ pub fn build_trim_ffmpeg_args_full(
 
                 if let Ok(chain) = chain_res {
                     filter_parts.push(chain);
-                    mapped_video = "[vout]";
+                    v_label = "vout_c";
+                    mapped_video = "[vout_c]";
                 }
             }
 
-            let custom_audio_chain = if use_custom_audio {
-                audio_mix.and_then(|opts| {
+            if custom_speed || downscale_720p_30fps {
+                let mut post_v = Vec::new();
+                if custom_speed {
+                    post_v.push(format!("setpts=PTS/{safe_speed:.4}"));
+                }
+                if downscale_720p_30fps {
+                    post_v.push("scale='min(1280,iw)':-2:flags=bilinear".to_string());
+                    post_v.push("fps=30".to_string());
+                }
+                filter_parts.push(format!("[{v_label}]{}[vout]", post_v.join(",")));
+                mapped_video = "[vout]";
+            } else if v_label == "vout_c" {
+                // Keep canonical `[vout]` output label when no post video filters apply.
+                if let Some(last) = filter_parts.last_mut() {
+                    if last.ends_with("[vout_c]") {
+                        last.truncate(last.len() - "[vout_c]".len());
+                        last.push_str("[vout]");
+                    }
+                }
+                mapped_video = "[vout]";
+            }
+
+            let mut custom_audio_chain = if use_custom_audio {
+                let opts = audio_mix.unwrap_or_default();
+                if custom_speed {
+                    let scaled_opts = AudioMixOptions {
+                        fade_in_secs: opts.fade_in_secs * safe_speed,
+                        fade_out_secs: opts.fade_out_secs * safe_speed,
+                        ..opts
+                    };
+                    let base_mix = build_export_audio_filter_chain(
+                        scaled_opts,
+                        is_multi_track,
+                        "0:a:1",
+                        "0:a:2",
+                        "0:a:0",
+                        clip_len,
+                        "a_pre_spd",
+                    );
+                    let atempo = build_atempo_chain(safe_speed);
+                    match (base_mix, atempo) {
+                        (Some(mix_c), Some(at)) => Some(format!("{mix_c};[a_pre_spd]{at}[aout]")),
+                        (None, Some(at)) => Some(format!("[0:a:0]{at}[aout]")),
+                        (Some(mix_c), None) => Some(mix_c.replace("[a_pre_spd]", "[aout]")),
+                        (None, None) => None,
+                    }
+                } else {
                     build_export_audio_filter_chain(
                         opts,
                         is_multi_track,
@@ -914,10 +1208,15 @@ pub fn build_trim_ffmpeg_args_full(
                         clip_len,
                         "aout",
                     )
-                })
+                }
             } else {
                 None
             };
+            if custom_audio_chain.is_none() && custom_speed && !effective_mute {
+                if let Some(at) = build_atempo_chain(safe_speed) {
+                    custom_audio_chain = Some(format!("[0:a:0]{at}[aout]"));
+                }
+            }
             if let Some(ref achain) = custom_audio_chain {
                 filter_parts.push(achain.clone());
             }
@@ -938,12 +1237,23 @@ pub fn build_trim_ffmpeg_args_full(
                 }
             }
 
-            args.extend(crate::encoder::build_export_encoder_args(
-                encoder_kind,
-                fps.max(1),
-                profile,
-                resolution,
-            ));
+            let target_plan = target_size_mb.and_then(|mb| {
+                calculate_target_video_bitrate_kbps(mb, out_clip_len, !effective_mute).ok()
+            });
+            if let Some(plan) = target_plan {
+                args.extend(build_target_size_encoder_args(
+                    encoder_kind,
+                    effective_fps,
+                    plan.video_kbps,
+                ));
+            } else {
+                args.extend(crate::encoder::build_export_encoder_args(
+                    encoder_kind,
+                    effective_fps,
+                    profile,
+                    resolution,
+                ));
+            }
             if encoder_kind.is_hardware() && !use_cuda_4strip {
                 args.push("-pix_fmt".to_string());
                 args.push("nv12".to_string());
@@ -951,8 +1261,11 @@ pub fn build_trim_ffmpeg_args_full(
             if effective_mute {
                 args.push("-an".to_string());
             } else {
+                let a_bitrate = target_plan
+                    .map(|p| format!("{}k", p.audio_kbps))
+                    .unwrap_or_else(|| profile.audio_bitrate().to_string());
                 args.extend(
-                    ["-c:a", "aac", "-b:a", profile.audio_bitrate(), "-ar", "48000", "-ac", "2"]
+                    ["-c:a", "aac", "-b:a", &a_bitrate, "-ar", "48000", "-ac", "2"]
                         .into_iter()
                         .map(str::to_string),
                 );
@@ -1001,6 +1314,9 @@ pub fn build_trim_ffmpeg_args_with_accel(
         filter_accel,
         1,
         None,
+        1.0,
+        None,
+        false,
     )
 }
 
@@ -1085,16 +1401,25 @@ pub fn build_multi_segment_trim_ffmpeg_args_full(
     hwaccel: Option<&str>,
     audio_track_count: u32,
     audio_mix: Option<AudioMixOptions>,
+    export_speed: f64,
+    target_size_mb: Option<f64>,
+    downscale_720p_30fps: bool,
 ) -> Vec<String> {
+    let safe_speed = sanitize_export_speed(export_speed);
+    let custom_speed = is_custom_export_speed(safe_speed);
     let is_multi_track = has_audio && audio_track_count >= 3;
     let include_audio =
         has_audio && !is_audio_effectively_muted(mute_audio, audio_mix, is_multi_track);
-    let use_custom_audio =
-        include_audio && audio_mix.is_some_and(|opts| has_custom_audio_mix(opts, is_multi_track));
-    let total_out_dur: f64 = segments
+    let use_custom_audio = include_audio
+        && (custom_speed
+            || audio_mix.is_some_and(|opts| has_custom_audio_mix(opts, is_multi_track)));
+    let raw_out_dur: f64 = segments
         .iter()
         .map(|s| (s.end_secs - s.start_secs).max(0.0))
         .sum();
+    let total_out_dur = (raw_out_dur / safe_speed).max(0.1);
+    let effective_fps = if downscale_720p_30fps { 30 } else { fps.max(1) };
+
     let crop_chain = match (crop_region, resolution) {
         (Some(region), Some((sw, sh))) => {
             let mapped = if matches!(region.scope, CropScope::SelectedRange) {
@@ -1106,14 +1431,21 @@ pub fn build_multi_segment_trim_ffmpeg_args_full(
             } else {
                 None
             };
-            build_crop_filter_chain_with_ranges("vraw", "vout", region, sw, sh, mapped.as_deref())
+            build_crop_filter_chain_with_ranges("vraw", "v_post_in", region, sw, sh, mapped.as_deref())
                 .ok()
         }
         _ => None,
     };
-    let concat_v_label = if crop_chain.is_some() { "vraw" } else { "vout" };
+    let has_post_v = custom_speed || downscale_720p_30fps;
+    let concat_v_label = if crop_chain.is_some() {
+        "vraw"
+    } else if has_post_v {
+        "v_post_in"
+    } else {
+        "vout"
+    };
 
-    let mut chains = Vec::with_capacity(segments.len() * 3 + 4);
+    let mut chains = Vec::with_capacity(segments.len() * 3 + 6);
     let mut concat_inputs = String::new();
     let mut sys_concat_inputs = String::new();
     let mut mic_concat_inputs = String::new();
@@ -1159,18 +1491,32 @@ pub fn build_multi_segment_trim_ffmpeg_args_full(
             "{mic_concat_inputs}concat=n={}:v=0:a=1[amic_cat]",
             segments.len()
         ));
-        if let Some(mix_chain) = audio_mix.and_then(|opts| {
-            build_export_audio_filter_chain(
-                opts,
-                true,
-                "asys_cat",
-                "amic_cat",
-                "asys_cat",
-                total_out_dur,
-                "aout",
-            )
-        }) {
+        let mix_label = if custom_speed { "a_pre_spd" } else { "aout" };
+        let opts = audio_mix.unwrap_or_default();
+        let scaled_opts = if custom_speed {
+            AudioMixOptions {
+                fade_in_secs: opts.fade_in_secs * safe_speed,
+                fade_out_secs: opts.fade_out_secs * safe_speed,
+                ..opts
+            }
+        } else {
+            opts
+        };
+        if let Some(mix_chain) = build_export_audio_filter_chain(
+            scaled_opts,
+            true,
+            "asys_cat",
+            "amic_cat",
+            "asys_cat",
+            raw_out_dur,
+            mix_label,
+        ) {
             chains.push(mix_chain);
+            if custom_speed {
+                if let Some(at) = build_atempo_chain(safe_speed) {
+                    chains.push(format!("[a_pre_spd]{at}[aout]"));
+                }
+            }
         }
     } else if include_audio {
         let a_label = if use_custom_audio { "araw" } else { "aout" };
@@ -1179,18 +1525,36 @@ pub fn build_multi_segment_trim_ffmpeg_args_full(
             segments.len()
         ));
         if use_custom_audio {
-            if let Some(mix_chain) = audio_mix.and_then(|opts| {
-                build_export_audio_filter_chain(
-                    opts,
-                    false,
-                    "araw",
-                    "araw",
-                    "araw",
-                    total_out_dur,
-                    "aout",
-                )
-            }) {
+            let opts = audio_mix.unwrap_or_default();
+            let scaled_opts = if custom_speed {
+                AudioMixOptions {
+                    fade_in_secs: opts.fade_in_secs * safe_speed,
+                    fade_out_secs: opts.fade_out_secs * safe_speed,
+                    ..opts
+                }
+            } else {
+                opts
+            };
+            let post_mix = build_export_audio_filter_chain(
+                scaled_opts,
+                false,
+                "araw",
+                "araw",
+                "araw",
+                raw_out_dur,
+                if custom_speed { "a_pre_spd" } else { "aout" },
+            );
+            if let Some(mix_chain) = post_mix {
                 chains.push(mix_chain);
+                if custom_speed {
+                    if let Some(at) = build_atempo_chain(safe_speed) {
+                        chains.push(format!("[a_pre_spd]{at}[aout]"));
+                    }
+                }
+            } else if custom_speed {
+                if let Some(at) = build_atempo_chain(safe_speed) {
+                    chains.push(format!("[araw]{at}[aout]"));
+                }
             }
         }
     } else {
@@ -1200,8 +1564,24 @@ pub fn build_multi_segment_trim_ffmpeg_args_full(
         ));
     }
 
-    if let Some(chain) = crop_chain {
+    if let Some(mut chain) = crop_chain {
+        if !has_post_v && chain.ends_with("[v_post_in]") {
+            chain.truncate(chain.len() - "[v_post_in]".len());
+            chain.push_str("[vout]");
+        }
         chains.push(chain);
+    }
+
+    if has_post_v {
+        let mut post_v = Vec::new();
+        if custom_speed {
+            post_v.push(format!("setpts=PTS/{safe_speed:.4}"));
+        }
+        if downscale_720p_30fps {
+            post_v.push("scale='min(1280,iw)':-2:flags=bilinear".to_string());
+            post_v.push("fps=30".to_string());
+        }
+        chains.push(format!("[v_post_in]{}[vout]", post_v.join(",")));
     }
 
     let mut args = vec![
@@ -1227,19 +1607,33 @@ pub fn build_multi_segment_trim_ffmpeg_args_full(
         args.extend(["-map", "[aout]"].into_iter().map(str::to_string));
     }
 
-    args.extend(crate::encoder::build_export_encoder_args(
-        encoder_kind,
-        fps.max(1),
-        profile,
-        resolution,
-    ));
+    let target_plan = target_size_mb.and_then(|mb| {
+        calculate_target_video_bitrate_kbps(mb, total_out_dur, include_audio).ok()
+    });
+    if let Some(plan) = target_plan {
+        args.extend(build_target_size_encoder_args(
+            encoder_kind,
+            effective_fps,
+            plan.video_kbps,
+        ));
+    } else {
+        args.extend(crate::encoder::build_export_encoder_args(
+            encoder_kind,
+            effective_fps,
+            profile,
+            resolution,
+        ));
+    }
     if encoder_kind.is_hardware() {
         args.push("-pix_fmt".to_string());
         args.push("nv12".to_string());
     }
     if include_audio {
+        let a_bitrate = target_plan
+            .map(|p| format!("{}k", p.audio_kbps))
+            .unwrap_or_else(|| profile.audio_bitrate().to_string());
         args.extend(
-            ["-c:a", "aac", "-b:a", profile.audio_bitrate(), "-ar", "48000", "-ac", "2"]
+            ["-c:a", "aac", "-b:a", &a_bitrate, "-ar", "48000", "-ac", "2"]
                 .into_iter()
                 .map(str::to_string),
         );
@@ -1281,6 +1675,9 @@ pub fn build_multi_segment_trim_ffmpeg_args_with_hwaccel(
         hwaccel,
         u32::from(has_audio),
         None,
+        1.0,
+        None,
+        false,
     )
 }
 
@@ -3195,6 +3592,9 @@ mod tests {
             FilterAccel::Cpu,
             3,
             None,
+            1.0,
+            None,
+            false,
         );
         assert!(copy_args.windows(2).any(|w| w == ["-map", "0:v:0"]));
         assert!(copy_args.windows(2).any(|w| w == ["-map", "0:a?"]));
@@ -3230,6 +3630,9 @@ mod tests {
             FilterAccel::Cpu,
             3,
             Some(mix),
+            1.0,
+            None,
+            false,
         );
         let fc = &mix_args[mix_args.iter().position(|a| a == "-filter_complex").unwrap() + 1];
         assert!(fc.contains("[0:a:1]volume=0.80[as_g]"));
@@ -3253,5 +3656,80 @@ mod tests {
                 .unwrap();
         assert!(single_chain.contains("[0:a:0]volume=1.20,afade=t=in:st=0:d=0.50,alimiter=limit=0.95[aout]"));
         assert!(!single_chain.contains("amix"));
+    }
+
+    #[test]
+    fn computes_target_size_bitrate_and_gif_and_speed_args() {
+        let p10 = calculate_target_video_bitrate_kbps(10.0, 30.0, true).unwrap();
+        assert!(!p10.low_bitrate_warning);
+        assert!(p10.video_kbps > 2000 && p10.video_kbps < 2600);
+        assert_eq!(p10.audio_kbps, 128);
+
+        // Long 120s clip at 10 MB drops below 900 kbps -> triggers low-bitrate warning!
+        let p_low = calculate_target_video_bitrate_kbps(10.0, 120.0, true).unwrap();
+        assert!(p_low.low_bitrate_warning);
+        assert!(p_low.video_kbps < 900);
+
+        let p25 = calculate_target_video_bitrate_kbps(25.0, 30.0, false).unwrap();
+        assert_eq!(p25.audio_kbps, 0);
+        assert!(p25.video_kbps > 5500);
+
+        assert_eq!(build_atempo_chain(1.0), None);
+        assert_eq!(build_atempo_chain(0.5).as_deref(), Some("atempo=0.5000"));
+        assert_eq!(build_atempo_chain(2.0).as_deref(), Some("atempo=2.0000"));
+        assert_eq!(
+            build_atempo_chain(4.0).as_deref(),
+            Some("atempo=2.0000,atempo=2.0000")
+        );
+
+        let src = Path::new("C:/Clips/Game.mp4");
+        let dst = Path::new("C:/Clips/Game_10mb.mp4");
+        let target_args = build_trim_ffmpeg_args_full(
+            src,
+            dst,
+            0.0,
+            20.0,
+            TrimMode::LosslessCopy,
+            false,
+            EncoderKind::Libx264,
+            60,
+            QualityProfile::High,
+            Some((1920, 1080)),
+            None,
+            None,
+            FilterAccel::Cpu,
+            1,
+            None,
+            1.5,
+            Some(10.0),
+            true,
+        );
+        let tfc = &target_args[target_args.iter().position(|a| a == "-filter_complex").unwrap() + 1];
+        assert!(tfc.contains("setpts=PTS/1.5000"));
+        assert!(tfc.contains("scale='min(1280,iw)':-2"));
+        assert!(tfc.contains("fps=30"));
+        assert!(tfc.contains("atempo=1.5000"));
+        assert!(target_args.iter().any(|a| a == "-b:v"));
+        assert!(target_args.iter().any(|a| a == "-maxrate"));
+
+        let gif_out = Path::new("C:/Exports/Game.gif");
+        let gif_args = build_gif_export_ffmpeg_args(
+            src,
+            gif_out,
+            1.0,
+            6.0,
+            None,
+            Some((1920, 1080)),
+            None,
+            1.25,
+            640,
+            20,
+        );
+        let gfc = &gif_args[gif_args.iter().position(|a| a == "-filter_complex").unwrap() + 1];
+        assert!(gfc.contains("setpts=PTS/1.2500"));
+        assert!(gfc.contains("fps=20"));
+        assert!(gfc.contains("scale=640:-1:flags=lanczos"));
+        assert!(gfc.contains("palettegen=stats_mode=diff"));
+        assert!(gfc.contains("paletteuse=dither=bayer:bayer_scale=5"));
     }
 }

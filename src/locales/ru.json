@@ -322,5 +322,22 @@
   "editor.audioFadeIn": "Плавный вход",
   "editor.audioFadeOut": "Плавный выход",
   "editor.audioNormalize": "Нормализация (dynaudnorm + limiter)",
-  "editor.autoSwitchedAccurateAudio": "Для микса, затухания или нормализации нужен покадровый режим; включён автоматически."
+  "editor.autoSwitchedAccurateAudio": "Для микса, затухания или нормализации нужен покадровый режим; включён автоматически.",
+  "editor.shareExportBtn": "Поделиться / Экспорт",
+  "editor.shareExportTitle": "Экспорт для отправки",
+  "editor.exportSpeedLabel": "Скорость экспорта",
+  "editor.targetSizeTitle": "Целевой размер (MP4)",
+  "editor.targetSizeCustom": "Свой",
+  "editor.targetSizeLowBitrate": "Битрейт ниже 900 кбит/с. Выберите 720p / 30 FPS или сократите клип.",
+  "editor.targetSizeDownscale720p": "Уменьшить до 720p / 30 FPS",
+  "editor.exportTargetBtn": "Экспорт MP4 (~{mb} MB)",
+  "editor.targetSizePickFirst": "Выберите размер",
+  "editor.gifTitle": "Короткий GIF",
+  "editor.gifDurationWarn": "Для GIF рекомендуется <= 20 с.",
+  "editor.exportGifBtn": "Экспорт GIF",
+  "editor.exportingGif": "Создание GIF…",
+  "editor.gifSaved": "GIF сохранён: {name}",
+  "editor.openExportsFolder": "Открыть папку",
+  "editor.copyPath": "Копировать путь",
+  "editor.pathCopied": "Путь скопирован."
 }

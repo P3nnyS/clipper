@@ -322,5 +322,22 @@
   "editor.audioFadeIn": "Засилване",
   "editor.audioFadeOut": "Затихване",
   "editor.audioNormalize": "Нормализиране (dynaudnorm + limiter)",
-  "editor.autoSwitchedAccurateAudio": "Миксът, затихването или нормализирането изисква режим точен кадър; превключено автоматично."
+  "editor.autoSwitchedAccurateAudio": "Миксът, затихването или нормализирането изисква режим точен кадър; превключено автоматично.",
+  "editor.shareExportBtn": "Споделяне / Експорт",
+  "editor.shareExportTitle": "Споделяне и експорт",
+  "editor.exportSpeedLabel": "Скорост на експорт",
+  "editor.targetSizeTitle": "Целеви размер (MP4)",
+  "editor.targetSizeCustom": "По избор",
+  "editor.targetSizeLowBitrate": "Битрейт под 900 kbps. Пробвайте 720p / 30 FPS или скъсете клипа.",
+  "editor.targetSizeDownscale720p": "Намали до 720p / 30 FPS",
+  "editor.exportTargetBtn": "Експорт MP4 (~{mb} MB)",
+  "editor.targetSizePickFirst": "Изберете размер",
+  "editor.gifTitle": "Кратък GIF експорт",
+  "editor.gifDurationWarn": "Препоръчително <= 20 сек. за GIF.",
+  "editor.exportGifBtn": "Експорт GIF",
+  "editor.exportingGif": "Експортиране на GIF…",
+  "editor.gifSaved": "GIF запазен: {name}",
+  "editor.openExportsFolder": "Отвори папка",
+  "editor.copyPath": "Копирай път",
+  "editor.pathCopied": "Пътят е копиран."
 }

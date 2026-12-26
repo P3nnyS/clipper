@@ -322,5 +322,22 @@
   "editor.audioFadeIn": "Fade-in",
   "editor.audioFadeOut": "Fade-out",
   "editor.audioNormalize": "Audio normaliseren (dynaudnorm + limiter)",
-  "editor.autoSwitchedAccurateAudio": "Audiomix, fade of normaliseren vereist framenauwkeurige modus; automatisch gewijzigd."
+  "editor.autoSwitchedAccurateAudio": "Audiomix, fade of normaliseren vereist framenauwkeurige modus; automatisch gewijzigd.",
+  "editor.shareExportBtn": "Delen / Export",
+  "editor.shareExportTitle": "Delen & exporteren",
+  "editor.exportSpeedLabel": "Exportsnelheid",
+  "editor.targetSizeTitle": "Doelgrootte (MP4)",
+  "editor.targetSizeCustom": "Aangepast",
+  "editor.targetSizeLowBitrate": "Bitrate lager dan 900 kbps. Kies 720p / 30 FPS of kort de clip in.",
+  "editor.targetSizeDownscale720p": "Verklein naar 720p / 30 FPS",
+  "editor.exportTargetBtn": "MP4 exporteren (~{mb} MB)",
+  "editor.targetSizePickFirst": "Kies een grootte",
+  "editor.gifTitle": "Korte GIF-export",
+  "editor.gifDurationWarn": "Korter dan 20 s aanbevolen voor GIF.",
+  "editor.exportGifBtn": "GIF exporteren",
+  "editor.exportingGif": "GIF exporteren…",
+  "editor.gifSaved": "GIF opgeslagen: {name}",
+  "editor.openExportsFolder": "Map openen",
+  "editor.copyPath": "Pad kopiëren",
+  "editor.pathCopied": "Pad gekopieerd."
 }

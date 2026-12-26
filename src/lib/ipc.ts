@@ -10,6 +10,7 @@ import type {
   ClipThumbnailReadyEvent,
   CropRegion,
   EditorTimelineAssets,
+  GifExportResult,
   MonitorInfo,
   RecorderMetricsEvent,
   RecordingStatus,
@@ -236,7 +237,9 @@ export async function copyCroppedScreenshotToClipboard(params: {
   await invoke("copy_cropped_screenshot_to_clipboard", params);
 }
 
-export async function openClipsFolder(subfolder?: "clips" | "screenshots"): Promise<void> {
+export async function openClipsFolder(
+  subfolder?: "clips" | "screenshots" | "exports",
+): Promise<void> {
   if (!isTauriRuntime()) {
     return;
   }
@@ -322,11 +325,30 @@ export async function trimClip(params: {
   muteAudio?: boolean;
   cropRegion?: CropRegion;
   audioMix?: AudioMixOptions;
+  exportSpeed?: number;
+  targetSizeMb?: number;
+  downscale720p30fps?: boolean;
 }): Promise<ClipItem> {
   if (!isTauriRuntime()) {
     throw new Error("Trimming only works in the desktop app.");
   }
   return invoke<ClipItem>("trim_clip", params);
+}
+
+export async function exportGif(params: {
+  sourcePath: string;
+  startSecs: number;
+  endSecs: number;
+  segments?: TimeRange[];
+  cropRegion?: CropRegion;
+  exportSpeed?: number;
+  widthPx: number;
+  fps: number;
+}): Promise<GifExportResult> {
+  if (!isTauriRuntime()) {
+    throw new Error("GIF export only works in the desktop app.");
+  }
+  return invoke<GifExportResult>("export_gif", params);
 }
 
 export async function suspendHotkey(): Promise<void> {

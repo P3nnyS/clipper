@@ -322,5 +322,22 @@
   "editor.audioFadeIn": "Einblenden",
   "editor.audioFadeOut": "Ausblenden",
   "editor.audioNormalize": "Audio normalisieren (dynaudnorm + limiter)",
-  "editor.autoSwitchedAccurateAudio": "Audiomix, Fade oder Normalisierung erfordert den bildgenauen Modus; automatisch umgeschaltet."
+  "editor.autoSwitchedAccurateAudio": "Audiomix, Fade oder Normalisierung erfordert den bildgenauen Modus; automatisch umgeschaltet.",
+  "editor.shareExportBtn": "Teilen / Export",
+  "editor.shareExportTitle": "Teilen & Exportieren",
+  "editor.exportSpeedLabel": "Exportgeschwindigkeit",
+  "editor.targetSizeTitle": "Zieldateigröße (MP4)",
+  "editor.targetSizeCustom": "Eigene",
+  "editor.targetSizeLowBitrate": "Bitrate unter 900 kbps. Nutze 720p / 30 FPS oder kürze den Clip.",
+  "editor.targetSizeDownscale720p": "Auf 720p / 30 FPS skalieren",
+  "editor.exportTargetBtn": "MP4 exportieren (~{mb} MB)",
+  "editor.targetSizePickFirst": "Zielgröße wählen",
+  "editor.gifTitle": "Kurzer GIF-Export",
+  "editor.gifDurationWarn": "GIFs unter 20 s empfohlen.",
+  "editor.exportGifBtn": "GIF exportieren",
+  "editor.exportingGif": "GIF wird erstellt…",
+  "editor.gifSaved": "GIF gespeichert: {name}",
+  "editor.openExportsFolder": "Ordner öffnen",
+  "editor.copyPath": "Pfad kopieren",
+  "editor.pathCopied": "Pfad kopiert."
 }

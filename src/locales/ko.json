@@ -322,5 +322,22 @@
   "editor.audioFadeIn": "페이드 인",
   "editor.audioFadeOut": "페이드 아웃",
   "editor.audioNormalize": "오디오 정규화 (dynaudnorm + limiter)",
-  "editor.autoSwitchedAccurateAudio": "오디오 믹스·페이드·정규화는 프레임 정확 모드가 필요해 자동 전환되었습니다."
+  "editor.autoSwitchedAccurateAudio": "오디오 믹스·페이드·정규화는 프레임 정확 모드가 필요해 자동 전환되었습니다.",
+  "editor.shareExportBtn": "공유 / 내보내기",
+  "editor.shareExportTitle": "공유 및 내보내기",
+  "editor.exportSpeedLabel": "내보내기 속도",
+  "editor.targetSizeTitle": "목표 파일 크기 (MP4)",
+  "editor.targetSizeCustom": "직접 입력",
+  "editor.targetSizeLowBitrate": "비트레이트가 900 kbps 미만입니다. 720p / 30 FPS 또는 길이 단축을 권장합니다.",
+  "editor.targetSizeDownscale720p": "720p / 30 FPS로 축소",
+  "editor.exportTargetBtn": "MP4 내보내기 (~{mb} MB)",
+  "editor.targetSizePickFirst": "크기를 선택하세요",
+  "editor.gifTitle": "짧은 GIF 내보내기",
+  "editor.gifDurationWarn": "GIF는 20초 이하를 권장합니다.",
+  "editor.exportGifBtn": "GIF 내보내기",
+  "editor.exportingGif": "GIF 내보내는 중…",
+  "editor.gifSaved": "GIF 저장됨: {name}",
+  "editor.openExportsFolder": "폴더 열기",
+  "editor.copyPath": "경로 복사",
+  "editor.pathCopied": "경로가 복사되었습니다."
 }

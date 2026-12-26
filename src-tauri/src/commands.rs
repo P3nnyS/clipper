@@ -12,7 +12,7 @@ use crate::encoder::{self, EncoderKind, EncoderReport};
 use crate::error::AppError;
 use crate::ffmpeg;
 use crate::hotkey;
-use crate::library::{self, ClipItem, EditorTimelineAssets, CLIPS_CHANGED_EVENT};
+use crate::library::{self, ClipItem, EditorTimelineAssets, GifExportResult, CLIPS_CHANGED_EVENT};
 use crate::monitor::{self, MonitorInfo};
 use crate::overlay;
 use crate::recorder;
@@ -271,6 +271,7 @@ pub fn open_clips_folder(app: AppHandle, subfolder: Option<String>) -> Result<()
     let target = match subfolder.as_deref() {
         Some(library::CLIPS_SUBDIR) => library::clips_subdir(&root_dir),
         Some(library::SCREENSHOTS_SUBDIR) => library::screenshots_subdir(&root_dir),
+        Some(library::EXPORTS_SUBDIR) => library::exports_subdir(&root_dir),
         None | Some("") => root_dir,
         Some(_) => return Err(AppError::Clip("Invalid subfolder.".to_string())),
     };
@@ -358,6 +359,9 @@ pub async fn trim_clip(
     mute_audio: Option<bool>,
     crop_region: Option<CropRegion>,
     audio_mix: Option<AudioMixOptions>,
+    export_speed: Option<f64>,
+    target_size_mb: Option<f64>,
+    downscale_720p_30fps: Option<bool>,
 ) -> Result<ClipItem, AppError> {
     let state = app.state::<AppState>();
     let ffmpeg_path = state
@@ -389,6 +393,9 @@ pub async fn trim_clip(
             muted,
             crop_region,
             audio_mix,
+            export_speed.unwrap_or(1.0),
+            target_size_mb,
+            downscale_720p_30fps.unwrap_or(false),
         )
     })
     .await
@@ -397,6 +404,45 @@ pub async fn trim_clip(
 
     let _ = app.emit(CLIPS_CHANGED_EVENT, ());
     Ok(trimmed)
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn export_gif(
+    app: AppHandle,
+    source_path: String,
+    start_secs: f64,
+    end_secs: f64,
+    segments: Option<Vec<TimeRange>>,
+    crop_region: Option<CropRegion>,
+    export_speed: Option<f64>,
+    width_px: u32,
+    fps: u32,
+) -> Result<GifExportResult, AppError> {
+    let state = app.state::<AppState>();
+    let ffmpeg_path = state
+        .ffmpeg_binary_path()
+        .ok_or_else(|| AppError::Clip("Bundled FFmpeg sidecar not found.".to_string()))?;
+    let clips_dir = PathBuf::from(state.current_settings().clips_dir);
+    let source = PathBuf::from(source_path);
+
+    tokio::task::spawn_blocking(move || {
+        library::export_gif(
+            &ffmpeg_path,
+            &clips_dir,
+            &source,
+            start_secs,
+            end_secs,
+            segments,
+            crop_region,
+            export_speed.unwrap_or(1.0),
+            width_px,
+            fps,
+        )
+    })
+    .await
+    .map_err(|err| AppError::Clip(err.to_string()))?
+    .map_err(AppError::Clip)
 }
 
 #[tauri::command]

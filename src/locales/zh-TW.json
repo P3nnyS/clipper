@@ -322,5 +322,22 @@
   "editor.audioFadeIn": "淡入",
   "editor.audioFadeOut": "淡出",
   "editor.audioNormalize": "音訊標準化 (dynaudnorm + limiter)",
-  "editor.autoSwitchedAccurateAudio": "自訂混音、淡入淡出或標準化需要逐格精確模式，已自動切換。"
+  "editor.autoSwitchedAccurateAudio": "自訂混音、淡入淡出或標準化需要逐格精確模式，已自動切換。",
+  "editor.shareExportBtn": "分享 / 匯出",
+  "editor.shareExportTitle": "分享與匯出",
+  "editor.exportSpeedLabel": "匯出倍速",
+  "editor.targetSizeTitle": "目標檔案大小 (MP4)",
+  "editor.targetSizeCustom": "自訂",
+  "editor.targetSizeLowBitrate": "位元率低於 900 kbps，建議啟用 720p / 30 FPS 或縮短片段。",
+  "editor.targetSizeDownscale720p": "降至 720p / 30 FPS",
+  "editor.exportTargetBtn": "匯出 MP4 (~{mb} MB)",
+  "editor.targetSizePickFirst": "請選擇目標大小",
+  "editor.gifTitle": "匯出短 GIF",
+  "editor.gifDurationWarn": "建議 GIF 長度不超過 20 秒。",
+  "editor.exportGifBtn": "匯出 GIF",
+  "editor.exportingGif": "正在匯出 GIF…",
+  "editor.gifSaved": "GIF 已儲存：{name}",
+  "editor.openExportsFolder": "開啟資料夾",
+  "editor.copyPath": "複製路徑",
+  "editor.pathCopied": "路徑已複製。"
 }

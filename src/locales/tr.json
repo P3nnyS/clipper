@@ -322,5 +322,22 @@
   "editor.audioFadeIn": "Giriş Sönümü",
   "editor.audioFadeOut": "Çıkış Sönümü",
   "editor.audioNormalize": "Sesi Normalize Et (dynaudnorm + limiter)",
-  "editor.autoSwitchedAccurateAudio": "Özel ses miksi, fade veya normalize için Kare Hassasiyetli mod gerekir; otomatik geçildi."
+  "editor.autoSwitchedAccurateAudio": "Özel ses miksi, fade veya normalize için Kare Hassasiyetli mod gerekir; otomatik geçildi.",
+  "editor.shareExportBtn": "Paylaş / Dışa Aktar",
+  "editor.shareExportTitle": "Paylaşım ve Dışa Aktarma",
+  "editor.exportSpeedLabel": "Dışa Aktarım Hızı",
+  "editor.targetSizeTitle": "Hedef Dosya Boyutu (MP4)",
+  "editor.targetSizeCustom": "Özel",
+  "editor.targetSizeLowBitrate": "Bitrate 900 kbps altında. Daha net görüntü için 720p / 30 FPS seçebilir veya klibi kısaltabilirsin.",
+  "editor.targetSizeDownscale720p": "720p / 30 FPS ölçekle",
+  "editor.exportTargetBtn": "MP4 Dışa Aktar (~{mb} MB)",
+  "editor.targetSizePickFirst": "Hedef boyut seçin",
+  "editor.gifTitle": "Kısa GIF Dışa Aktar",
+  "editor.gifDurationWarn": "20 saniyeden uzun GIF dosyaları büyük olabilir; 20 sn altı önerilir.",
+  "editor.exportGifBtn": "GIF Dışa Aktar",
+  "editor.exportingGif": "GIF oluşturuluyor…",
+  "editor.gifSaved": "GIF kaydedildi: {name}",
+  "editor.openExportsFolder": "Klasörü Aç",
+  "editor.copyPath": "Yolu Kopyala",
+  "editor.pathCopied": "Dosya yolu panoya kopyalandı."
 }

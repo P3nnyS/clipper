@@ -322,5 +322,22 @@
   "editor.audioFadeIn": "Fade In",
   "editor.audioFadeOut": "Fade Out",
   "editor.audioNormalize": "Κανονικοποίηση ήχου (dynaudnorm + limiter)",
-  "editor.autoSwitchedAccurateAudio": "Η μίξη, το fade ή η κανονικοποίηση απαιτεί λειτουργία ακριβούς καρέ· έγινε αυτόματη εναλλαγή."
+  "editor.autoSwitchedAccurateAudio": "Η μίξη, το fade ή η κανονικοποίηση απαιτεί λειτουργία ακριβούς καρέ· έγινε αυτόματη εναλλαγή.",
+  "editor.shareExportBtn": "Κοινοποίηση / Εξαγωγή",
+  "editor.shareExportTitle": "Κοινοποίηση & εξαγωγή",
+  "editor.exportSpeedLabel": "Ταχύτητα εξαγωγής",
+  "editor.targetSizeTitle": "Μέγεθος στόχος (MP4)",
+  "editor.targetSizeCustom": "Προσαρμ.",
+  "editor.targetSizeLowBitrate": "Bitrate κάτω από 900 kbps. Δοκιμάστε 720p / 30 FPS ή συντομεύστε το κλιπ.",
+  "editor.targetSizeDownscale720p": "Μείωση σε 720p / 30 FPS",
+  "editor.exportTargetBtn": "Εξαγωγή MP4 (~{mb} MB)",
+  "editor.targetSizePickFirst": "Επιλέξτε μέγεθος",
+  "editor.gifTitle": "Σύντομη εξαγωγή GIF",
+  "editor.gifDurationWarn": "Προτείνεται <= 20 δευτ. για GIF.",
+  "editor.exportGifBtn": "Εξαγωγή GIF",
+  "editor.exportingGif": "Εξαγωγή GIF…",
+  "editor.gifSaved": "Το GIF αποθηκεύτηκε: {name}",
+  "editor.openExportsFolder": "Άνοιγμα φακέλου",
+  "editor.copyPath": "Αντιγραφή διαδρομής",
+  "editor.pathCopied": "Η διαδρομή αντιγράφηκε."
 }

@@ -322,5 +322,22 @@
   "editor.audioFadeIn": "フェードイン",
   "editor.audioFadeOut": "フェードアウト",
   "editor.audioNormalize": "音声を正規化 (dynaudnorm + limiter)",
-  "editor.autoSwitchedAccurateAudio": "音声ミックス・フェード・正規化にはフレーム精度モードが必要です。自動切り替えしました。"
+  "editor.autoSwitchedAccurateAudio": "音声ミックス・フェード・正規化にはフレーム精度モードが必要です。自動切り替えしました。",
+  "editor.shareExportBtn": "共有 / 書き出し",
+  "editor.shareExportTitle": "共有・書き出し",
+  "editor.exportSpeedLabel": "書き出し速度",
+  "editor.targetSizeTitle": "目標ファイルサイズ (MP4)",
+  "editor.targetSizeCustom": "カスタム",
+  "editor.targetSizeLowBitrate": "900 kbps 未満です。720p / 30 FPS または短縮を推奨します。",
+  "editor.targetSizeDownscale720p": "720p / 30 FPS に縮小",
+  "editor.exportTargetBtn": "MP4 書き出し (~{mb} MB)",
+  "editor.targetSizePickFirst": "サイズを選択してください",
+  "editor.gifTitle": "短い GIF 書き出し",
+  "editor.gifDurationWarn": "GIF は 20 秒以下を推奨します。",
+  "editor.exportGifBtn": "GIF 書き出し",
+  "editor.exportingGif": "GIF 作成中…",
+  "editor.gifSaved": "GIF を保存しました: {name}",
+  "editor.openExportsFolder": "フォルダを開く",
+  "editor.copyPath": "パスをコピー",
+  "editor.pathCopied": "パスをコピーしました。"
 }

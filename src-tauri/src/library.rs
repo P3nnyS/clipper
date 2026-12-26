@@ -16,6 +16,7 @@ pub const CLIPS_CHANGED_EVENT: &str = "clips-changed";
 pub const CLIP_THUMBNAIL_READY_EVENT: &str = "clip-thumbnail-ready";
 pub const CLIPS_SUBDIR: &str = "clips";
 pub const SCREENSHOTS_SUBDIR: &str = "screenshots";
+pub const EXPORTS_SUBDIR: &str = "exports";
 pub const THUMBS_DIR_NAME: &str = ".thumbs";
 pub const WAVEFORM_POINTS: usize = 120;
 const FILMSTRIP_FRAMES: usize = 10;
@@ -26,6 +27,10 @@ pub fn clips_subdir(root_dir: &Path) -> PathBuf {
 
 pub fn screenshots_subdir(root_dir: &Path) -> PathBuf {
     root_dir.join(SCREENSHOTS_SUBDIR)
+}
+
+pub fn exports_subdir(root_dir: &Path) -> PathBuf {
+    root_dir.join(EXPORTS_SUBDIR)
 }
 
 /// Creates the root storage folder alongside `clips/` and `screenshots/` subfolders.
@@ -1220,22 +1225,150 @@ pub fn reveal_in_explorer(target_path: &Path) -> Result<(), String> {
     }
 }
 
-fn generate_trimmed_path(clips_dir: &Path, source_path: &Path) -> PathBuf {
+fn generate_trimmed_path(clips_dir: &Path, source_path: &Path, target_size_mb: Option<f64>) -> PathBuf {
     let stem = source_path
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("Clip");
-    let first = clips_dir.join(format!("{stem}_trim.mp4"));
+    let suffix = match target_size_mb {
+        Some(mb) => {
+            let rounded = mb.round().max(1.0) as u32;
+            format!("_{rounded}mb")
+        }
+        None => "_trim".to_string(),
+    };
+    let first = clips_dir.join(format!("{stem}{suffix}.mp4"));
     if !first.exists() {
         return first;
     }
     for idx in 2..=999 {
-        let candidate = clips_dir.join(format!("{stem}_trim_{idx}.mp4"));
+        let candidate = clips_dir.join(format!("{stem}{suffix}_{idx}.mp4"));
         if !candidate.exists() {
             return candidate;
         }
     }
-    clips_dir.join(format!("{stem}_trim_new.mp4"))
+    clips_dir.join(format!("{stem}{suffix}_new.mp4"))
+}
+
+fn generate_gif_export_path(exports_dir: &Path, source_path: &Path) -> PathBuf {
+    let stem = source_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("Clip");
+    let first = exports_dir.join(format!("{stem}.gif"));
+    if !first.exists() {
+        return first;
+    }
+    for idx in 2..=999 {
+        let candidate = exports_dir.join(format!("{stem}_{idx}.gif"));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    exports_dir.join(format!("{stem}_new.gif"))
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GifExportResult {
+    pub path: String,
+    pub file_name: String,
+    pub size_bytes: u64,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn export_gif(
+    ffmpeg_path: &Path,
+    clips_dir: &Path,
+    source_path: &Path,
+    start_secs: f64,
+    end_secs: f64,
+    segments: Option<Vec<TimeRange>>,
+    crop_region: Option<CropRegion>,
+    export_speed: f64,
+    width_px: u32,
+    fps: u32,
+) -> Result<GifExportResult, String> {
+    let valid_segments: Option<Vec<TimeRange>> = segments.map(|list| {
+        list.into_iter()
+            .filter(|s| {
+                s.start_secs.is_finite()
+                    && s.end_secs.is_finite()
+                    && s.start_secs >= 0.0
+                    && s.end_secs - s.start_secs >= 0.15
+            })
+            .collect()
+    });
+    let canonical_source = ensure_path_within_dir(clips_dir, source_path)?;
+    let exports_dir = exports_subdir(clips_dir);
+    std::fs::create_dir_all(&exports_dir)
+        .map_err(|err| format!("Failed to create exports folder: {err}"))?;
+    let dest_path = strip_verbatim_prefix(&generate_gif_export_path(&exports_dir, &canonical_source));
+    let part_path = dest_path.with_extension("part.gif");
+
+    let resolution = std::fs::metadata(&canonical_source)
+        .ok()
+        .and_then(|meta| {
+            let info = probe_media_metadata_cached(
+                ffmpeg_path,
+                &canonical_source,
+                meta.len(),
+                file_modified_nanos(&meta),
+            );
+            info.width.zip(info.height)
+        });
+
+    let args = clipper::build_gif_export_ffmpeg_args(
+        &canonical_source,
+        &part_path,
+        start_secs,
+        end_secs,
+        valid_segments.as_deref(),
+        resolution,
+        crop_region,
+        export_speed,
+        width_px,
+        fps,
+    );
+
+    let mut cmd = Command::new(ffmpeg_path);
+    cmd.args(&args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    crate::ffmpeg::configure_recorder_command(&mut cmd);
+
+    let output = cmd.output().map_err(|err| {
+        let _ = std::fs::remove_file(&part_path);
+        format!("Failed to start GIF export: {err}")
+    })?;
+    if !output.status.success() {
+        let _ = std::fs::remove_file(&part_path);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let detail = stderr.trim();
+        return Err(if detail.is_empty() {
+            format!("FFmpeg GIF export error: {}", output.status)
+        } else {
+            format!("FFmpeg GIF export error: {detail}")
+        });
+    }
+
+    std::fs::rename(&part_path, &dest_path).map_err(|err| {
+        let _ = std::fs::remove_file(&part_path);
+        format!("Failed to save GIF file: {err}")
+    })?;
+    let size_bytes = std::fs::metadata(&dest_path).map(|m| m.len()).unwrap_or(0);
+    let file_name = dest_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("export.gif")
+        .to_string();
+
+    Ok(GifExportResult {
+        path: dest_path.to_string_lossy().into_owned(),
+        file_name,
+        size_bytes,
+    })
 }
 
 /// Trims a clip to `[start_secs, end_secs]` using either fast lossless copy (`-c copy`)
@@ -1256,6 +1389,9 @@ pub fn trim_clip_with_mode(
     mute_audio: bool,
     crop_region: Option<CropRegion>,
     audio_mix: Option<AudioMixOptions>,
+    export_speed: f64,
+    target_size_mb: Option<f64>,
+    downscale_720p_30fps: bool,
 ) -> Result<ClipItem, String> {
     let valid_segments: Option<Vec<TimeRange>> = segments.map(|list| {
         list.into_iter()
@@ -1289,14 +1425,16 @@ pub fn trim_clip_with_mode(
     };
 
     let canonical_source = ensure_path_within_dir(clips_dir, source_path)?;
-    let dest_path = if overwrite {
+    // Never overwrite the original clip when exporting with a Target Size preset.
+    let actual_overwrite = overwrite && target_size_mb.is_none();
+    let dest_path = if actual_overwrite {
         // Keep caller's display path format (without Windows `\\?\` verbatim prefix).
         strip_verbatim_prefix(source_path)
     } else {
         let target_dir = clips_subdir(clips_dir);
         std::fs::create_dir_all(&target_dir)
             .map_err(|err| format!("Failed to create clips folder: {err}"))?;
-        generate_trimmed_path(&target_dir, &canonical_source)
+        generate_trimmed_path(&target_dir, &canonical_source, target_size_mb)
     };
 
     let tmp_dir = dest_path.parent().unwrap_or(clips_dir);
@@ -1326,7 +1464,14 @@ pub fn trim_clip_with_mode(
         .is_some_and(|opts| clipper::has_custom_audio_mix(opts, is_multi_track));
     let effective_mute =
         clipper::is_audio_effectively_muted(mute_audio, audio_mix, is_multi_track) || !has_audio;
-    let effective_mode = if is_multi_segment || crop_region.is_some() || use_custom_audio {
+    let custom_speed = clipper::is_custom_export_speed(export_speed);
+    let effective_mode = if is_multi_segment
+        || crop_region.is_some()
+        || use_custom_audio
+        || custom_speed
+        || target_size_mb.is_some()
+        || downscale_720p_30fps
+    {
         TrimMode::FrameAccurate
     } else {
         trim_mode
@@ -1338,6 +1483,8 @@ pub fn trim_clip_with_mode(
     }
 
     let is_single_whole_spotlight = !is_multi_segment
+        && !custom_speed
+        && !downscale_720p_30fps
         && crop_region.is_some_and(|r| {
             matches!(r.effect, crate::clipper::CropEffect::Spotlight)
                 && matches!(r.scope, crate::clipper::CropScope::WholeClip)
@@ -1377,6 +1524,9 @@ pub fn trim_clip_with_mode(
                         hwaccel,
                         audio_track_count,
                         audio_mix,
+                        export_speed,
+                        target_size_mb,
+                        downscale_720p_30fps,
                     )
                 } else {
                     clipper::build_trim_ffmpeg_args_full(
@@ -1395,6 +1545,9 @@ pub fn trim_clip_with_mode(
                         filter_accel,
                         audio_track_count,
                         audio_mix,
+                        export_speed,
+                        target_size_mb,
+                        downscale_720p_30fps,
                     )
                 }
             } else {
@@ -1414,6 +1567,9 @@ pub fn trim_clip_with_mode(
                     filter_accel,
                     audio_track_count,
                     audio_mix,
+                    export_speed,
+                    target_size_mb,
+                    downscale_720p_30fps,
                 )
             };
 
@@ -1453,7 +1609,7 @@ pub fn trim_clip_with_mode(
         return Err(last_err.unwrap_or_else(|| "FFmpeg trim failed.".to_string()));
     }
 
-    if overwrite {
+    if actual_overwrite {
         // Windows requires removing existing destination before renaming on some FS drivers.
         let backup = dest_path.with_extension("old.bak");
         let _ = std::fs::remove_file(&backup);
@@ -1504,6 +1660,9 @@ pub fn trim_clip(
         false,
         None,
         None,
+        1.0,
+        None,
+        false,
     )
 }
 
@@ -1749,6 +1908,9 @@ mod tests {
             false,
             None,
             None,
+            1.0,
+            None,
+            false,
         )
         .unwrap();
         assert!(out_audio.duration_secs >= 1.7 && out_audio.duration_secs <= 2.4);
@@ -1770,6 +1932,9 @@ mod tests {
             false,
             None,
             None,
+            1.0,
+            None,
+            false,
         )
         .unwrap();
         assert!(out_silent.duration_secs >= 1.7 && out_silent.duration_secs <= 2.4);
@@ -1791,6 +1956,9 @@ mod tests {
             true,
             None,
             None,
+            1.0,
+            None,
+            false,
         )
         .unwrap();
         assert!(out_muted.duration_secs >= 1.7 && out_muted.duration_secs <= 2.4);
@@ -1819,6 +1987,9 @@ mod tests {
                 ..Default::default()
             }),
             None,
+            1.0,
+            None,
+            false,
         )
         .unwrap();
         assert_eq!(cropped.width, Some(160));
@@ -1849,6 +2020,9 @@ mod tests {
                 ..Default::default()
             }),
             None,
+            1.0,
+            None,
+            false,
         )
         .unwrap();
         assert_eq!(focused.width, Some(320));
@@ -1881,6 +2055,9 @@ mod tests {
                 range_end_secs: Some(2.0),
             }),
             None,
+            1.0,
+            None,
+            false,
         )
         .unwrap();
         assert_eq!(scoped_spot.width, Some(320));
@@ -1914,12 +2091,45 @@ mod tests {
                 ..Default::default()
             }),
             None,
+            1.0,
+            None,
+            false,
         )
         .unwrap();
         assert_eq!(focus_zoom.width, Some(320));
         assert_eq!(focus_zoom.height, Some(180));
         assert!(focus_zoom.duration_secs >= 2.7 && focus_zoom.duration_secs <= 3.3);
         assert!(probe_media_metadata(&ffmpeg_path, Path::new(&focus_zoom.path)).has_audio);
+
+        // Target Size real output check (0.6 MB cap on 3s clip).
+        let sized = trim_clip_with_mode(
+            &ffmpeg_path,
+            &dir,
+            &audio_mp4,
+            0.0,
+            3.0,
+            false,
+            TrimMode::FrameAccurate,
+            EncoderKind::Libx264,
+            15,
+            QualityProfile::Balanced,
+            None,
+            false,
+            None,
+            None,
+            1.0,
+            Some(0.6),
+            false,
+        )
+        .unwrap();
+        assert!(sized.size_bytes <= (0.6 * 1024.0 * 1024.0) as u64);
+        assert!(sized.file_name.contains("_1mb"));
+
+        // Verify GIF export writes valid GIF inside exports/.
+        let gif = export_gif(&ffmpeg_path, &dir, &audio_mp4, 0.0, 1.5, None, None, 1.0, 480, 15).unwrap();
+        assert!(PathBuf::from(&gif.path).is_file());
+        assert!(gif.path.contains("exports"));
+        assert!(gif.size_bytes > 0);
 
         // Verify Spotlight outer area Y luma matches multiplicative brightness (~0.72, NOT crushed to black!).
         let dark_mp4 = dir.join("DarkSource.mp4");
@@ -1958,6 +2168,9 @@ mod tests {
                 ..Default::default()
             }),
             None,
+            1.0,
+            None,
+            false,
         )
         .unwrap();
 

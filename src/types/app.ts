@@ -69,6 +69,12 @@ export interface EditorTimelineAssets {
   micAudioPath: string | null;
 }
 
+export interface GifExportResult {
+  path: string;
+  fileName: string;
+  sizeBytes: number;
+}
+
 export interface AppSettings {
   language: string;
   clipDurationSecs: number;

@@ -322,5 +322,22 @@
   "editor.audioFadeIn": "Fade In",
   "editor.audioFadeOut": "Fade Out",
   "editor.audioNormalize": "Normalisasi Audio (dynaudnorm + limiter)",
-  "editor.autoSwitchedAccurateAudio": "Mix, fade, atau normalisasi audio memerlukan mode Akurat Frame; beralih otomatis."
+  "editor.autoSwitchedAccurateAudio": "Mix, fade, atau normalisasi audio memerlukan mode Akurat Frame; beralih otomatis.",
+  "editor.shareExportBtn": "Bagikan / Ekspor",
+  "editor.shareExportTitle": "Bagikan & Ekspor",
+  "editor.exportSpeedLabel": "Kecepatan Ekspor",
+  "editor.targetSizeTitle": "Ukuran Target (MP4)",
+  "editor.targetSizeCustom": "Kustom",
+  "editor.targetSizeLowBitrate": "Bitrate di bawah 900 kbps. Aktifkan 720p / 30 FPS atau perpendek klip.",
+  "editor.targetSizeDownscale720p": "Turunkan ke 720p / 30 FPS",
+  "editor.exportTargetBtn": "Ekspor MP4 (~{mb} MB)",
+  "editor.targetSizePickFirst": "Pilih ukuran",
+  "editor.gifTitle": "Ekspor GIF Pendek",
+  "editor.gifDurationWarn": "Disarankan <= 20 dtk untuk GIF.",
+  "editor.exportGifBtn": "Ekspor GIF",
+  "editor.exportingGif": "Mengekspor GIF…",
+  "editor.gifSaved": "GIF disimpan: {name}",
+  "editor.openExportsFolder": "Buka Folder",
+  "editor.copyPath": "Salin Path",
+  "editor.pathCopied": "Path disalin."
 }
