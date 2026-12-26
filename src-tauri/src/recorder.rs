@@ -58,11 +58,67 @@ pub fn format_bookmark_timestamp(secs: f64) -> String {
 }
 
 const PRUNE_INTERVAL: Duration = Duration::from_millis(1000);
-const STALE_STARTUP_GRACE: Duration = Duration::from_millis(2500);
-const STALE_BUFFER_TIMEOUT: Duration = Duration::from_secs(3);
+const STALE_STARTUP_GRACE: Duration = Duration::from_millis(4500);
+const STALE_BUFFER_TIMEOUT: Duration = Duration::from_secs(5);
 const HEALTHY_RECOVERY_RESET: Duration = Duration::from_secs(10);
 const GRACEFUL_STOP_TIMEOUT: Duration = Duration::from_millis(2500);
 const STARTUP_HEALTH_CHECK: Duration = Duration::from_millis(650);
+
+/// Snapshot of ring-buffer directory progress across all active and completed segments.
+/// Tracks `count`, `max_idx`, `total_bytes`, and newest `mtime` so an open 0-byte trailing
+/// segment on Windows NTFS never masks real capture progress.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct BufferProgressSnapshot {
+    pub count: usize,
+    pub max_idx: Option<u64>,
+    pub total_bytes: u64,
+    pub newest_mtime_nanos: u128,
+}
+
+/// Returns `true` when any monotonic buffer progress indicator advances over `prev`.
+pub fn has_buffer_progressed(
+    prev: Option<BufferProgressSnapshot>,
+    curr: BufferProgressSnapshot,
+) -> bool {
+    if curr.count == 0 {
+        return false;
+    }
+    let Some(prev) = prev else {
+        return true;
+    };
+    curr.count > prev.count
+        || curr.max_idx > prev.max_idx
+        || curr.total_bytes > prev.total_bytes
+        || curr.newest_mtime_nanos > prev.newest_mtime_nanos
+}
+
+/// Collects a `BufferProgressSnapshot` from the segments currently on disk in `dir`.
+pub fn snapshot_buffer_progress(segments: &[(PathBuf, u64)]) -> BufferProgressSnapshot {
+    let mut max_idx: Option<u64> = None;
+    let mut total_bytes: u64 = 0;
+    let mut newest_mtime_nanos: u128 = 0;
+
+    for (path, size) in segments {
+        total_bytes = total_bytes.saturating_add(*size);
+        if let Some(idx) = parse_segment_index(path) {
+            max_idx = Some(max_idx.map_or(idx, |m| m.max(idx)));
+        }
+        if let Ok(meta) = std::fs::metadata(path) {
+            if let Ok(modified) = meta.modified() {
+                if let Ok(dur) = modified.duration_since(std::time::UNIX_EPOCH) {
+                    newest_mtime_nanos = newest_mtime_nanos.max(dur.as_nanos());
+                }
+            }
+        }
+    }
+
+    BufferProgressSnapshot {
+        count: segments.len(),
+        max_idx,
+        total_bytes,
+        newest_mtime_nanos,
+    }
+}
 
 /// Matches DXGI / capture stderr lines that signal a dead or stale duplicator session.
 pub fn is_fatal_capture_stderr(line: &str) -> bool {
@@ -85,12 +141,16 @@ pub fn is_buffer_stale(last_progress_elapsed: Duration, timeout: Duration) -> bo
     last_progress_elapsed >= timeout
 }
 
-/// Returns progressive auto-recovery backoff delay in milliseconds (250 -> 500 -> 1000 ms).
+/// Returns progressive auto-recovery backoff delay in milliseconds
+/// (`500 ms -> 1s -> 2s -> 4s -> 8s -> max 10s`).
 pub fn recovery_backoff_ms(attempt: u32) -> u64 {
     match attempt {
-        0 | 1 => 250,
-        2 => 500,
-        _ => 1000,
+        0 | 1 => 500,
+        2 => 1_000,
+        3 => 2_000,
+        4 => 4_000,
+        5 => 8_000,
+        _ => 10_000,
     }
 }
 
@@ -953,7 +1013,7 @@ fn spawn_pruner_task(
         let mut last_emitted: Option<(usize, usize, bool)> = None;
         let session_started_at = Instant::now();
         let mut last_progress_at = Instant::now();
-        let mut last_newest_segment: Option<(u64, u64)> = None;
+        let mut last_progress_snapshot: Option<BufferProgressSnapshot> = None;
         let mut healthy_reset_done = false;
 
         loop {
@@ -964,23 +1024,21 @@ fn spawn_pruner_task(
                     }
 
                     let dir_clone = buffer_dir.clone();
-                    let (count, bytes, newest_sig) = tokio::task::spawn_blocking(move || {
+                    let (count, bytes, progress) = tokio::task::spawn_blocking(move || {
                         let (cnt, b) = prune_segments_with_margin_sync(&dir_clone, keep_on_disk, min_keep_age);
-                        let newest = list_segments_sorted(&dir_clone)
-                            .last()
-                            .and_then(|(p, sz)| parse_segment_index(p).map(|idx| (idx, *sz)));
-                        (cnt, b, newest)
+                        let segments = list_segments_sorted(&dir_clone);
+                        let snap = snapshot_buffer_progress(&segments);
+                        (cnt, b, snap)
                     })
                     .await
-                    .unwrap_or((0, 0, None));
+                    .unwrap_or((0, 0, BufferProgressSnapshot::default()));
 
-                    if let Some((idx, sz)) = newest_sig {
-                        if sz > 0 && last_newest_segment != Some((idx, sz)) {
-                            last_newest_segment = Some((idx, sz));
-                            last_progress_at = Instant::now();
-                        }
+                    if has_buffer_progressed(last_progress_snapshot, progress) {
+                        last_progress_snapshot = Some(progress);
+                        last_progress_at = Instant::now();
                     }
 
+                    let elapsed_ms = last_progress_at.elapsed().as_millis();
                     let mut crashed_session: Option<(RunningSession, String, bool)> = None;
                     let state = app.state::<AppState>();
                     let recorder = app.state::<RecorderManager>();
@@ -1005,11 +1063,15 @@ fn spawn_pruner_task(
                                 }
                             } else if fatal_hit || stale_hit {
                                 let detail = session.format_stderr_tail().unwrap_or_default();
+                                let observed = format!(
+                                    "observed=(count={}, max_idx={:?}, total_bytes={}, elapsed_ms={elapsed_ms})",
+                                    progress.count, progress.max_idx, progress.total_bytes
+                                );
                                 let reason = if fatal_hit {
-                                    format!("Fatal capture error detected ({detail})")
+                                    format!("Fatal capture error detected ({detail}) {observed}")
                                 } else {
                                     format!(
-                                        "Stale buffer detected (no progress for {:.1}s). {detail}",
+                                        "Stale buffer detected (no progress for {:.1}s). {observed} {detail}",
                                         last_progress_at.elapsed().as_secs_f32()
                                     )
                                 };
@@ -2032,13 +2094,79 @@ mod tests {
 
     #[test]
     fn detects_stale_buffer_and_backoff_progression() {
-        assert!(!is_buffer_stale(Duration::from_millis(2900), Duration::from_secs(3)));
-        assert!(is_buffer_stale(Duration::from_secs(3), Duration::from_secs(3)));
-        assert!(is_buffer_stale(Duration::from_secs(5), Duration::from_secs(3)));
-        assert_eq!(recovery_backoff_ms(1), 250);
-        assert_eq!(recovery_backoff_ms(2), 500);
-        assert_eq!(recovery_backoff_ms(3), 1000);
-        assert_eq!(recovery_backoff_ms(8), 1000);
+        assert!(!is_buffer_stale(Duration::from_millis(4900), STALE_BUFFER_TIMEOUT));
+        assert!(is_buffer_stale(Duration::from_secs(5), STALE_BUFFER_TIMEOUT));
+        assert!(is_buffer_stale(Duration::from_secs(7), STALE_BUFFER_TIMEOUT));
+        assert_eq!(recovery_backoff_ms(1), 500);
+        assert_eq!(recovery_backoff_ms(2), 1_000);
+        assert_eq!(recovery_backoff_ms(3), 2_000);
+        assert_eq!(recovery_backoff_ms(4), 4_000);
+        assert_eq!(recovery_backoff_ms(5), 8_000);
+        assert_eq!(recovery_backoff_ms(6), 10_000);
+        assert_eq!(recovery_backoff_ms(25), 10_000);
+        assert!(STALE_STARTUP_GRACE >= Duration::from_millis(4500));
+        assert!(STALE_BUFFER_TIMEOUT >= Duration::from_secs(5));
+    }
+
+    #[test]
+    fn watchdog_tracks_zero_byte_trailing_segments_size_mtime_and_rollover() {
+        // First 0-byte seg_000000.ts counts as initial progress.
+        let s0 = BufferProgressSnapshot {
+            count: 1,
+            max_idx: Some(0),
+            total_bytes: 0,
+            newest_mtime_nanos: 100,
+        };
+        assert!(has_buffer_progressed(None, s0));
+        assert!(!has_buffer_progressed(Some(s0), s0));
+
+        // Windows NTFS pattern: previous segment flushes to ~2 MB while brand-new trailing segment is 0 bytes.
+        let s1 = BufferProgressSnapshot {
+            count: 2,
+            max_idx: Some(1),
+            total_bytes: 2_094_884,
+            newest_mtime_nanos: 200,
+        };
+        assert!(has_buffer_progressed(Some(s0), s1));
+
+        // Even if count & max_idx stay identical, a size-only bump counts as progress.
+        let s1_size_bump = BufferProgressSnapshot {
+            count: 2,
+            max_idx: Some(1),
+            total_bytes: 2_500_000,
+            newest_mtime_nanos: 200,
+        };
+        assert!(has_buffer_progressed(Some(s1), s1_size_bump));
+
+        // Even if count, max_idx, and size stay identical, an mtime-only bump counts as progress.
+        let s1_mtime_bump = BufferProgressSnapshot {
+            count: 2,
+            max_idx: Some(1),
+            total_bytes: 2_500_000,
+            newest_mtime_nanos: 250,
+        };
+        assert!(has_buffer_progressed(Some(s1_size_bump), s1_mtime_bump));
+
+        // Steady-state buffer with 6-digit rollover (seg_999999 -> seg_1000000) advances cleanly.
+        let s_roll_prev = BufferProgressSnapshot {
+            count: 37,
+            max_idx: Some(999_999),
+            total_bytes: 50_000_000,
+            newest_mtime_nanos: 900,
+        };
+        let s_roll_next = BufferProgressSnapshot {
+            count: 37,
+            max_idx: Some(1_000_000),
+            total_bytes: 49_500_000,
+            newest_mtime_nanos: 950,
+        };
+        assert!(has_buffer_progressed(Some(s_roll_prev), s_roll_next));
+
+        // Snapshot helper ignores zeroed emptiness when idle.
+        assert!(!has_buffer_progressed(
+            Some(s_roll_next),
+            BufferProgressSnapshot::default()
+        ));
     }
 
     #[test]
@@ -2051,7 +2179,12 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("seg_000010.ts"), b"old_frame").unwrap();
         std::fs::write(dir.join("seg_000011.ts"), b"old_frame").unwrap();
-        assert_eq!(list_segments_sorted(&dir).len(), 2);
+        let segs = list_segments_sorted(&dir);
+        let snap = snapshot_buffer_progress(&segs);
+        assert_eq!(snap.count, 2);
+        assert_eq!(snap.max_idx, Some(11));
+        assert_eq!(snap.total_bytes, 18);
+        assert!(snap.newest_mtime_nanos > 0);
 
         let (count, bytes) = flush_stale_buffer_sync(&dir);
         assert_eq!((count, bytes), (0, 0));
