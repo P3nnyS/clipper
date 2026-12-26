@@ -252,7 +252,7 @@
   "settings.version": "版本",
   "settings.activeEncoder": "当前编码器",
   "settings.stage": "发行版",
-  "settings.releaseLabel": "v0.2.8 · 正式版",
+  "settings.releaseLabel": "v0.3.0 · 正式版",
   "hotkey.press": "请按下热键…",
   "hotkey.hint": "Esc 取消",
   "hotkey.invalid": "请使用 Ctrl/Alt/Shift + 按键或 F1–F12。",

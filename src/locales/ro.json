@@ -252,7 +252,7 @@
   "settings.version": "Versiune",
   "settings.activeEncoder": "Encoder activ",
   "settings.stage": "Ediție",
-  "settings.releaseLabel": "v0.2.8 · Stabil",
+  "settings.releaseLabel": "v0.3.0 · Stabil",
   "hotkey.press": "Apasă taste…",
   "hotkey.hint": "Esc pentru anulare",
   "hotkey.invalid": "Folosește Ctrl/Alt/Shift + tastă sau F1–F12.",

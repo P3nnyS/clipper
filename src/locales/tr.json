@@ -252,7 +252,7 @@
   "settings.version": "Sürüm",
   "settings.activeEncoder": "Aktif Kodlayıcı",
   "settings.stage": "Sürüm Tipi",
-  "settings.releaseLabel": "v0.2.8 · Yayın Sürümü",
+  "settings.releaseLabel": "v0.3.0 · Yayın Sürümü",
   "hotkey.press": "Tuşa basın…",
   "hotkey.hint": "Esc ile iptal et",
   "hotkey.invalid": "Ctrl/Alt/Shift + tuş veya F1–F12 kullanın.",

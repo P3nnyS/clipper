@@ -252,7 +252,7 @@
   "settings.version": "เวอร์ชัน",
   "settings.activeEncoder": "ตัวเข้ารหัส",
   "settings.stage": "รุ่น",
-  "settings.releaseLabel": "v0.2.8 · ปล่อยจริง",
+  "settings.releaseLabel": "v0.3.0 · ปล่อยจริง",
   "hotkey.press": "กดปุ่ม…",
   "hotkey.hint": "Esc เพื่อยกเลิก",
   "hotkey.invalid": "ใช้ Ctrl/Alt/Shift + ปุ่ม หรือ F1–F12",
