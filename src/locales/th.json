@@ -291,5 +291,16 @@
   "settings.overlayCustomImage": "รูปภาพแจ้งเตือน",
   "settings.overlayDefaultLogo": "โลโก้ Clipper เริ่มต้น",
   "settings.overlayChooseImage": "เลือกรูปภาพ",
-  "settings.overlayPickTitle": "เลือกรูปภาพแจ้งเตือน"
+  "settings.overlayPickTitle": "เลือกรูปภาพแจ้งเตือน",
+  "screenshots.crop": "ครอบตัด",
+  "editor.backToScreenshots": "กลับไปที่ภาพหน้าจอ",
+  "editor.noScreenshotDesc": "ถ่ายภาพหน้าจอก่อนเพื่อครอบตัดแบบไม่สูญเสียคุณภาพ",
+  "editor.overwriteOriginal": "เขียนทับต้นฉบับ",
+  "editor.screenshotOverwriteTooltip": "แทนที่ไฟล์ต้นฉบับอย่างปลอดภัย หากไม่เลือกจะบันทึกสำเนา _crop.png ใหม่",
+  "editor.copyCropped": "คัดลอกส่วนที่ตัด",
+  "editor.copiedCropped": "คัดลอกรูปภาพที่ครอบตัดไปยังคลิปบอร์ดแล้ว",
+  "editor.cropAndSave": "ครอบตัดและบันทึก",
+  "editor.cropping": "กำลังครอบตัด…",
+  "editor.screenshotSavedOverwrite": "ครอบตัดแบบไม่สูญเสียและบันทึกทับ {name} แล้ว",
+  "editor.screenshotSavedNew": "บันทึกภาพที่ครอบตัดแล้ว: {name}"
 }

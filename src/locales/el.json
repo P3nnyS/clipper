@@ -291,5 +291,16 @@
   "settings.overlayCustomImage": "Εικόνα ειδοποίησης",
   "settings.overlayDefaultLogo": "Προεπιλεγμένο λογότυπο Clipper",
   "settings.overlayChooseImage": "Επιλογή εικόνας",
-  "settings.overlayPickTitle": "Επιλογή εικόνας ειδοποίησης"
+  "settings.overlayPickTitle": "Επιλογή εικόνας ειδοποίησης",
+  "screenshots.crop": "Περικοπή",
+  "editor.backToScreenshots": "Επιστροφή στα στιγμιότυπα",
+  "editor.noScreenshotDesc": "Τραβήξτε πρώτα ένα στιγμιότυπο για περικοπή χωρίς απώλειες.",
+  "editor.overwriteOriginal": "Αντικατάσταση πρωτοτύπου",
+  "editor.screenshotOverwriteTooltip": "Αντικαθιστά ατομικά το αρχικό αρχείο. Αν είναι απενεργοποιημένο, αποθηκεύει αντίγραφο _crop.png.",
+  "editor.copyCropped": "Αντιγραφή περικομμένου",
+  "editor.copiedCropped": "Η περικομμένη εικόνα αντιγράφηκε στο πρόχειρο.",
+  "editor.cropAndSave": "Περικοπή & αποθήκευση",
+  "editor.cropping": "Περικοπή…",
+  "editor.screenshotSavedOverwrite": "Περικόπηκε χωρίς απώλειες και αποθηκεύτηκε πάνω στο {name}.",
+  "editor.screenshotSavedNew": "Αποθηκεύτηκε περικομμένο στιγμιότυπο: {name}"
 }

@@ -291,5 +291,16 @@
   "settings.overlayCustomImage": "알림 이미지",
   "settings.overlayDefaultLogo": "기본 Clipper 로고",
   "settings.overlayChooseImage": "이미지 선택",
-  "settings.overlayPickTitle": "알림 이미지 선택"
+  "settings.overlayPickTitle": "알림 이미지 선택",
+  "screenshots.crop": "자르기",
+  "editor.backToScreenshots": "스크린샷으로 돌아가기",
+  "editor.noScreenshotDesc": "무손실로 자르려면 먼저 스크린샷을 찍으세요.",
+  "editor.overwriteOriginal": "원본 덮어쓰기",
+  "editor.screenshotOverwriteTooltip": "원본 파일을 원자적으로 교체합니다. 선택 해제 시 새 _crop.png 사본을 저장합니다.",
+  "editor.copyCropped": "자른 이미지 복사",
+  "editor.copiedCropped": "자른 이미지가 클립보드에 복사되었습니다.",
+  "editor.cropAndSave": "자르기 및 저장",
+  "editor.cropping": "자르는 중…",
+  "editor.screenshotSavedOverwrite": "무손실로 잘라 {name}에 덮어썼습니다.",
+  "editor.screenshotSavedNew": "자른 스크린샷 저장됨: {name}"
 }

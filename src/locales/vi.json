@@ -291,5 +291,16 @@
   "settings.overlayCustomImage": "Ảnh thông báo",
   "settings.overlayDefaultLogo": "Logo Clipper mặc định",
   "settings.overlayChooseImage": "Chọn ảnh",
-  "settings.overlayPickTitle": "Chọn ảnh thông báo"
+  "settings.overlayPickTitle": "Chọn ảnh thông báo",
+  "screenshots.crop": "Cắt",
+  "editor.backToScreenshots": "Quay lại ảnh chụp",
+  "editor.noScreenshotDesc": "Hãy chụp ảnh màn hình trước để cắt không mất chất lượng.",
+  "editor.overwriteOriginal": "Ghi đè ảnh gốc",
+  "editor.screenshotOverwriteTooltip": "Thay thế tệp gốc nguyên tử. Nếu bỏ chọn, sẽ lưu bản sao _crop.png mới.",
+  "editor.copyCropped": "Sao chép vùng cắt",
+  "editor.copiedCropped": "Đã sao chép ảnh đã cắt vào bảng nhớ tạm.",
+  "editor.cropAndSave": "Cắt & Lưu",
+  "editor.cropping": "Đang cắt…",
+  "editor.screenshotSavedOverwrite": "Đã cắt không mất chất lượng và ghi đè {name}.",
+  "editor.screenshotSavedNew": "Đã lưu ảnh chụp đã cắt: {name}"
 }

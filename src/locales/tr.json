@@ -291,5 +291,16 @@
   "settings.overlayCustomImage": "Bildirim Görseli",
   "settings.overlayDefaultLogo": "Varsayılan Clipper logosu",
   "settings.overlayChooseImage": "Görsel Seç",
-  "settings.overlayPickTitle": "Bildirim Görseli Seç"
+  "settings.overlayPickTitle": "Bildirim Görseli Seç",
+  "screenshots.crop": "Kırp",
+  "editor.backToScreenshots": "Ekran Görüntülerine Dön",
+  "editor.noScreenshotDesc": "Kayıpsız kırpmak için önce bir ekran görüntüsü alın.",
+  "editor.overwriteOriginal": "Orijinalin üzerine yaz",
+  "editor.screenshotOverwriteTooltip": "Orijinal dosyayı atomik olarak değiştirir. İşaretli değilse yeni bir _crop.png kopyası kaydeder.",
+  "editor.copyCropped": "Kırpılanı Kopyala",
+  "editor.copiedCropped": "Kırpılmış görsel panoya kopyalandı.",
+  "editor.cropAndSave": "Kırp ve Kaydet",
+  "editor.cropping": "Kırpılıyor…",
+  "editor.screenshotSavedOverwrite": "{name} üzerine kayıpsız kırpılarak kaydedildi.",
+  "editor.screenshotSavedNew": "Kırpılmış ekran görüntüsü kaydedildi: {name}"
 }

@@ -228,6 +228,42 @@ pub async fn copy_image_to_clipboard(app: AppHandle, path: String) -> Result<(),
 }
 
 #[tauri::command]
+pub async fn crop_screenshot(
+    app: AppHandle,
+    source_path: String,
+    crop_region: CropRegion,
+    overwrite: bool,
+) -> Result<ClipItem, AppError> {
+    let root_dir = PathBuf::from(app.state::<AppState>().current_settings().clips_dir);
+    let source = PathBuf::from(source_path);
+    let cropped = tokio::task::spawn_blocking(move || {
+        screenshot::crop_screenshot_file(&root_dir, &source, crop_region, overwrite)
+    })
+    .await
+    .map_err(|err| AppError::Clip(err.to_string()))?
+    .map_err(AppError::Clip)?;
+
+    let _ = app.emit(CLIPS_CHANGED_EVENT, ());
+    Ok(cropped)
+}
+
+#[tauri::command]
+pub async fn copy_cropped_screenshot_to_clipboard(
+    app: AppHandle,
+    source_path: String,
+    crop_region: CropRegion,
+) -> Result<(), AppError> {
+    let root_dir = PathBuf::from(app.state::<AppState>().current_settings().clips_dir);
+    let source = PathBuf::from(source_path);
+    tokio::task::spawn_blocking(move || {
+        screenshot::copy_cropped_png_to_clipboard(&root_dir, &source, crop_region)
+    })
+    .await
+    .map_err(|err| AppError::Clip(err.to_string()))?
+    .map_err(AppError::Clip)
+}
+
+#[tauri::command]
 pub fn open_clips_folder(app: AppHandle, subfolder: Option<String>) -> Result<(), AppError> {
     let root_dir = PathBuf::from(app.state::<AppState>().current_settings().clips_dir);
     let target = match subfolder.as_deref() {

@@ -291,5 +291,16 @@
   "settings.overlayCustomImage": "Notification Image",
   "settings.overlayDefaultLogo": "Default Clipper logo",
   "settings.overlayChooseImage": "Choose Image",
-  "settings.overlayPickTitle": "Choose Notification Image"
+  "settings.overlayPickTitle": "Choose Notification Image",
+  "screenshots.crop": "Crop",
+  "editor.backToScreenshots": "Back to Screenshots",
+  "editor.noScreenshotDesc": "Take a screenshot first to crop it losslessly.",
+  "editor.overwriteOriginal": "Overwrite original",
+  "editor.screenshotOverwriteTooltip": "Replaces the original file atomically. If unchecked, saves a new _crop.png copy.",
+  "editor.copyCropped": "Copy Cropped",
+  "editor.copiedCropped": "Cropped image copied to clipboard.",
+  "editor.cropAndSave": "Crop & Save",
+  "editor.cropping": "Cropping…",
+  "editor.screenshotSavedOverwrite": "Cropped losslessly and saved over {name}.",
+  "editor.screenshotSavedNew": "Saved cropped screenshot: {name}"
 }

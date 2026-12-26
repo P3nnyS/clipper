@@ -291,5 +291,16 @@
   "settings.overlayCustomImage": "Larawan ng Notipikasyon",
   "settings.overlayDefaultLogo": "Default na logo ng Clipper",
   "settings.overlayChooseImage": "Pumili ng Larawan",
-  "settings.overlayPickTitle": "Pumili ng Larawan ng Notipikasyon"
+  "settings.overlayPickTitle": "Pumili ng Larawan ng Notipikasyon",
+  "screenshots.crop": "I-crop",
+  "editor.backToScreenshots": "Bumalik sa Screenshots",
+  "editor.noScreenshotDesc": "Kumuha muna ng screenshot bago ito i-crop nang walang bawas sa kalidad.",
+  "editor.overwriteOriginal": "I-overwrite ang orihinal",
+  "editor.screenshotOverwriteTooltip": "Atomically pinapalitan ang orihinal na file. Kung hindi naka-check, nagse-save ng bagong _crop.png.",
+  "editor.copyCropped": "Kopyahin ang Na-crop",
+  "editor.copiedCropped": "Nakopya ang na-crop na larawan sa clipboard.",
+  "editor.cropAndSave": "I-crop at I-save",
+  "editor.cropping": "Kino-crop…",
+  "editor.screenshotSavedOverwrite": "Na-crop nang lossless at na-save sa {name}.",
+  "editor.screenshotSavedNew": "Na-save ang na-crop na screenshot: {name}"
 }

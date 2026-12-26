@@ -291,5 +291,16 @@
   "settings.overlayCustomImage": "صورة الإشعار",
   "settings.overlayDefaultLogo": "شعار Clipper الافتراضي",
   "settings.overlayChooseImage": "اختر صورة",
-  "settings.overlayPickTitle": "اختر صورة الإشعار"
+  "settings.overlayPickTitle": "اختر صورة الإشعار",
+  "screenshots.crop": "قص",
+  "editor.backToScreenshots": "العودة إلى اللقطات",
+  "editor.noScreenshotDesc": "التقط صورة أولًا لقصها دون فقدان للجودة.",
+  "editor.overwriteOriginal": "استبدال الملف الأصلي",
+  "editor.screenshotOverwriteTooltip": "يستبدل الملف الأصلي بشكل ذرّي. إذا كان غير محدد، يحفظ نسخة _crop.png جديدة.",
+  "editor.copyCropped": "نسخ المقصوص",
+  "editor.copiedCropped": "تم نسخ الصورة المقصوصة إلى الحافظة.",
+  "editor.cropAndSave": "قص وحفظ",
+  "editor.cropping": "جارٍ القص…",
+  "editor.screenshotSavedOverwrite": "تم القص دون فقدان وحُفظ فوق {name}.",
+  "editor.screenshotSavedNew": "تم حفظ اللقطة المقصوصة: {name}"
 }

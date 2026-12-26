@@ -291,5 +291,16 @@
   "settings.overlayCustomImage": "Imagen del aviso",
   "settings.overlayDefaultLogo": "Logotipo predeterminado de Clipper",
   "settings.overlayChooseImage": "Elegir imagen",
-  "settings.overlayPickTitle": "Elegir imagen de notificación"
+  "settings.overlayPickTitle": "Elegir imagen de notificación",
+  "screenshots.crop": "Recortar",
+  "editor.backToScreenshots": "Volver a capturas",
+  "editor.noScreenshotDesc": "Haz primero una captura para recortarla sin pérdida.",
+  "editor.overwriteOriginal": "Sobrescribir original",
+  "editor.screenshotOverwriteTooltip": "Reemplaza el archivo original de forma atómica. Si no está marcado, guarda una copia _crop.png.",
+  "editor.copyCropped": "Copiar recorte",
+  "editor.copiedCropped": "Imagen recortada copiada al portapapeles.",
+  "editor.cropAndSave": "Recortar y guardar",
+  "editor.cropping": "Recortando…",
+  "editor.screenshotSavedOverwrite": "Recortada sin pérdida y guardada sobre {name}.",
+  "editor.screenshotSavedNew": "Captura recortada guardada: {name}"
 }

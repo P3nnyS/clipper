@@ -213,6 +213,27 @@ export async function copyImageToClipboard(path: string): Promise<void> {
   await invoke("copy_image_to_clipboard", { path });
 }
 
+export async function cropScreenshot(params: {
+  sourcePath: string;
+  cropRegion: CropRegion;
+  overwrite: boolean;
+}): Promise<ClipItem> {
+  if (!isTauriRuntime()) {
+    throw new Error("Cropping screenshots only works in the desktop app.");
+  }
+  return invoke<ClipItem>("crop_screenshot", params);
+}
+
+export async function copyCroppedScreenshotToClipboard(params: {
+  sourcePath: string;
+  cropRegion: CropRegion;
+}): Promise<void> {
+  if (!isTauriRuntime()) {
+    throw new Error("Copying images only works in the desktop app.");
+  }
+  await invoke("copy_cropped_screenshot_to_clipboard", params);
+}
+
 export async function openClipsFolder(subfolder?: "clips" | "screenshots"): Promise<void> {
   if (!isTauriRuntime()) {
     return;

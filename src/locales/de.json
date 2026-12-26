@@ -291,5 +291,16 @@
   "settings.overlayCustomImage": "Benachrichtigungsbild",
   "settings.overlayDefaultLogo": "Standard-Clipper-Logo",
   "settings.overlayChooseImage": "Bild wählen",
-  "settings.overlayPickTitle": "Benachrichtigungsbild auswählen"
+  "settings.overlayPickTitle": "Benachrichtigungsbild auswählen",
+  "screenshots.crop": "Zuschneiden",
+  "editor.backToScreenshots": "Zurück zu Screenshots",
+  "editor.noScreenshotDesc": "Erstelle zuerst einen Screenshot für verlustfreies Zuschneiden.",
+  "editor.overwriteOriginal": "Original überschreiben",
+  "editor.screenshotOverwriteTooltip": "Ersetzt die Originaldatei atomar. Wenn deaktiviert, wird eine neue _crop.png-Kopie gespeichert.",
+  "editor.copyCropped": "Ausschnitt kopieren",
+  "editor.copiedCropped": "Zugeschnittenes Bild in die Zwischenablage kopiert.",
+  "editor.cropAndSave": "Zuschneiden & speichern",
+  "editor.cropping": "Wird zugeschnitten…",
+  "editor.screenshotSavedOverwrite": "Verlustfrei zugeschnitten und über {name} gespeichert.",
+  "editor.screenshotSavedNew": "Zugeschnittener Screenshot gespeichert: {name}"
 }

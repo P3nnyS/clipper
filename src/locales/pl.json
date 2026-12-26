@@ -291,5 +291,16 @@
   "settings.overlayCustomImage": "Obraz powiadomienia",
   "settings.overlayDefaultLogo": "Domyślne logo Clipper",
   "settings.overlayChooseImage": "Wybierz obraz",
-  "settings.overlayPickTitle": "Wybierz obraz powiadomienia"
+  "settings.overlayPickTitle": "Wybierz obraz powiadomienia",
+  "screenshots.crop": "Przytnij",
+  "editor.backToScreenshots": "Wróć do zrzutów",
+  "editor.noScreenshotDesc": "Najpierw zrób zrzut ekranu, aby przyciąć go bezstratnie.",
+  "editor.overwriteOriginal": "Nadpisz oryginał",
+  "editor.screenshotOverwriteTooltip": "Atomowo zastępuje oryginalny plik. Jeśli odznaczone, zapisuje nową kopię _crop.png.",
+  "editor.copyCropped": "Kopiuj przycięty",
+  "editor.copiedCropped": "Przycięty obraz skopiowano do schowka.",
+  "editor.cropAndSave": "Przytnij i zapisz",
+  "editor.cropping": "Przycinanie…",
+  "editor.screenshotSavedOverwrite": "Przycięto bezstratnie i zapisano na {name}.",
+  "editor.screenshotSavedNew": "Zapisano przycięty zrzut: {name}"
 }

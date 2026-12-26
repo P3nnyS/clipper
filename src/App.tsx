@@ -16,8 +16,11 @@ type AppController = ReturnType<typeof useAppState>;
 function AppShell({ ctrl }: { ctrl: AppController }) {
   const { t } = useI18n();
   const [activePage, setActivePage] = useState<NavPage>("clips");
+  const [editorMode, setEditorMode] = useState<"video" | "screenshot">("video");
   const [editingClip, setEditingClip] = useState<ClipItem | null>(null);
+  const [editingScreenshot, setEditingScreenshot] = useState<ClipItem | null>(null);
   const [previewScreenshot, setPreviewScreenshot] = useState<ClipItem | null>(null);
+  const [mediaVersions, setMediaVersions] = useState<Record<string, number>>({});
 
   const {
     snapshot,
@@ -52,7 +55,15 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
   );
 
   const handleOpenInEditor = (clip: ClipItem) => {
+    setEditorMode("video");
     setEditingClip(clip);
+    setActivePage("editor");
+  };
+
+  const handleEditScreenshot = (shot: ClipItem) => {
+    setEditorMode("screenshot");
+    setEditingScreenshot(shot);
+    setPreviewScreenshot(null);
     setActivePage("editor");
   };
 
@@ -113,10 +124,12 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
             <ScreenshotsPage
               snapshot={snapshot}
               screenshots={screenshots}
+              mediaVersions={mediaVersions}
               loading={clipsLoading}
               isTakingScreenshot={isTakingScreenshot}
               previewScreenshot={previewScreenshot}
               onSetPreviewScreenshot={setPreviewScreenshot}
+              onEditScreenshot={handleEditScreenshot}
               onTakeScreenshotNow={() => void captureScreenshotNow()}
               onRefresh={() => void refreshClips()}
               onDeleted={removeClipLocal}
@@ -141,12 +154,24 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
 
           {activePage === "editor" && (
             <EditorPage
+              editorMode={editorMode}
+              onChangeEditorMode={setEditorMode}
               clips={videoClips.filter((c) => !c.isProcessing)}
+              screenshots={screenshots}
               selectedClip={editingClip}
+              selectedScreenshot={editingScreenshot}
+              mediaVersions={mediaVersions}
               activeEncoderName={snapshot?.encoderReport.active?.ffmpegName}
               onSelectClip={setEditingClip}
               onClipUpdated={(updated) => {
                 setEditingClip(updated);
+                void refreshClips();
+              }}
+              onScreenshotUpdated={(updated, overwritten) => {
+                if (overwritten) {
+                  setMediaVersions((prev) => ({ ...prev, [updated.path]: Date.now() }));
+                }
+                setEditingScreenshot(updated);
                 void refreshClips();
               }}
               onNavigate={setActivePage}

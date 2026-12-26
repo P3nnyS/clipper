@@ -2,11 +2,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { CropRegion } from "../../types/app";
 
 interface CropOverlayProps {
-  videoRef: React.RefObject<HTMLVideoElement | null>;
+  videoRef: React.RefObject<HTMLVideoElement | HTMLImageElement | null>;
   sourceWidth: number;
   sourceHeight: number;
   region: CropRegion;
   aspectRatio: number | null;
+  snapEven?: boolean;
+  minPixels?: number;
   onChange: (next: CropRegion) => void;
 }
 
@@ -19,9 +21,13 @@ interface RenderedBox {
 
 type DragHandle = "move" | "nw" | "ne" | "sw" | "se";
 
-function computeContainedBox(video: HTMLVideoElement, srcW: number, srcH: number): RenderedBox | null {
-  const containerW = video.clientWidth;
-  const containerH = video.clientHeight;
+function computeContainedBox(
+  media: HTMLVideoElement | HTMLImageElement,
+  srcW: number,
+  srcH: number,
+): RenderedBox | null {
+  const containerW = media.clientWidth;
+  const containerH = media.clientHeight;
   if (containerW <= 0 || containerH <= 0 || srcW <= 0 || srcH <= 0) {
     return null;
   }
@@ -42,8 +48,8 @@ function computeContainedBox(video: HTMLVideoElement, srcW: number, srcH: number
   }
 
   return {
-    left: video.offsetLeft + left,
-    top: video.offsetTop + top,
+    left: media.offsetLeft + left,
+    top: media.offsetTop + top,
     width,
     height,
   };
@@ -60,6 +66,8 @@ export function CropOverlay({
   sourceHeight,
   region,
   aspectRatio,
+  snapEven = true,
+  minPixels = 16,
   onChange,
 }: CropOverlayProps) {
   const boxRef = useRef<HTMLDivElement | null>(null);
@@ -90,10 +98,12 @@ export function CropOverlay({
     observer.observe(el);
     window.addEventListener("resize", measure);
     el.addEventListener("loadedmetadata", measure);
+    el.addEventListener("load", measure);
     return () => {
       observer.disconnect();
       window.removeEventListener("resize", measure);
       el.removeEventListener("loadedmetadata", measure);
+      el.removeEventListener("load", measure);
     };
   }, [measure, videoRef]);
 
@@ -117,8 +127,8 @@ export function CropOverlay({
 
     const dx = (e.clientX - d.startClientX) / rendered.width;
     const dy = (e.clientY - d.startClientY) / rendered.height;
-    const minW = Math.min(0.9, 16 / srcW);
-    const minH = Math.min(0.9, 16 / srcH);
+    const minW = Math.min(0.9, minPixels / srcW);
+    const minH = Math.min(0.9, minPixels / srcH);
     const o = d.origin;
 
     if (d.handle === "move") {
@@ -211,8 +221,12 @@ export function CropOverlay({
 
   const maxEvenW = srcW & ~1;
   const maxEvenH = srcH & ~1;
-  const pxW = Math.max(16, clampEven(region.width * maxEvenW, maxEvenW));
-  const pxH = Math.max(16, clampEven(region.height * maxEvenH, maxEvenH));
+  const pxW = snapEven
+    ? Math.max(minPixels, clampEven(region.width * maxEvenW, maxEvenW))
+    : Math.max(Math.min(minPixels, srcW), Math.min(srcW, Math.round(region.width * srcW)));
+  const pxH = snapEven
+    ? Math.max(minPixels, clampEven(region.height * maxEvenH, maxEvenH))
+    : Math.max(Math.min(minPixels, srcH), Math.min(srcH, Math.round(region.height * srcH)));
 
   return (
     <div

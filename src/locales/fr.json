@@ -291,5 +291,16 @@
   "settings.overlayCustomImage": "Image de notification",
   "settings.overlayDefaultLogo": "Logo Clipper par défaut",
   "settings.overlayChooseImage": "Choisir une image",
-  "settings.overlayPickTitle": "Choisir une image de notification"
+  "settings.overlayPickTitle": "Choisir une image de notification",
+  "screenshots.crop": "Recadrer",
+  "editor.backToScreenshots": "Retour aux captures",
+  "editor.noScreenshotDesc": "Prenez d’abord une capture pour la recadrer sans perte.",
+  "editor.overwriteOriginal": "Écraser l’original",
+  "editor.screenshotOverwriteTooltip": "Remplace le fichier original de manière atomique. Sinon, enregistre une nouvelle copie _crop.png.",
+  "editor.copyCropped": "Copier le recadrage",
+  "editor.copiedCropped": "Image recadrée copiée dans le presse-papiers.",
+  "editor.cropAndSave": "Recadrer et enregistrer",
+  "editor.cropping": "Recadrage…",
+  "editor.screenshotSavedOverwrite": "Recadrée sans perte et enregistrée sur {name}.",
+  "editor.screenshotSavedNew": "Capture recadrée enregistrée : {name}"
 }

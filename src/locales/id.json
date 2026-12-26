@@ -291,5 +291,16 @@
   "settings.overlayCustomImage": "Gambar Notifikasi",
   "settings.overlayDefaultLogo": "Logo default Clipper",
   "settings.overlayChooseImage": "Pilih Gambar",
-  "settings.overlayPickTitle": "Pilih Gambar Notifikasi"
+  "settings.overlayPickTitle": "Pilih Gambar Notifikasi",
+  "screenshots.crop": "Pangkas",
+  "editor.backToScreenshots": "Kembali ke Screenshot",
+  "editor.noScreenshotDesc": "Ambil screenshot terlebih dahulu untuk memangkas tanpa kehilangan kualitas.",
+  "editor.overwriteOriginal": "Timpa file asli",
+  "editor.screenshotOverwriteTooltip": "Mengganti berkas asli secara atomik. Jika tidak dicentang, menyimpan salinan _crop.png baru.",
+  "editor.copyCropped": "Salin Hasil Pangkas",
+  "editor.copiedCropped": "Gambar hasil pangkas disalin ke papan klip.",
+  "editor.cropAndSave": "Pangkas & Simpan",
+  "editor.cropping": "Memangkas…",
+  "editor.screenshotSavedOverwrite": "Dipangkas tanpa kehilangan dan menimpa {name}.",
+  "editor.screenshotSavedNew": "Screenshot pangkas disimpan: {name}"
 }

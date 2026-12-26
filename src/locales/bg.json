@@ -291,5 +291,16 @@
   "settings.overlayCustomImage": "Изображение за известие",
   "settings.overlayDefaultLogo": "Лого по подразбиране на Clipper",
   "settings.overlayChooseImage": "Избор на изображение",
-  "settings.overlayPickTitle": "Избор на изображение за известие"
+  "settings.overlayPickTitle": "Избор на изображение за известие",
+  "screenshots.crop": "Изрежи",
+  "editor.backToScreenshots": "Обратно към снимки",
+  "editor.noScreenshotDesc": "Първо направете снимка, за да я изрежете без загуби.",
+  "editor.overwriteOriginal": "Презапиши оригинала",
+  "editor.screenshotOverwriteTooltip": "Заменя атомарно оригиналния файл. Ако не е отметнато, запазва ново копие _crop.png.",
+  "editor.copyCropped": "Копирай изрязаното",
+  "editor.copiedCropped": "Изрязаното изображение е копирано в клипборда.",
+  "editor.cropAndSave": "Изрежи и запази",
+  "editor.cropping": "Изрязване…",
+  "editor.screenshotSavedOverwrite": "Изрязано без загуби и записано върху {name}.",
+  "editor.screenshotSavedNew": "Запазена изрязана снимка: {name}"
 }

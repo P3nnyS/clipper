@@ -23,6 +23,7 @@ import {
   VolumeX,
 } from "lucide-react";
 import { CropOverlay } from "../components/editor/CropOverlay";
+import { ScreenshotCropView } from "../components/editor/ScreenshotCropView";
 import {
   type PlaybackRangeConstraint,
   releaseVideoElement,
@@ -47,11 +48,17 @@ import type {
 } from "../types/app";
 
 interface EditorPageProps {
+  editorMode: "video" | "screenshot";
+  onChangeEditorMode: (mode: "video" | "screenshot") => void;
   clips: ClipItem[];
+  screenshots: ClipItem[];
   selectedClip: ClipItem | null;
+  selectedScreenshot: ClipItem | null;
+  mediaVersions: Record<string, number>;
   activeEncoderName?: string;
   onSelectClip: (clip: ClipItem) => void;
   onClipUpdated: (clip: ClipItem) => void;
+  onScreenshotUpdated: (item: ClipItem, overwritten: boolean) => void;
   onNavigate: (page: NavPage) => void;
 }
 
@@ -91,11 +98,17 @@ function splitShortClipLabel(fileName: string): { prefix: string; time: string |
 }
 
 export function EditorPage({
+  editorMode,
+  onChangeEditorMode,
   clips,
+  screenshots,
   selectedClip,
+  selectedScreenshot,
+  mediaVersions,
   activeEncoderName,
   onSelectClip,
   onClipUpdated,
+  onScreenshotUpdated,
   onNavigate,
 }: EditorPageProps) {
   const { t } = useI18n();
@@ -280,7 +293,7 @@ export function EditorPage({
 
   // Fetch cached or newly built 10-frame filmstrip + 120-point audio waveform
   useEffect(() => {
-    if (!clip) {
+    if (!clip || editorMode === "screenshot") {
       setTimelineAssets(null);
       return;
     }
@@ -661,6 +674,46 @@ export function EditorPage({
     [segments, selectedSegmentId],
   );
 
+  const modeToggle = (
+    <div className="flex shrink-0 items-center gap-0.5 rounded-lg border border-line bg-surface p-0.5">
+      <button
+        type="button"
+        onClick={() => onChangeEditorMode("video")}
+        className={cn(
+          "rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors",
+          editorMode === "video" ? "bg-interactive text-ink" : "text-ink-muted hover:text-ink",
+        )}
+      >
+        {t("nav.clips")}
+      </button>
+      <button
+        type="button"
+        onClick={() => onChangeEditorMode("screenshot")}
+        className={cn(
+          "rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors",
+          editorMode === "screenshot"
+            ? "bg-interactive text-ink"
+            : "text-ink-muted hover:text-ink",
+        )}
+      >
+        {t("nav.screenshots")}
+      </button>
+    </div>
+  );
+
+  if (editorMode === "screenshot") {
+    return (
+      <ScreenshotCropView
+        screenshots={screenshots}
+        selectedScreenshot={selectedScreenshot}
+        mediaVersions={mediaVersions}
+        modeToggle={modeToggle}
+        onScreenshotUpdated={onScreenshotUpdated}
+        onBackToScreenshots={() => onNavigate("screenshots")}
+      />
+    );
+  }
+
   if (!clip) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-4 p-6 text-center">
@@ -671,13 +724,16 @@ export function EditorPage({
           <h1 className="text-lg font-semibold text-ink">{t("editor.emptyTitle")}</h1>
           <p className="mt-1 max-w-sm text-xs text-ink-muted">{t("editor.emptyDesc")}</p>
         </div>
-        <button
-          type="button"
-          onClick={() => onNavigate("clips")}
-          className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-accent px-4 text-xs font-semibold text-[#141008] hover:bg-accent-bright"
-        >
-          {t("editor.backToClips")}
-        </button>
+        <div className="flex items-center gap-2">
+          {modeToggle}
+          <button
+            type="button"
+            onClick={() => onNavigate("clips")}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-accent px-4 text-xs font-semibold text-[#141008] hover:bg-accent-bright"
+          >
+            {t("editor.backToClips")}
+          </button>
+        </div>
       </div>
     );
   }
@@ -728,13 +784,16 @@ export function EditorPage({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => onNavigate("clips")}
-          className="inline-flex h-8 items-center rounded-lg border border-line-strong bg-elevated px-3 text-xs font-medium text-ink hover:bg-interactive"
-        >
-          {t("editor.backToGallery")}
-        </button>
+        <div className="flex shrink-0 items-center gap-2">
+          {modeToggle}
+          <button
+            type="button"
+            onClick={() => onNavigate("clips")}
+            className="inline-flex h-8 items-center rounded-lg border border-line-strong bg-elevated px-3 text-xs font-medium text-ink hover:bg-interactive"
+          >
+            {t("editor.backToGallery")}
+          </button>
+        </div>
       </div>
 
       {/* Main Editor Stage (Fullscreen Target) */}

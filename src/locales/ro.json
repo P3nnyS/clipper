@@ -291,5 +291,16 @@
   "settings.overlayCustomImage": "Imagine notificare",
   "settings.overlayDefaultLogo": "Sigla Clipper implicită",
   "settings.overlayChooseImage": "Alege imaginea",
-  "settings.overlayPickTitle": "Alege imaginea de notificare"
+  "settings.overlayPickTitle": "Alege imaginea de notificare",
+  "screenshots.crop": "Decupează",
+  "editor.backToScreenshots": "Înapoi la capturi",
+  "editor.noScreenshotDesc": "Fă mai întâi o captură pentru a o decupa fără pierderi.",
+  "editor.overwriteOriginal": "Suprascrie originalul",
+  "editor.screenshotOverwriteTooltip": "Înlocuiește fișierul original atomic. Dacă nu e bifat, salvează o copie nouă _crop.png.",
+  "editor.copyCropped": "Copiază decupajul",
+  "editor.copiedCropped": "Imaginea decupată a fost copiată în clipboard.",
+  "editor.cropAndSave": "Decupează și salvează",
+  "editor.cropping": "Se decupează…",
+  "editor.screenshotSavedOverwrite": "Decupat fără pierderi și salvat peste {name}.",
+  "editor.screenshotSavedNew": "Captură decupată salvată: {name}"
 }

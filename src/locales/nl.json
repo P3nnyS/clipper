@@ -291,5 +291,16 @@
   "settings.overlayCustomImage": "Meldingsafbeelding",
   "settings.overlayDefaultLogo": "Standaard Clipper-logo",
   "settings.overlayChooseImage": "Afbeelding kiezen",
-  "settings.overlayPickTitle": "Meldingsafbeelding kiezen"
+  "settings.overlayPickTitle": "Meldingsafbeelding kiezen",
+  "screenshots.crop": "Bijsnijden",
+  "editor.backToScreenshots": "Terug naar screenshots",
+  "editor.noScreenshotDesc": "Maak eerst een screenshot om verliesloos bij te snijden.",
+  "editor.overwriteOriginal": "Origineel overschrijven",
+  "editor.screenshotOverwriteTooltip": "Vervangt het originele bestand atomisch. Indien uitgeschakeld wordt een nieuwe _crop.png opgeslagen.",
+  "editor.copyCropped": "Uitsnede kopiëren",
+  "editor.copiedCropped": "Bijgesneden afbeelding gekopieerd naar klembord.",
+  "editor.cropAndSave": "Bijsnijden & opslaan",
+  "editor.cropping": "Bijsnijden…",
+  "editor.screenshotSavedOverwrite": "Verliesloos bijgesneden en opgeslagen over {name}.",
+  "editor.screenshotSavedNew": "Bijgesneden screenshot opgeslagen: {name}"
 }

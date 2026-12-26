@@ -291,5 +291,16 @@
   "settings.overlayCustomImage": "通知圖片",
   "settings.overlayDefaultLogo": "預設 Clipper 標誌",
   "settings.overlayChooseImage": "選擇圖片",
-  "settings.overlayPickTitle": "選擇通知圖片"
+  "settings.overlayPickTitle": "選擇通知圖片",
+  "screenshots.crop": "裁剪",
+  "editor.backToScreenshots": "返回截圖",
+  "editor.noScreenshotDesc": "請先擷取一張截圖以進行無損裁剪。",
+  "editor.overwriteOriginal": "覆寫原圖",
+  "editor.screenshotOverwriteTooltip": "以原子方式取代原檔案。取消勾選則另存為新的 _crop.png 副本。",
+  "editor.copyCropped": "複製裁剪結果",
+  "editor.copiedCropped": "裁剪後的圖片已複製到剪貼簿。",
+  "editor.cropAndSave": "裁剪並儲存",
+  "editor.cropping": "正在裁剪…",
+  "editor.screenshotSavedOverwrite": "已無損裁剪並覆寫 {name}。",
+  "editor.screenshotSavedNew": "已儲存裁剪截圖：{name}"
 }
