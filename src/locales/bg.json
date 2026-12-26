@@ -303,5 +303,11 @@
   "editor.cropping": "Изрязване…",
   "editor.screenshotSavedOverwrite": "Изрязано без загуби и записано върху {name}.",
   "editor.screenshotSavedNew": "Запазена изрязана снимка: {name}",
-  "editor.otherScreenshots": "Други снимки"
+  "editor.otherScreenshots": "Други снимки",
+  "editor.scopeWholeClip": "Целият клип",
+  "editor.scopeSelectedRange": "Избран диапазон",
+  "editor.spotlightSoft": "Меко",
+  "editor.spotlightBalanced": "Балансирано",
+  "editor.spotlightStrong": "Силно",
+  "editor.focusZoomHint": "Избраният диапазон се увеличава в оригиналния кадър."
 }

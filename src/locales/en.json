@@ -303,5 +303,11 @@
   "editor.cropping": "Cropping…",
   "editor.screenshotSavedOverwrite": "Cropped losslessly and saved over {name}.",
   "editor.screenshotSavedNew": "Saved cropped screenshot: {name}",
-  "editor.otherScreenshots": "Other Screenshots"
+  "editor.otherScreenshots": "Other Screenshots",
+  "editor.scopeWholeClip": "Whole Clip",
+  "editor.scopeSelectedRange": "Selected Range",
+  "editor.spotlightSoft": "Soft",
+  "editor.spotlightBalanced": "Balanced",
+  "editor.spotlightStrong": "Strong",
+  "editor.focusZoomHint": "Selected range zooms inside original frame."
 }

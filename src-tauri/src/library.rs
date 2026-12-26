@@ -39,6 +39,17 @@ pub fn ensure_media_subdirs(root_dir: &Path) -> Result<(PathBuf, PathBuf), Strin
     Ok((clips, shots))
 }
 
+fn strip_verbatim_prefix(path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let raw = path.to_string_lossy();
+        if let Some(stripped) = raw.strip_prefix("\\\\?\\") {
+            return PathBuf::from(stripped);
+        }
+    }
+    path.to_path_buf()
+}
+
 fn media_base_dir(root_dir: &Path, media_path: &Path) -> PathBuf {
     media_path
         .parent()
@@ -310,7 +321,7 @@ pub fn get_or_build_editor_timeline_assets(
 
     let base_dir = media_base_dir(clips_dir, &canonical);
     let thumbs_dir = ensure_thumbs_dir(&base_dir)?;
-    let strip_path = filmstrip_path_for(clips_dir, &canonical);
+    let strip_path = strip_verbatim_prefix(&filmstrip_path_for(clips_dir, &canonical));
     let wave_cache_path = waveform_cache_path_for(clips_dir, &canonical);
 
     if let Ok(raw) = std::fs::read_to_string(&wave_cache_path) {
@@ -1058,7 +1069,8 @@ pub fn trim_clip_with_mode(
 
     let canonical_source = ensure_path_within_dir(clips_dir, source_path)?;
     let dest_path = if overwrite {
-        canonical_source.clone()
+        // Keep caller's display path format (without Windows `\\?\` verbatim prefix).
+        strip_verbatim_prefix(source_path)
     } else {
         let target_dir = clips_subdir(clips_dir);
         std::fs::create_dir_all(&target_dir)
@@ -1540,6 +1552,7 @@ mod tests {
                 width: 0.5,
                 height: 0.5,
                 effect: crate::clipper::CropEffect::Crop,
+                ..Default::default()
             }),
         )
         .unwrap();
@@ -1568,12 +1581,77 @@ mod tests {
                 width: 0.5,
                 height: 0.5,
                 effect: crate::clipper::CropEffect::Spotlight,
+                ..Default::default()
             }),
         )
         .unwrap();
         assert_eq!(focused.width, Some(320));
         assert_eq!(focused.height, Some(180));
         assert!(probe_media_metadata(&ffmpeg_path, Path::new(&focused.path)).has_audio);
+
+        // Selected-range Spotlight (downscale gblur + fade + enable) preserves resolution & audio.
+        let scoped_spot = trim_clip_with_mode(
+            &ffmpeg_path,
+            &dir,
+            &audio_mp4,
+            0.0,
+            3.0,
+            false,
+            TrimMode::FrameAccurate,
+            EncoderKind::Libx264,
+            15,
+            QualityProfile::Balanced,
+            None,
+            false,
+            Some(CropRegion {
+                x: 0.25,
+                y: 0.25,
+                width: 0.5,
+                height: 0.5,
+                effect: crate::clipper::CropEffect::Spotlight,
+                strength: crate::clipper::SpotlightStrength::Soft,
+                scope: crate::clipper::CropScope::SelectedRange,
+                range_start_secs: Some(0.5),
+                range_end_secs: Some(2.0),
+            }),
+        )
+        .unwrap();
+        assert_eq!(scoped_spot.width, Some(320));
+        assert_eq!(scoped_spot.height, Some(180));
+        assert!(scoped_spot.duration_secs >= 2.7 && scoped_spot.duration_secs <= 3.3);
+        assert!(probe_media_metadata(&ffmpeg_path, Path::new(&scoped_spot.path)).has_audio);
+
+        // Selected-range Focus Zoom (Crop + SelectedRange) preserves original 320×180 resolution & audio.
+        let focus_zoom = trim_clip_with_mode(
+            &ffmpeg_path,
+            &dir,
+            &audio_mp4,
+            0.0,
+            3.0,
+            false,
+            TrimMode::FrameAccurate,
+            EncoderKind::Libx264,
+            15,
+            QualityProfile::Balanced,
+            None,
+            false,
+            Some(CropRegion {
+                x: 0.25,
+                y: 0.25,
+                width: 0.5,
+                height: 0.5,
+                effect: crate::clipper::CropEffect::Crop,
+                scope: crate::clipper::CropScope::SelectedRange,
+                range_start_secs: Some(0.5),
+                range_end_secs: Some(2.0),
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+        assert_eq!(focus_zoom.width, Some(320));
+        assert_eq!(focus_zoom.height, Some(180));
+        assert!(focus_zoom.duration_secs >= 2.7 && focus_zoom.duration_secs <= 3.3);
+        assert!(probe_media_metadata(&ffmpeg_path, Path::new(&focus_zoom.path)).has_audio);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

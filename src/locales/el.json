@@ -303,5 +303,11 @@
   "editor.cropping": "Περικοπή…",
   "editor.screenshotSavedOverwrite": "Περικόπηκε χωρίς απώλειες και αποθηκεύτηκε πάνω στο {name}.",
   "editor.screenshotSavedNew": "Αποθηκεύτηκε περικομμένο στιγμιότυπο: {name}",
-  "editor.otherScreenshots": "Άλλα στιγμιότυπα"
+  "editor.otherScreenshots": "Άλλα στιγμιότυπα",
+  "editor.scopeWholeClip": "Ολόκληρο κλιπ",
+  "editor.scopeSelectedRange": "Επιλεγμένο εύρος",
+  "editor.spotlightSoft": "Ήπιο",
+  "editor.spotlightBalanced": "Ισορροπημένο",
+  "editor.spotlightStrong": "Έντονο",
+  "editor.focusZoomHint": "Το επιλεγμένο εύρος μεγεθύνεται μέσα στο αρχικό κάδρο."
 }

@@ -303,5 +303,11 @@
   "editor.cropping": "Memangkas…",
   "editor.screenshotSavedOverwrite": "Dipangkas tanpa kehilangan dan menimpa {name}.",
   "editor.screenshotSavedNew": "Screenshot pangkas disimpan: {name}",
-  "editor.otherScreenshots": "Screenshot Lainnya"
+  "editor.otherScreenshots": "Screenshot Lainnya",
+  "editor.scopeWholeClip": "Seluruh Klip",
+  "editor.scopeSelectedRange": "Rentang Terpilih",
+  "editor.spotlightSoft": "Lembut",
+  "editor.spotlightBalanced": "Seimbang",
+  "editor.spotlightStrong": "Kuat",
+  "editor.focusZoomHint": "Rentang terpilih melakukan zoom di dalam bingkai asli."
 }

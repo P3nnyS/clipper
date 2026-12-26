@@ -303,5 +303,11 @@
   "editor.cropping": "Bijsnijden…",
   "editor.screenshotSavedOverwrite": "Verliesloos bijgesneden en opgeslagen over {name}.",
   "editor.screenshotSavedNew": "Bijgesneden screenshot opgeslagen: {name}",
-  "editor.otherScreenshots": "Overige screenshots"
+  "editor.otherScreenshots": "Overige screenshots",
+  "editor.scopeWholeClip": "Hele clip",
+  "editor.scopeSelectedRange": "Geselecteerd bereik",
+  "editor.spotlightSoft": "Zacht",
+  "editor.spotlightBalanced": "Gebalanceerd",
+  "editor.spotlightStrong": "Sterk",
+  "editor.focusZoomHint": "Het geselecteerde bereik zoomt in binnen het originele kader."
 }

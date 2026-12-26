@@ -303,5 +303,11 @@
   "editor.cropping": "Ritaglio in corso…",
   "editor.screenshotSavedOverwrite": "Ritagliato senza perdita e salvato su {name}.",
   "editor.screenshotSavedNew": "Screenshot ritagliato salvato: {name}",
-  "editor.otherScreenshots": "Altri screenshot"
+  "editor.otherScreenshots": "Altri screenshot",
+  "editor.scopeWholeClip": "Intera clip",
+  "editor.scopeSelectedRange": "Intervallo selezionato",
+  "editor.spotlightSoft": "Leggero",
+  "editor.spotlightBalanced": "Bilanciato",
+  "editor.spotlightStrong": "Forte",
+  "editor.focusZoomHint": "L’intervallo selezionato esegue lo zoom nel fotogramma originale."
 }

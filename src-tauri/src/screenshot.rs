@@ -769,7 +769,7 @@ mod tests {
             y: 13.0 / 80.0,
             width: 37.0 / 100.0,
             height: 29.0 / 80.0,
-            effect: clipper::CropEffect::Crop,
+            ..Default::default()
         };
         let (rx, ry, rw, rh) = resolve_png_crop_pixels(odd_region, w, h).unwrap();
         assert_eq!((rx, ry, rw, rh), (11, 13, 37, 29));
@@ -791,7 +791,7 @@ mod tests {
             y: 0.0,
             width: 0.02,
             height: 0.02,
-            effect: clipper::CropEffect::Crop,
+            ..Default::default()
         };
         assert!(resolve_png_crop_pixels(tiny, w, h).is_err());
 

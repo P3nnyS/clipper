@@ -303,5 +303,11 @@
   "editor.cropping": "正在裁剪…",
   "editor.screenshotSavedOverwrite": "已無損裁剪並覆寫 {name}。",
   "editor.screenshotSavedNew": "已儲存裁剪截圖：{name}",
-  "editor.otherScreenshots": "其他截圖"
+  "editor.otherScreenshots": "其他截圖",
+  "editor.scopeWholeClip": "整個剪輯",
+  "editor.scopeSelectedRange": "所選範圍",
+  "editor.spotlightSoft": "柔和",
+  "editor.spotlightBalanced": "均衡",
+  "editor.spotlightStrong": "強力",
+  "editor.focusZoomHint": "所選範圍會在原始畫面內放大顯示。"
 }

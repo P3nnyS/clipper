@@ -303,5 +303,11 @@
   "editor.cropping": "Se decupează…",
   "editor.screenshotSavedOverwrite": "Decupat fără pierderi și salvat peste {name}.",
   "editor.screenshotSavedNew": "Captură decupată salvată: {name}",
-  "editor.otherScreenshots": "Alte capturi"
+  "editor.otherScreenshots": "Alte capturi",
+  "editor.scopeWholeClip": "Tot clipul",
+  "editor.scopeSelectedRange": "Interval selectat",
+  "editor.spotlightSoft": "Ușor",
+  "editor.spotlightBalanced": "Echilibrat",
+  "editor.spotlightStrong": "Puternic",
+  "editor.focusZoomHint": "Intervalul selectat face zoom în cadrul original."
 }

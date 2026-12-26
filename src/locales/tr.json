@@ -303,5 +303,11 @@
   "editor.cropping": "Kırpılıyor…",
   "editor.screenshotSavedOverwrite": "{name} üzerine kayıpsız kırpılarak kaydedildi.",
   "editor.screenshotSavedNew": "Kırpılmış ekran görüntüsü kaydedildi: {name}",
-  "editor.otherScreenshots": "Diğer Ekran Görüntüleri"
+  "editor.otherScreenshots": "Diğer Ekran Görüntüleri",
+  "editor.scopeWholeClip": "Tüm Klip",
+  "editor.scopeSelectedRange": "Seçili Aralık",
+  "editor.spotlightSoft": "Hafif",
+  "editor.spotlightBalanced": "Dengeli",
+  "editor.spotlightStrong": "Güçlü",
+  "editor.focusZoomHint": "Seçili aralık orijinal kadraj içinde yakınlaşır."
 }

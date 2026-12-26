@@ -476,6 +476,155 @@ pub fn build_encoder_args(
     args
 }
 
+/// Returns file-size-efficient H.264 encoder arguments tuned for offline editor exports
+/// (`Frame-Accurate` trim, multi-segment cuts, Crop, Spotlight). Drops live low-latency
+/// constraints (`-tune ll`, `-bf 0`, 1s forced IDR) and uses `-b:v 0` VBR CQ / CRF so 30s
+/// 1080p/1440p exports avoid bloated 120+ MB outputs while preserving clean visual quality.
+pub fn build_export_encoder_args(
+    kind: EncoderKind,
+    fps: u32,
+    profile: QualityProfile,
+    resolution: Option<(u32, u32)>,
+) -> Vec<String> {
+    let gop = (fps.max(1) * 2).to_string();
+    let scale = resolution_bitrate_scale(resolution);
+    let mut args = vec!["-c:v".to_string(), kind.ffmpeg_name().to_string()];
+
+    match kind {
+        EncoderKind::Nvenc => {
+            let (preset, cq, base_maxrate, base_bufsize) = match profile {
+                QualityProfile::Balanced => ("p5", "26", 8_000, 16_000),
+                QualityProfile::High => ("p5", "23", 14_000, 28_000),
+                QualityProfile::Ultra => ("p6", "19", 24_000, 48_000),
+            };
+            let maxrate = format_scaled_bitrate(base_maxrate, scale);
+            let bufsize = format_scaled_bitrate(base_bufsize, scale);
+            args.extend(
+                [
+                    "-preset",
+                    preset,
+                    "-rc",
+                    "vbr",
+                    "-cq",
+                    cq,
+                    "-b:v",
+                    "0",
+                    "-maxrate",
+                    &maxrate,
+                    "-bufsize",
+                    &bufsize,
+                    "-spatial-aq",
+                    "1",
+                    "-temporal-aq",
+                    "1",
+                    "-g",
+                    &gop,
+                ]
+                .into_iter()
+                .map(str::to_string),
+            );
+        }
+        EncoderKind::Amf => {
+            let (quality, qvbr, base_maxrate, base_bufsize) = match profile {
+                QualityProfile::Balanced => ("balanced", "26", 8_000, 16_000),
+                QualityProfile::High => ("balanced", "23", 14_000, 28_000),
+                QualityProfile::Ultra => ("quality", "19", 24_000, 48_000),
+            };
+            let maxrate = format_scaled_bitrate(base_maxrate, scale);
+            let bufsize = format_scaled_bitrate(base_bufsize, scale);
+            args.extend(
+                [
+                    "-quality",
+                    quality,
+                    "-rc",
+                    "vbr_peak",
+                    "-qvbr_quality_level",
+                    qvbr,
+                    "-b:v",
+                    "0",
+                    "-maxrate",
+                    &maxrate,
+                    "-bufsize",
+                    &bufsize,
+                    "-g",
+                    &gop,
+                ]
+                .into_iter()
+                .map(str::to_string),
+            );
+        }
+        EncoderKind::Qsv => {
+            let (preset, global_q, base_maxrate, base_bufsize) = match profile {
+                QualityProfile::Balanced => ("faster", "26", 8_000, 16_000),
+                QualityProfile::High => ("medium", "23", 14_000, 28_000),
+                QualityProfile::Ultra => ("medium", "19", 24_000, 48_000),
+            };
+            let maxrate = format_scaled_bitrate(base_maxrate, scale);
+            let bufsize = format_scaled_bitrate(base_bufsize, scale);
+            args.extend(
+                [
+                    "-preset",
+                    preset,
+                    "-global_quality",
+                    global_q,
+                    "-maxrate",
+                    &maxrate,
+                    "-bufsize",
+                    &bufsize,
+                    "-g",
+                    &gop,
+                ]
+                .into_iter()
+                .map(str::to_string),
+            );
+        }
+        EncoderKind::Libx264 => {
+            let (preset, crf, base_maxrate, base_bufsize) = match profile {
+                QualityProfile::Balanced => ("veryfast", "24", 8_000, 16_000),
+                QualityProfile::High => ("fast", "21", 14_000, 28_000),
+                QualityProfile::Ultra => ("fast", "18", 24_000, 48_000),
+            };
+            let maxrate = format_scaled_bitrate(base_maxrate, scale);
+            let bufsize = format_scaled_bitrate(base_bufsize, scale);
+            args.extend(
+                [
+                    "-preset",
+                    preset,
+                    "-crf",
+                    crf,
+                    "-maxrate",
+                    &maxrate,
+                    "-bufsize",
+                    &bufsize,
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-g",
+                    &gop,
+                ]
+                .into_iter()
+                .map(str::to_string),
+            );
+        }
+    }
+
+    args.extend(
+        [
+            "-color_range",
+            "tv",
+            "-colorspace",
+            "bt709",
+            "-color_primaries",
+            "bt709",
+            "-color_trc",
+            "bt709",
+        ]
+        .into_iter()
+        .map(str::to_string),
+    );
+
+    args
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -585,6 +734,31 @@ mod tests {
                 assert!(!args.windows(2).any(|w| w == ["-pix_fmt", "yuv420p"]));
             }
         }
+    }
+
+    #[test]
+    fn offline_export_encoder_uses_b_v_zero_and_skips_low_latency_flags() {
+        let nvenc = build_export_encoder_args(
+            EncoderKind::Nvenc,
+            60,
+            QualityProfile::High,
+            Some((1920, 1080)),
+        );
+        assert!(nvenc.windows(2).any(|w| w == ["-b:v", "0"]));
+        assert!(nvenc.windows(2).any(|w| w == ["-cq", "23"]));
+        assert!(nvenc.windows(2).any(|w| w == ["-g", "120"]));
+        assert!(!nvenc.windows(2).any(|w| w == ["-tune", "ll"]));
+        assert!(!nvenc.windows(2).any(|w| w == ["-bf", "0"]));
+
+        let x264 = build_export_encoder_args(
+            EncoderKind::Libx264,
+            30,
+            QualityProfile::High,
+            Some((1920, 1080)),
+        );
+        assert!(x264.windows(2).any(|w| w == ["-crf", "21"]));
+        assert!(x264.windows(2).any(|w| w == ["-pix_fmt", "yuv420p"]));
+        assert!(!x264.windows(2).any(|w| w == ["-tune", "zerolatency"]));
     }
 
     #[test]

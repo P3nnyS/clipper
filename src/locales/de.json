@@ -303,5 +303,11 @@
   "editor.cropping": "Wird zugeschnitten…",
   "editor.screenshotSavedOverwrite": "Verlustfrei zugeschnitten und über {name} gespeichert.",
   "editor.screenshotSavedNew": "Zugeschnittener Screenshot gespeichert: {name}",
-  "editor.otherScreenshots": "Weitere Screenshots"
+  "editor.otherScreenshots": "Weitere Screenshots",
+  "editor.scopeWholeClip": "Ganzer Clip",
+  "editor.scopeSelectedRange": "Auswahlbereich",
+  "editor.spotlightSoft": "Sanft",
+  "editor.spotlightBalanced": "Ausgewogen",
+  "editor.spotlightStrong": "Stark",
+  "editor.focusZoomHint": "Der Auswahlbereich zoomt im Originalbild."
 }

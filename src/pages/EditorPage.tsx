@@ -41,8 +41,10 @@ import type {
   ClipItem,
   CropEffect,
   CropRegion,
+  CropScope,
   EditorTimelineAssets,
   NavPage,
+  SpotlightStrength,
   TimeRange,
   TrimMode,
 } from "../types/app";
@@ -79,6 +81,8 @@ const DEFAULT_CROP_REGION: CropRegion = {
   width: 0.7,
   height: 0.7,
   effect: "crop",
+  strength: "balanced",
+  scope: "whole_clip",
 };
 const CROP_RATIOS: ReadonlyArray<{ id: string; ratio: number | null }> = [
   { id: "free", ratio: null },
@@ -161,6 +165,7 @@ export function EditorPage({
 
   const [timelineAssets, setTimelineAssets] = useState<EditorTimelineAssets | null>(null);
   const [assetsLoading, setAssetsLoading] = useState(false);
+  const [stripBroken, setStripBroken] = useState(false);
 
   const videoClips = useMemo(
     () => clips.filter((item) => item.mediaKind !== "screenshot" && !item.isProcessing),
@@ -302,6 +307,7 @@ export function EditorPage({
     let cancelled = false;
     setAssetsLoading(true);
     setTimelineAssets(null);
+    setStripBroken(false);
 
     getEditorTimelineAssets(clip.path)
       .then((assets) => {
@@ -639,6 +645,23 @@ export function EditorPage({
       const effectiveMode: TrimMode = requiresFrameAccurate ? "frame_accurate" : trimMode;
       const exportStart = keptRanges[0]?.startSecs ?? trimStart;
       const exportEnd = keptRanges[keptRanges.length - 1]?.endSecs ?? trimEnd;
+      const activeSeg =
+        segments.length > 1
+          ? segments.find((s) => s.id === selectedSegmentId && !s.removed) ?? null
+          : null;
+      const scopeStart = activeSeg ? Math.max(trimStart, activeSeg.start) : trimStart;
+      const scopeEnd = activeSeg ? Math.min(trimEnd, activeSeg.end) : trimEnd;
+      const exportCrop: CropRegion | undefined = cropEnabled
+        ? {
+            ...cropRegion,
+            strength: cropRegion.strength ?? "balanced",
+            scope: cropRegion.scope ?? "whole_clip",
+            ...(cropRegion.scope === "selected_range"
+              ? { rangeStartSecs: scopeStart, rangeEndSecs: scopeEnd }
+              : {}),
+          }
+        : undefined;
+
       const result = await trimClip({
         sourcePath: clip.path,
         startSecs: exportStart,
@@ -647,7 +670,7 @@ export function EditorPage({
         trimMode: effectiveMode,
         segments: segments.length > 1 || skippedRanges.length > 0 ? keptRanges : undefined,
         muteAudio: muteExportAudio,
-        cropRegion: cropEnabled ? cropRegion : undefined,
+        cropRegion: exportCrop,
       });
       setCacheBust(Date.now());
       onClipUpdated(result);
@@ -1173,12 +1196,14 @@ export function EditorPage({
               className="relative h-14 cursor-pointer overflow-hidden rounded-xl border border-line-strong bg-[#0d1015]"
             >
               {/* 10-frame horizontal filmstrip */}
-              {filmstripUrl ? (
+              {filmstripUrl && !stripBroken ? (
                 <img
+                  key={filmstripUrl}
                   src={filmstripUrl}
                   alt=""
                   draggable={false}
-                  className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-65"
+                  onError={() => setStripBroken(true)}
+                  className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-80"
                 />
               ) : (
                 <div
@@ -1190,8 +1215,8 @@ export function EditorPage({
                 />
               )}
 
-              {/* Dark scrim for waveform legibility */}
-              <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-black/25 to-black/35" />
+              {/* Light scrim for waveform legibility while keeping filmstrip frames clear */}
+              <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/55 via-black/15 to-black/20" />
 
               {/* 120-point normalized audio waveform overlay */}
               {waveformPeaks.length > 0 && hasAudioWaveform ? (
@@ -1329,84 +1354,160 @@ export function EditorPage({
             </div>
           </div>
 
-          {cropEnabled && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-accent/30 bg-canvas/85 px-2.5 py-1.5">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <div className="flex items-center gap-0.5 rounded-md border border-line bg-surface p-0.5">
-                  {(["crop", "spotlight"] as CropEffect[]).map((fx) => (
-                    <button
-                      key={fx}
-                      type="button"
-                      onClick={() => setCropRegion((prev) => ({ ...prev, effect: fx }))}
-                      className={cn(
-                        "rounded px-2 py-0.5 text-[10px] font-semibold transition-colors",
-                        cropRegion.effect === fx
-                          ? "bg-accent text-[#141008]"
-                          : "text-ink-muted hover:text-ink",
-                      )}
-                    >
-                      {fx === "crop"
-                        ? t("editor.cropEffectCrop")
-                        : t("editor.cropEffectSpotlight")}
-                    </button>
-                  ))}
+          {cropEnabled && (() => {
+            const activeSeg =
+              segments.length > 1
+                ? segments.find((s) => s.id === selectedSegmentId && !s.removed) ?? null
+                : null;
+            const targetStart = activeSeg ? Math.max(trimStart, activeSeg.start) : trimStart;
+            const targetEnd = activeSeg ? Math.min(trimEnd, activeSeg.end) : trimEnd;
+            const currentScope: CropScope = cropRegion.scope ?? "whole_clip";
+            const currentStrength: SpotlightStrength = cropRegion.strength ?? "balanced";
+            const isZoomScope = cropRegion.effect === "crop" && currentScope === "selected_range";
+
+            return (
+              <div className="space-y-1.5 rounded-lg border border-accent/30 bg-canvas/85 px-2.5 py-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {/* Effect toggle: Crop vs Spotlight */}
+                    <div className="flex items-center gap-0.5 rounded-md border border-line bg-surface p-0.5">
+                      {(["crop", "spotlight"] as CropEffect[]).map((fx) => (
+                        <button
+                          key={fx}
+                          type="button"
+                          onClick={() => setCropRegion((prev) => ({ ...prev, effect: fx }))}
+                          className={cn(
+                            "rounded px-2 py-0.5 text-[10px] font-semibold transition-colors",
+                            cropRegion.effect === fx
+                              ? "bg-accent text-[#141008]"
+                              : "text-ink-muted hover:text-ink",
+                          )}
+                        >
+                          {fx === "crop"
+                            ? t("editor.cropEffectCrop")
+                            : t("editor.cropEffectSpotlight")}
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Scope toggle: Whole Clip vs Selected Range */}
+                    <div className="flex items-center gap-0.5 rounded-md border border-line bg-surface p-0.5">
+                      {(["whole_clip", "selected_range"] as CropScope[]).map((sc) => (
+                        <button
+                          key={sc}
+                          type="button"
+                          onClick={() => setCropRegion((prev) => ({ ...prev, scope: sc }))}
+                          className={cn(
+                            "rounded px-2 py-0.5 text-[10px] font-medium transition-colors",
+                            currentScope === sc
+                              ? "bg-interactive text-accent-bright"
+                              : "text-ink-muted hover:text-ink",
+                          )}
+                        >
+                          {sc === "whole_clip"
+                            ? t("editor.scopeWholeClip")
+                            : t("editor.scopeSelectedRange")}
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Spotlight strength presets: Soft / Balanced / Strong */}
+                    {cropRegion.effect === "spotlight" && (
+                      <div className="flex items-center gap-0.5 rounded-md border border-line bg-surface p-0.5">
+                        {(["soft", "balanced", "strong"] as SpotlightStrength[]).map((st) => (
+                          <button
+                            key={st}
+                            type="button"
+                            onClick={() => setCropRegion((prev) => ({ ...prev, strength: st }))}
+                            className={cn(
+                              "rounded px-2 py-0.5 text-[10px] font-medium transition-colors",
+                              currentStrength === st
+                                ? "bg-interactive text-accent-bright"
+                                : "text-ink-muted hover:text-ink",
+                            )}
+                          >
+                            {st === "soft"
+                              ? t("editor.spotlightSoft")
+                              : st === "strong"
+                                ? t("editor.spotlightStrong")
+                                : t("editor.spotlightBalanced")}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Aspect ratio presets */}
+                    <div className="flex items-center gap-0.5 rounded-md border border-line bg-surface p-0.5">
+                      {CROP_RATIOS.map((opt) => {
+                        const active = cropAspect === opt.ratio;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => {
+                              setCropAspect(opt.ratio);
+                              if (opt.ratio) {
+                                const sw = videoNaturalSize.w || clip.width || 1920;
+                                const sh = videoNaturalSize.h || clip.height || 1080;
+                                const normRatio = opt.ratio * (sh / sw);
+                                let w = 0.72;
+                                let h = w / normRatio;
+                                if (h > 0.8) {
+                                  h = 0.8;
+                                  w = h * normRatio;
+                                }
+                                setCropRegion((prev) => ({
+                                  ...prev,
+                                  x: (1 - w) / 2,
+                                  y: (1 - h) / 2,
+                                  width: w,
+                                  height: h,
+                                }));
+                              }
+                            }}
+                            className={cn(
+                              "rounded px-2 py-0.5 font-mono text-[10px] font-medium transition-colors",
+                              active
+                                ? "bg-interactive text-accent-bright"
+                                : "text-ink-muted hover:text-ink",
+                            )}
+                          >
+                            {opt.id === "free" ? t("editor.cropFree") : opt.id}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCropAspect(null);
+                      setCropRegion({
+                        ...DEFAULT_CROP_REGION,
+                        effect: cropRegion.effect,
+                        strength: currentStrength,
+                        scope: currentScope,
+                      });
+                    }}
+                    className="inline-flex h-6 items-center gap-1 rounded border border-line-strong bg-elevated px-2 text-[10px] font-medium text-ink hover:bg-interactive"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    {t("common.reset")}
+                  </button>
                 </div>
 
-                <div className="flex items-center gap-0.5 rounded-md border border-line bg-surface p-0.5">
-                  {CROP_RATIOS.map((opt) => {
-                    const active = cropAspect === opt.ratio;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => {
-                          setCropAspect(opt.ratio);
-                          if (opt.ratio) {
-                            const sw = videoNaturalSize.w || clip.width || 1920;
-                            const sh = videoNaturalSize.h || clip.height || 1080;
-                            const normRatio = opt.ratio * (sh / sw);
-                            let w = 0.72;
-                            let h = w / normRatio;
-                            if (h > 0.8) {
-                              h = 0.8;
-                              w = h * normRatio;
-                            }
-                            setCropRegion((prev) => ({
-                              ...prev,
-                              x: (1 - w) / 2,
-                              y: (1 - h) / 2,
-                              width: w,
-                              height: h,
-                            }));
-                          }
-                        }}
-                        className={cn(
-                          "rounded px-2 py-0.5 font-mono text-[10px] font-medium transition-colors",
-                          active
-                            ? "bg-interactive text-accent-bright"
-                            : "text-ink-muted hover:text-ink",
-                        )}
-                      >
-                        {opt.id === "free" ? t("editor.cropFree") : opt.id}
-                      </button>
-                    );
-                  })}
-                </div>
+                {currentScope === "selected_range" && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line/70 pt-1 text-[10px] text-ink-muted">
+                    <span className="font-mono tabular-nums text-accent-bright">
+                      {formatTimePrecise(targetStart)} – {formatTimePrecise(targetEnd)}
+                    </span>
+                    {isZoomScope && <span>{t("editor.focusZoomHint")}</span>}
+                  </div>
+                )}
               </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setCropAspect(null);
-                  setCropRegion({ ...DEFAULT_CROP_REGION, effect: cropRegion.effect });
-                }}
-                className="inline-flex h-6 items-center gap-1 rounded border border-line-strong bg-elevated px-2 text-[10px] font-medium text-ink hover:bg-interactive"
-              >
-                <RotateCcw className="h-3 w-3" />
-                {t("common.reset")}
-              </button>
-            </div>
-          )}
+            );
+          })()}
 
           {autoModeWarning && (
             <div className="flex items-center gap-2 rounded-lg border border-accent/40 bg-accent-soft px-3 py-1.5 text-[11px] text-[#ffd98a]">

@@ -303,5 +303,11 @@
   "editor.cropping": "جارٍ القص…",
   "editor.screenshotSavedOverwrite": "تم القص دون فقدان وحُفظ فوق {name}.",
   "editor.screenshotSavedNew": "تم حفظ اللقطة المقصوصة: {name}",
-  "editor.otherScreenshots": "لقطات أخرى"
+  "editor.otherScreenshots": "لقطات أخرى",
+  "editor.scopeWholeClip": "المقطع كاملًا",
+  "editor.scopeSelectedRange": "النطاق المحدد",
+  "editor.spotlightSoft": "ناعم",
+  "editor.spotlightBalanced": "متوازن",
+  "editor.spotlightStrong": "قوي",
+  "editor.focusZoomHint": "يتم التكبير على النطاق المحدد داخل الإطار الأصلي."
 }

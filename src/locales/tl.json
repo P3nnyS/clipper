@@ -303,5 +303,11 @@
   "editor.cropping": "Kino-crop…",
   "editor.screenshotSavedOverwrite": "Na-crop nang lossless at na-save sa {name}.",
   "editor.screenshotSavedNew": "Na-save ang na-crop na screenshot: {name}",
-  "editor.otherScreenshots": "Ibang Screenshots"
+  "editor.otherScreenshots": "Ibang Screenshots",
+  "editor.scopeWholeClip": "Buong Clip",
+  "editor.scopeSelectedRange": "Napiling Saklaw",
+  "editor.spotlightSoft": "Banayad",
+  "editor.spotlightBalanced": "Balanse",
+  "editor.spotlightStrong": "Malakas",
+  "editor.focusZoomHint": "Nag-zoom ang napiling saklaw sa loob ng orihinal na frame."
 }

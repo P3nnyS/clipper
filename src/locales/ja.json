@@ -303,5 +303,11 @@
   "editor.cropping": "切り抜き中…",
   "editor.screenshotSavedOverwrite": "ロスレスで切り抜き、{name} に上書き保存しました。",
   "editor.screenshotSavedNew": "切り抜いたスクリーンショットを保存しました: {name}",
-  "editor.otherScreenshots": "他のスクリーンショット"
+  "editor.otherScreenshots": "他のスクリーンショット",
+  "editor.scopeWholeClip": "クリップ全体",
+  "editor.scopeSelectedRange": "選択範囲",
+  "editor.spotlightSoft": "弱",
+  "editor.spotlightBalanced": "標準",
+  "editor.spotlightStrong": "強",
+  "editor.focusZoomHint": "選択範囲は元のフレーム内でズーム表示されます。"
 }

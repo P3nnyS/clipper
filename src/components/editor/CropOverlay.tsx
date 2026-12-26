@@ -228,6 +228,22 @@ export function CropOverlay({
     ? Math.max(minPixels, clampEven(region.height * maxEvenH, maxEvenH))
     : Math.max(Math.min(minPixels, srcH), Math.min(srcH, Math.round(region.height * srcH)));
 
+  const isSpotlight = region.effect === "spotlight";
+  const backdropStyle = isSpotlight
+    ? region.strength === "soft"
+      ? { backdropFilter: "blur(4px) brightness(0.84) saturate(0.88)", backgroundColor: "rgba(0,0,0,0.08)" }
+      : region.strength === "strong"
+        ? { backdropFilter: "blur(12px) brightness(0.45) saturate(0.48)", backgroundColor: "rgba(0,0,0,0.28)" }
+        : { backdropFilter: "blur(8px) brightness(0.66) saturate(0.68)", backgroundColor: "rgba(0,0,0,0.16)" }
+    : null;
+
+  const topPct = region.y * 100;
+  const leftPct = region.x * 100;
+  const widthPct = region.width * 100;
+  const heightPct = region.height * 100;
+  const bottomStartPct = topPct + heightPct;
+  const rightStartPct = leftPct + widthPct;
+
   return (
     <div
       ref={boxRef}
@@ -239,17 +255,39 @@ export function CropOverlay({
       }}
       className="pointer-events-none absolute overflow-hidden"
     >
+      {/* Live CSS backdrop-filter preview matching Soft / Balanced / Strong Spotlight presets */}
+      {backdropStyle && (
+        <>
+          <div
+            style={{ top: 0, left: 0, right: 0, height: `${topPct}%`, ...backdropStyle }}
+            className="pointer-events-none absolute"
+          />
+          <div
+            style={{ top: `${bottomStartPct}%`, left: 0, right: 0, bottom: 0, ...backdropStyle }}
+            className="pointer-events-none absolute"
+          />
+          <div
+            style={{ top: `${topPct}%`, left: 0, width: `${leftPct}%`, height: `${heightPct}%`, ...backdropStyle }}
+            className="pointer-events-none absolute"
+          />
+          <div
+            style={{ top: `${topPct}%`, left: `${rightStartPct}%`, right: 0, height: `${heightPct}%`, ...backdropStyle }}
+            className="pointer-events-none absolute"
+          />
+        </>
+      )}
+
       <div
         onPointerDown={(e) => startDrag("move", e)}
         onPointerMove={onMove}
         onPointerUp={endDrag}
         onPointerCancel={endDrag}
         style={{
-          left: `${region.x * 100}%`,
-          top: `${region.y * 100}%`,
-          width: `${region.width * 100}%`,
-          height: `${region.height * 100}%`,
-          boxShadow: "0 0 0 9999px rgba(0, 0, 0, 0.62)",
+          left: `${leftPct}%`,
+          top: `${topPct}%`,
+          width: `${widthPct}%`,
+          height: `${heightPct}%`,
+          boxShadow: isSpotlight ? undefined : "0 0 0 9999px rgba(0, 0, 0, 0.62)",
         }}
         className="pointer-events-auto absolute cursor-move border-2 border-accent"
       >

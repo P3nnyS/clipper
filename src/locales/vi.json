@@ -303,5 +303,11 @@
   "editor.cropping": "Đang cắt…",
   "editor.screenshotSavedOverwrite": "Đã cắt không mất chất lượng và ghi đè {name}.",
   "editor.screenshotSavedNew": "Đã lưu ảnh chụp đã cắt: {name}",
-  "editor.otherScreenshots": "Ảnh chụp khác"
+  "editor.otherScreenshots": "Ảnh chụp khác",
+  "editor.scopeWholeClip": "Toàn bộ clip",
+  "editor.scopeSelectedRange": "Đoạn đã chọn",
+  "editor.spotlightSoft": "Nhẹ",
+  "editor.spotlightBalanced": "Cân bằng",
+  "editor.spotlightStrong": "Mạnh",
+  "editor.focusZoomHint": "Đoạn đã chọn sẽ phóng to trong khung hình gốc."
 }

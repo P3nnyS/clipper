@@ -303,5 +303,11 @@
   "editor.cropping": "กำลังครอบตัด…",
   "editor.screenshotSavedOverwrite": "ครอบตัดแบบไม่สูญเสียและบันทึกทับ {name} แล้ว",
   "editor.screenshotSavedNew": "บันทึกภาพที่ครอบตัดแล้ว: {name}",
-  "editor.otherScreenshots": "ภาพหน้าจออื่น"
+  "editor.otherScreenshots": "ภาพหน้าจออื่น",
+  "editor.scopeWholeClip": "ทั้งคลิป",
+  "editor.scopeSelectedRange": "ช่วงที่เลือก",
+  "editor.spotlightSoft": "อ่อน",
+  "editor.spotlightBalanced": "สมดุล",
+  "editor.spotlightStrong": "เข้ม",
+  "editor.focusZoomHint": "ช่วงที่เลือกจะซูมภายในเฟรมต้นฉบับ"
 }

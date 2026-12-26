@@ -303,5 +303,11 @@
   "editor.cropping": "Recortando…",
   "editor.screenshotSavedOverwrite": "Recortada sin pérdida y guardada sobre {name}.",
   "editor.screenshotSavedNew": "Captura recortada guardada: {name}",
-  "editor.otherScreenshots": "Otras capturas"
+  "editor.otherScreenshots": "Otras capturas",
+  "editor.scopeWholeClip": "Todo el clip",
+  "editor.scopeSelectedRange": "Rango seleccionado",
+  "editor.spotlightSoft": "Suave",
+  "editor.spotlightBalanced": "Equilibrado",
+  "editor.spotlightStrong": "Fuerte",
+  "editor.focusZoomHint": "El rango seleccionado hace zoom dentro del encuadre original."
 }

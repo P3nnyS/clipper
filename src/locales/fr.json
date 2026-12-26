@@ -303,5 +303,11 @@
   "editor.cropping": "Recadrage…",
   "editor.screenshotSavedOverwrite": "Recadrée sans perte et enregistrée sur {name}.",
   "editor.screenshotSavedNew": "Capture recadrée enregistrée : {name}",
-  "editor.otherScreenshots": "Autres captures"
+  "editor.otherScreenshots": "Autres captures",
+  "editor.scopeWholeClip": "Clip entier",
+  "editor.scopeSelectedRange": "Plage sélectionnée",
+  "editor.spotlightSoft": "Doux",
+  "editor.spotlightBalanced": "Équilibré",
+  "editor.spotlightStrong": "Fort",
+  "editor.focusZoomHint": "La plage sélectionnée zoome dans le cadre d’origine."
 }

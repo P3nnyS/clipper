@@ -303,5 +303,11 @@
   "editor.cropping": "Przycinanie…",
   "editor.screenshotSavedOverwrite": "Przycięto bezstratnie i zapisano na {name}.",
   "editor.screenshotSavedNew": "Zapisano przycięty zrzut: {name}",
-  "editor.otherScreenshots": "Inne zrzuty"
+  "editor.otherScreenshots": "Inne zrzuty",
+  "editor.scopeWholeClip": "Cały klip",
+  "editor.scopeSelectedRange": "Wybrany zakres",
+  "editor.spotlightSoft": "Delikatny",
+  "editor.spotlightBalanced": "Zbalansowany",
+  "editor.spotlightStrong": "Mocny",
+  "editor.focusZoomHint": "Wybrany zakres przybliża się wewnątrz oryginalnego kadru."
 }

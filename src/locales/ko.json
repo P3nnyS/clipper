@@ -303,5 +303,11 @@
   "editor.cropping": "자르는 중…",
   "editor.screenshotSavedOverwrite": "무손실로 잘라 {name}에 덮어썼습니다.",
   "editor.screenshotSavedNew": "자른 스크린샷 저장됨: {name}",
-  "editor.otherScreenshots": "다른 스크린샷"
+  "editor.otherScreenshots": "다른 스크린샷",
+  "editor.scopeWholeClip": "전체 클립",
+  "editor.scopeSelectedRange": "선택 구간",
+  "editor.spotlightSoft": "부드럽게",
+  "editor.spotlightBalanced": "균형",
+  "editor.spotlightStrong": "강하게",
+  "editor.focusZoomHint": "선택 구간이 원본 프레임 안에서 확대됩니다."
 }

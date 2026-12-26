@@ -69,6 +69,34 @@ pub enum CropEffect {
     Spotlight,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpotlightStrength {
+    Soft,
+    #[default]
+    Balanced,
+    Strong,
+}
+
+impl SpotlightStrength {
+    /// Returns `(gblur_sigma, eq_brightness, eq_saturation)` for downscale blur background.
+    pub fn filter_params(self) -> (f64, f64, f64) {
+        match self {
+            Self::Soft => (5.0, -0.12, 0.85),
+            Self::Balanced => (9.0, -0.24, 0.65),
+            Self::Strong => (15.0, -0.40, 0.45),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CropScope {
+    #[default]
+    WholeClip,
+    SelectedRange,
+}
+
 /// Normalized (`0.0..=1.0`) crop/focus region mapped against the actual rendered video frame.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -79,6 +107,77 @@ pub struct CropRegion {
     pub height: f64,
     #[serde(default)]
     pub effect: CropEffect,
+    #[serde(default)]
+    pub strength: SpotlightStrength,
+    #[serde(default)]
+    pub scope: CropScope,
+    #[serde(default)]
+    pub range_start_secs: Option<f64>,
+    #[serde(default)]
+    pub range_end_secs: Option<f64>,
+}
+
+impl Default for CropRegion {
+    fn default() -> Self {
+        Self {
+            x: 0.15,
+            y: 0.15,
+            width: 0.7,
+            height: 0.7,
+            effect: CropEffect::Crop,
+            strength: SpotlightStrength::Balanced,
+            scope: CropScope::WholeClip,
+            range_start_secs: None,
+            range_end_secs: None,
+        }
+    }
+}
+
+/// Maps a requested source-timeline range `[req_start, req_end]` onto the post-concat output
+/// timeline defined by `kept_segments` (accounting for trimmed head and middle `Cut Out` holes).
+pub fn map_source_range_to_output_timeline(
+    kept_segments: &[TimeRange],
+    req_start: f64,
+    req_end: f64,
+) -> Vec<TimeRange> {
+    if !req_start.is_finite() || !req_end.is_finite() || req_end <= req_start {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut cursor = 0.0f64;
+
+    for seg in kept_segments {
+        let seg_len = (seg.end_secs - seg.start_secs).max(0.0);
+        let os = req_start.max(seg.start_secs);
+        let oe = req_end.min(seg.end_secs);
+        if oe - os >= 0.02 {
+            let mapped_start = cursor + (os - seg.start_secs);
+            let mapped_end = cursor + (oe - seg.start_secs);
+            if let Some(last) = out.last_mut() {
+                let last_ref: &mut TimeRange = last;
+                if (last_ref.end_secs - mapped_start).abs() < 0.02 {
+                    last_ref.end_secs = mapped_end;
+                    cursor += seg_len;
+                    continue;
+                }
+            }
+            out.push(TimeRange {
+                start_secs: mapped_start,
+                end_secs: mapped_end,
+            });
+        }
+        cursor += seg_len;
+    }
+
+    out
+}
+
+fn format_enable_between_expr(ranges: &[TimeRange]) -> String {
+    ranges
+        .iter()
+        .map(|r| format!("between(t,{:.3},{:.3})", r.start_secs, r.end_secs))
+        .collect::<Vec<_>>()
+        .join("+")
 }
 
 /// Resolves normalized `0..1` coordinates against `(src_w, src_h)` into even pixel integers
@@ -126,7 +225,80 @@ pub fn resolve_even_crop_pixels(
     Ok((x, y, w, h))
 }
 
-/// Builds a `filter_complex` chain applying either hard `crop` or `Spotlight` focus blur/dim.
+/// Builds a `filter_complex` chain applying hard `Crop`, `Focus Zoom` (`Crop` + `SelectedRange`),
+/// or fast downscale-`gblur` `Spotlight` (with optional `SelectedRange` smooth fade + `enable`).
+/// `output_ranges` contains the post-concat output timeline intervals when `scope == SelectedRange`.
+pub fn build_crop_filter_chain_with_ranges(
+    input_label: &str,
+    output_label: &str,
+    region: CropRegion,
+    src_w: u32,
+    src_h: u32,
+    output_ranges: Option<&[TimeRange]>,
+) -> Result<String, String> {
+    let (x, y, w, h) = resolve_even_crop_pixels(region, src_w, src_h)?;
+    let scoped_ranges = match (region.scope, output_ranges) {
+        (CropScope::SelectedRange, Some(list)) if !list.is_empty() => Some(list),
+        _ => None,
+    };
+
+    Ok(match region.effect {
+        CropEffect::Crop => {
+            if let Some(ranges) = scoped_ranges {
+                // Focus Zoom: keep original frame resolution and zoom only during selected ranges.
+                let enable = format_enable_between_expr(ranges);
+                format!(
+                    "[{input_label}]split=2[fz_base][fz_src];\
+                     [fz_src]crop={w}:{h}:{x}:{y},scale={src_w}:{src_h}:force_original_aspect_ratio=decrease:flags=bilinear,pad={src_w}:{src_h}:(ow-iw)/2:(oh-ih)/2:color=#0a0c10[fz_zoom];\
+                     [fz_base][fz_zoom]overlay=0:0:enable='{enable}',setsar=1[{output_label}]"
+                )
+            } else {
+                format!("[{input_label}]crop={w}:{h}:{x}:{y},setsar=1[{output_label}]")
+            }
+        }
+        CropEffect::Spotlight => {
+            // Downscale -> Gaussian blur -> upscale gives clean bokeh and ~2x faster processing
+            // than full-resolution boxblur.
+            let bw = ((src_w / 4) & !1).max(16);
+            let bh = ((src_h / 4) & !1).max(16);
+            let (sigma, brightness, saturation) = region.strength.filter_params();
+
+            if let Some(ranges) = scoped_ranges {
+                let enable = format_enable_between_expr(ranges);
+                let fade_chain = if ranges.len() == 1
+                    && (ranges[0].end_secs - ranges[0].start_secs) >= 0.5
+                {
+                    let st_in = ranges[0].start_secs;
+                    let st_out = (ranges[0].end_secs - 0.20).max(st_in + 0.05);
+                    format!(
+                        "[sp_full]format=yuva420p,fade=t=in:st={st_in:.3}:d=0.20:alpha=1,fade=t=out:st={st_out:.3}:d=0.20:alpha=1[sp_fx];\
+                         [sp_raw][sp_fx]overlay=0:0:enable='{enable}',setsar=1[{output_label}]"
+                    )
+                } else {
+                    format!(
+                        "[sp_raw][sp_full]overlay=0:0:enable='{enable}',setsar=1[{output_label}]"
+                    )
+                };
+                format!(
+                    "[{input_label}]split=3[sp_raw][sp_bg][sp_fg];\
+                     [sp_bg]scale={bw}:{bh}:flags=bilinear,gblur=sigma={sigma:.1},scale={src_w}:{src_h}:flags=bilinear,eq=brightness={brightness:.2}:saturation={saturation:.2}[sp_dim];\
+                     [sp_fg]crop={w}:{h}:{x}:{y}[sp_hi];\
+                     [sp_dim][sp_hi]overlay={x}:{y}[sp_full];\
+                     {fade_chain}"
+                )
+            } else {
+                format!(
+                    "[{input_label}]split=2[sp_bg][sp_fg];\
+                     [sp_bg]scale={bw}:{bh}:flags=bilinear,gblur=sigma={sigma:.1},scale={src_w}:{src_h}:flags=bilinear,eq=brightness={brightness:.2}:saturation={saturation:.2}[sp_dim];\
+                     [sp_fg]crop={w}:{h}:{x}:{y}[sp_hi];\
+                     [sp_dim][sp_hi]overlay={x}:{y},setsar=1[{output_label}]"
+                )
+            }
+        }
+    })
+}
+
+#[cfg(test)]
 pub fn build_crop_filter_chain(
     input_label: &str,
     output_label: &str,
@@ -134,19 +306,7 @@ pub fn build_crop_filter_chain(
     src_w: u32,
     src_h: u32,
 ) -> Result<String, String> {
-    let (x, y, w, h) = resolve_even_crop_pixels(region, src_w, src_h)?;
-    Ok(match region.effect {
-        CropEffect::Crop => format!("[{input_label}]crop={w}:{h}:{x}:{y},setsar=1[{output_label}]"),
-        CropEffect::Spotlight => {
-            let radius = (src_w.min(src_h) / 16).clamp(2, 10);
-            format!(
-                "[{input_label}]split=2[sp_bg][sp_fg];\
-                 [sp_bg]boxblur={radius}:2,eq=brightness=-0.28:saturation=0.55[sp_dim];\
-                 [sp_fg]crop={w}:{h}:{x}:{y}[sp_hi];\
-                 [sp_dim][sp_hi]overlay={x}:{y},setsar=1[{output_label}]"
-            )
-        }
-    })
+    build_crop_filter_chain_with_ranges(input_label, output_label, region, src_w, src_h, None)
 }
 
 /// Builds FFmpeg CLI arguments for either fast lossless (`-c copy`) or frame-accurate
@@ -203,7 +363,27 @@ pub fn build_trim_ffmpeg_args(
             args.extend(["-ss", &start_str, "-t", &duration_str].into_iter().map(str::to_string));
 
             if let (Some(region), Some((sw, sh))) = (crop_region, resolution) {
-                if let Ok(chain) = build_crop_filter_chain("0:v", "vout", region, sw, sh) {
+                let mapped = if matches!(region.scope, CropScope::SelectedRange) {
+                    if let (Some(rs), Some(re)) = (region.range_start_secs, region.range_end_secs) {
+                        let single = [TimeRange {
+                            start_secs,
+                            end_secs,
+                        }];
+                        Some(map_source_range_to_output_timeline(&single, rs, re))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                if let Ok(chain) = build_crop_filter_chain_with_ranges(
+                    "0:v",
+                    "vout",
+                    region,
+                    sw,
+                    sh,
+                    mapped.as_deref(),
+                ) {
                     args.push("-filter_complex".to_string());
                     args.push(chain);
                     args.extend(["-map", "[vout]"].into_iter().map(str::to_string));
@@ -213,10 +393,9 @@ pub fn build_trim_ffmpeg_args(
                 }
             }
 
-            args.extend(crate::encoder::build_encoder_args(
+            args.extend(crate::encoder::build_export_encoder_args(
                 encoder_kind,
                 fps.max(1),
-                1,
                 profile,
                 resolution,
             ));
@@ -259,7 +438,17 @@ pub fn build_multi_segment_trim_ffmpeg_args(
     let include_audio = has_audio && !mute_audio;
     let crop_chain = match (crop_region, resolution) {
         (Some(region), Some((sw, sh))) => {
-            build_crop_filter_chain("vraw", "vout", region, sw, sh).ok()
+            let mapped = if matches!(region.scope, CropScope::SelectedRange) {
+                if let (Some(rs), Some(re)) = (region.range_start_secs, region.range_end_secs) {
+                    Some(map_source_range_to_output_timeline(segments, rs, re))
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            build_crop_filter_chain_with_ranges("vraw", "vout", region, sw, sh, mapped.as_deref())
+                .ok()
         }
         _ => None,
     };
@@ -316,10 +505,9 @@ pub fn build_multi_segment_trim_ffmpeg_args(
         args.extend(["-map", "[aout]"].into_iter().map(str::to_string));
     }
 
-    args.extend(crate::encoder::build_encoder_args(
+    args.extend(crate::encoder::build_export_encoder_args(
         encoder_kind,
         fps.max(1),
-        1,
         profile,
         resolution,
     ));
@@ -1870,6 +2058,7 @@ mod tests {
             width: 0.501,
             height: 0.505,
             effect: CropEffect::Crop,
+            ..Default::default()
         };
         let (x, y, w, h) = resolve_even_crop_pixels(crop, 1920, 1080).unwrap();
         assert_eq!((x % 2, y % 2, w % 2, h % 2), (0, 0, 0, 0));
@@ -1878,7 +2067,7 @@ mod tests {
 
         // Rejects too-small crops.
         assert!(resolve_even_crop_pixels(
-            CropRegion { x: 0.1, y: 0.1, width: 0.002, height: 0.002, effect: CropEffect::Crop },
+            CropRegion { x: 0.1, y: 0.1, width: 0.002, height: 0.002, ..Default::default() },
             1920,
             1080
         )
@@ -1886,7 +2075,7 @@ mod tests {
 
         // Clamps overflow coordinates cleanly.
         let (cx, cy, cw, ch) = resolve_even_crop_pixels(
-            CropRegion { x: 0.8, y: 0.8, width: 0.9, height: 0.9, effect: CropEffect::Crop },
+            CropRegion { x: 0.8, y: 0.8, width: 0.9, height: 0.9, ..Default::default() },
             1920,
             1080,
         )
@@ -1912,6 +2101,21 @@ mod tests {
         let fc_idx = single_crop.iter().position(|a| a == "-filter_complex").unwrap();
         assert!(single_crop[fc_idx + 1].contains(&format!("[0:v]crop={w}:{h}:{x}:{y},setsar=1[vout]")));
         assert!(single_crop.windows(2).any(|w| w == ["-c:v", "h264_nvenc"]));
+        assert!(single_crop.windows(2).any(|w| w == ["-b:v", "0"]));
+
+        // Verify downscale gblur Spotlight presets: Soft / Balanced / Strong.
+        for (strength, expected_sigma, expected_br) in [
+            (SpotlightStrength::Soft, "sigma=5.0", "brightness=-0.12"),
+            (SpotlightStrength::Balanced, "sigma=9.0", "brightness=-0.24"),
+            (SpotlightStrength::Strong, "sigma=15.0", "brightness=-0.40"),
+        ] {
+            let spot = CropRegion { effect: CropEffect::Spotlight, strength, ..crop };
+            let chain = build_crop_filter_chain("vraw", "vout", spot, 1920, 1080).unwrap();
+            assert!(chain.contains("scale=480:270:flags=bilinear,gblur="));
+            assert!(chain.contains(expected_sigma));
+            assert!(chain.contains(expected_br));
+            assert!(!chain.contains("boxblur="));
+        }
 
         let spotlight = CropRegion { effect: CropEffect::Spotlight, ..crop };
         let segs = vec![
@@ -1934,9 +2138,83 @@ mod tests {
         let mfc = &multi_spot[mfc_idx + 1];
         assert!(mfc.contains("concat=n=2:v=1:a=0[vraw]"));
         assert!(mfc.contains("[vraw]split=2[sp_bg][sp_fg]"));
-        assert!(mfc.contains("boxblur="));
+        assert!(mfc.contains("gblur=sigma=9.0"));
         assert!(mfc.contains("overlay="));
         assert!(multi_spot.iter().any(|a| a == "-an"));
+    }
+
+    #[test]
+    fn maps_selected_range_across_cutout_segments_for_spotlight_and_focus_zoom() {
+        // Kept: [1.0..4.0] (out 0.0..3.0), cut out [4.0..7.0], kept: [7.0..12.0] (out 3.0..8.0)
+        let kept = vec![
+            TimeRange { start_secs: 1.0, end_secs: 4.0 },
+            TimeRange { start_secs: 7.0, end_secs: 12.0 },
+        ];
+
+        // Range fully inside second kept segment shifts cleanly past the 3s hole.
+        let second = map_source_range_to_output_timeline(&kept, 8.0, 10.5);
+        assert_eq!(second.len(), 1);
+        assert!((second[0].start_secs - 4.0).abs() < 1e-6);
+        assert!((second[0].end_secs - 6.5).abs() < 1e-6);
+
+        // Range spanning across the cut-out hole becomes ONE contiguous output range [2.0..5.0].
+        let spanning = map_source_range_to_output_timeline(&kept, 3.0, 9.0);
+        assert_eq!(spanning.len(), 1);
+        assert!((spanning[0].start_secs - 2.0).abs() < 1e-6);
+        assert!((spanning[0].end_secs - 5.0).abs() < 1e-6);
+
+        // Spotlight Selected Range includes enable='between(t,...)' and smooth alpha fade.
+        let spot_range = CropRegion {
+            x: 0.25,
+            y: 0.25,
+            width: 0.5,
+            height: 0.5,
+            effect: CropEffect::Spotlight,
+            strength: SpotlightStrength::Soft,
+            scope: CropScope::SelectedRange,
+            range_start_secs: Some(8.0),
+            range_end_secs: Some(10.5),
+        };
+        let src = Path::new("C:/Clips/Game.mp4");
+        let dst = Path::new("C:/Clips/Game_spot.mp4");
+        let args_spot = build_multi_segment_trim_ffmpeg_args(
+            src,
+            dst,
+            &kept,
+            true,
+            false,
+            EncoderKind::Nvenc,
+            60,
+            QualityProfile::High,
+            Some((1920, 1080)),
+            Some(spot_range),
+        );
+        let sfc_idx = args_spot.iter().position(|a| a == "-filter_complex").unwrap();
+        let sfc = &args_spot[sfc_idx + 1];
+        assert!(sfc.contains("overlay=0:0:enable='between(t,4.000,6.500)'"));
+        assert!(sfc.contains("fade=t=in:st=4.000:d=0.20:alpha=1"));
+        assert!(sfc.contains("fade=t=out:st=6.300:d=0.20:alpha=1"));
+
+        // Focus Zoom (Crop + SelectedRange) keeps original resolution with zoom overlay enable.
+        let zoom_range = CropRegion {
+            effect: CropEffect::Crop,
+            scope: CropScope::SelectedRange,
+            range_start_secs: Some(8.0),
+            range_end_secs: Some(10.5),
+            ..spot_range
+        };
+        let zchain = build_crop_filter_chain_with_ranges(
+            "vraw",
+            "vout",
+            zoom_range,
+            1920,
+            1080,
+            Some(&second),
+        )
+        .unwrap();
+        assert!(zchain.contains("scale=1920:1080:force_original_aspect_ratio=decrease:flags=bilinear"));
+        assert!(zchain.contains("pad=1920:1080:(ow-iw)/2:(oh-ih)/2"));
+        assert!(zchain.contains("overlay=0:0:enable='between(t,4.000,6.500)'"));
     }
 
     #[test]

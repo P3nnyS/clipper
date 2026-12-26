@@ -303,5 +303,11 @@
   "editor.cropping": "Обрезка…",
   "editor.screenshotSavedOverwrite": "Обрезано без потерь и сохранено поверх {name}.",
   "editor.screenshotSavedNew": "Обрезанный скриншот сохранён: {name}",
-  "editor.otherScreenshots": "Другие скриншоты"
+  "editor.otherScreenshots": "Другие скриншоты",
+  "editor.scopeWholeClip": "Весь клип",
+  "editor.scopeSelectedRange": "Выбранный диапазон",
+  "editor.spotlightSoft": "Мягкий",
+  "editor.spotlightBalanced": "Сбалансированный",
+  "editor.spotlightStrong": "Сильный",
+  "editor.focusZoomHint": "Выбранный диапазон приближается внутри исходного кадра."
 }

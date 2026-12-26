@@ -27,6 +27,8 @@ export type MediaKind = "video" | "screenshot";
 export type TrimMode = "lossless_copy" | "frame_accurate";
 
 export type CropEffect = "crop" | "spotlight";
+export type SpotlightStrength = "soft" | "balanced" | "strong";
+export type CropScope = "whole_clip" | "selected_range";
 
 export interface CropRegion {
   x: number;
@@ -34,6 +36,10 @@ export interface CropRegion {
   width: number;
   height: number;
   effect: CropEffect;
+  strength?: SpotlightStrength;
+  scope?: CropScope;
+  rangeStartSecs?: number;
+  rangeEndSecs?: number;
 }
 
 export interface TimeRange {
