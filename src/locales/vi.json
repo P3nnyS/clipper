@@ -381,5 +381,6 @@
   "recordings.emptyDesc": "Bắt đầu quay thủ công từ thanh bên hoặc Capture Studio.",
   "recordings.searchPlaceholder": "Tìm bản quay…",
   "settings.recordingsSubfolder": "Thư mục con bản quay",
-  "settings.exportsSubfolder": "Thư mục con xuất"
+  "settings.exportsSubfolder": "Thư mục con xuất",
+  "settings.fpsNonDivisorHint": "Với {hz} Hz, các tùy chọn mượt nhất là: {options} FPS."
 }

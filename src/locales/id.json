@@ -381,5 +381,6 @@
   "recordings.emptyDesc": "Mulai rekaman manual dari bilah samping atau Capture Studio.",
   "recordings.searchPlaceholder": "Cari rekaman…",
   "settings.recordingsSubfolder": "Subfolder Rekaman",
-  "settings.exportsSubfolder": "Subfolder Ekspor"
+  "settings.exportsSubfolder": "Subfolder Ekspor",
+  "settings.fpsNonDivisorHint": "Untuk {hz} Hz, opsi paling mulus adalah: {options} FPS."
 }

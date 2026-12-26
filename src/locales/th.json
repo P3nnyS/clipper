@@ -381,5 +381,6 @@
   "recordings.emptyDesc": "เริ่มบันทึกด้วยตนเองได้จากแถบด้านข้างหรือ Capture Studio",
   "recordings.searchPlaceholder": "ค้นหาการบันทึก…",
   "settings.recordingsSubfolder": "โฟลเดอร์ย่อยการบันทึก",
-  "settings.exportsSubfolder": "โฟลเดอร์ย่อยส่งออก"
+  "settings.exportsSubfolder": "โฟลเดอร์ย่อยส่งออก",
+  "settings.fpsNonDivisorHint": "สำหรับ {hz} Hz ตัวเลือกที่ลื่นไหลที่สุดคือ: {options} FPS"
 }

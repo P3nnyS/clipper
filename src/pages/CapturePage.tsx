@@ -45,7 +45,7 @@ interface CapturePageProps {
 }
 
 const BUFFER_PRESETS = [15, 30, 60, 120];
-const FPS_OPTIONS = [30, 60, 120];
+const FPS_OPTIONS = [30, 60, 90, 120];
 
 export function CapturePage({
   snapshot,

@@ -381,5 +381,6 @@
   "recordings.emptyDesc": "Starte eine manuelle Aufnahme in der Seitenleiste oder im Capture Studio.",
   "recordings.searchPlaceholder": "Aufnahmen suchen…",
   "settings.recordingsSubfolder": "Aufnahmen-Unterordner",
-  "settings.exportsSubfolder": "Export-Unterordner"
+  "settings.exportsSubfolder": "Export-Unterordner",
+  "settings.fpsNonDivisorHint": "Für {hz} Hz sind die flüssigsten Optionen: {options} FPS."
 }

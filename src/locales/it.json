@@ -381,5 +381,6 @@
   "recordings.emptyDesc": "Avvia una registrazione manuale dalla barra laterale o da Capture Studio.",
   "recordings.searchPlaceholder": "Cerca registrazioni…",
   "settings.recordingsSubfolder": "Sottocartella registrazioni",
-  "settings.exportsSubfolder": "Sottocartella esportazioni"
+  "settings.exportsSubfolder": "Sottocartella esportazioni",
+  "settings.fpsNonDivisorHint": "Per {hz} Hz, le opzioni più fluide sono: {options} FPS."
 }

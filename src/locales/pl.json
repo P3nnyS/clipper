@@ -381,5 +381,6 @@
   "recordings.emptyDesc": "Rozpocznij ręczne nagrywanie z paska bocznego lub Capture Studio.",
   "recordings.searchPlaceholder": "Szukaj nagrań…",
   "settings.recordingsSubfolder": "Podfolder nagrań",
-  "settings.exportsSubfolder": "Podfolder eksportów"
+  "settings.exportsSubfolder": "Podfolder eksportów",
+  "settings.fpsNonDivisorHint": "Dla {hz} Hz najpłynniejsze opcje to: {options} FPS."
 }

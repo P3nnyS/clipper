@@ -284,13 +284,15 @@ fn format_scaled_bitrate(base_kbps: u32, scale: f64) -> String {
     format!("{}k", scale_bitrate_kbps(base_kbps, scale))
 }
 
-/// Computes FPS-proportional bitrate cap scaling (`30 -> 0.60`, `60 -> 1.00`, `120 -> 1.45`)
-/// so static/low-FPS captures stay compact and `30 < 60 < 120` scaling remains monotonic.
+/// Computes FPS-proportional bitrate cap scaling (`30 -> 0.60`, `60 -> 1.00`, `90 -> 1.25`, `120 -> 1.45`)
+/// so static/low-FPS captures stay compact and `30 < 60 < 90 < 120` scaling remains monotonic.
 pub fn fps_bitrate_scale(fps: u32) -> f64 {
     if fps <= 30 {
         0.60
     } else if fps <= 60 {
         1.00
+    } else if fps <= 90 {
+        1.25
     } else {
         1.45
     }
@@ -714,6 +716,13 @@ mod tests {
             QualityProfile::High,
             Some((2560, 1440)),
         );
+        let args_1440_90 = build_encoder_args(
+            EncoderKind::Nvenc,
+            90,
+            1,
+            QualityProfile::High,
+            Some((2560, 1440)),
+        );
         let args_1440_120 = build_encoder_args(
             EncoderKind::Nvenc,
             120,
@@ -723,7 +732,10 @@ mod tests {
         );
         assert_eq!(arg_value(&args_1440_30, "-maxrate"), "9000k");
         assert_eq!(arg_value(&args_1440_60, "-maxrate"), "15000k");
+        assert_eq!(arg_value(&args_1440_90, "-maxrate"), "18800k");
+        assert_eq!(arg_value(&args_1440_90, "-g"), "90");
         assert_eq!(arg_value(&args_1440_120, "-maxrate"), "21800k");
+        assert_eq!(arg_value(&args_1440_120, "-level:v"), "5.2");
         assert_eq!(arg_value(&args_1440_120, "-g"), "120");
         assert_eq!(arg_value(&args_1440_120, "-keyint_min"), "120");
 

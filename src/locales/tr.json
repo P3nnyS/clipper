@@ -381,5 +381,6 @@
   "recordings.emptyDesc": "Sol menüden veya Kayıt Stüdyosu'ndan manuel kayıt başlatabilirsiniz.",
   "recordings.searchPlaceholder": "Kayıtlarda ara…",
   "settings.recordingsSubfolder": "Kayıtlar Alt Klasörü",
-  "settings.exportsSubfolder": "Dışa Aktarmalar Alt Klasörü"
+  "settings.exportsSubfolder": "Dışa Aktarmalar Alt Klasörü",
+  "settings.fpsNonDivisorHint": "{hz} Hz için en akıcı seçenekler: {options} FPS."
 }

@@ -381,5 +381,6 @@
   "recordings.emptyDesc": "可从侧边栏或录制工作室开始手动录制。",
   "recordings.searchPlaceholder": "搜索录制…",
   "settings.recordingsSubfolder": "录制子文件夹",
-  "settings.exportsSubfolder": "导出子文件夹"
+  "settings.exportsSubfolder": "导出子文件夹",
+  "settings.fpsNonDivisorHint": "对于 {hz} Hz，最流畅的整除选项为：{options} FPS。"
 }

@@ -381,5 +381,6 @@
   "recordings.emptyDesc": "Mag-start ng manual recording sa sidebar o Capture Studio.",
   "recordings.searchPlaceholder": "Maghanap ng recording…",
   "settings.recordingsSubfolder": "Subfolder ng Recordings",
-  "settings.exportsSubfolder": "Subfolder ng Exports"
+  "settings.exportsSubfolder": "Subfolder ng Exports",
+  "settings.fpsNonDivisorHint": "Para sa {hz} Hz, ang pinakamakinis na opsyon ay: {options} FPS."
 }

@@ -381,5 +381,6 @@
   "recordings.emptyDesc": "Ξεκινήστε χειροκίνητη εγγραφή από την πλαϊνή μπάρα ή το Capture Studio.",
   "recordings.searchPlaceholder": "Αναζήτηση εγγραφών…",
   "settings.recordingsSubfolder": "Υποφάκελος εγγραφών",
-  "settings.exportsSubfolder": "Υποφάκελος εξαγωγών"
+  "settings.exportsSubfolder": "Υποφάκελος εξαγωγών",
+  "settings.fpsNonDivisorHint": "Για {hz} Hz, οι πιο ομαλές επιλογές είναι: {options} FPS."
 }

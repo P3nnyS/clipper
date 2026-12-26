@@ -601,8 +601,10 @@ pub fn effective_fps_for_monitor(requested_fps: u32, refresh_hz: Option<u32>) ->
         return (req, None);
     };
     if req > hz {
-        let safe = if hz >= 100 {
-            120.min(hz)
+        let safe = if hz >= 120 {
+            120
+        } else if hz >= 90 {
+            90
         } else if hz >= 55 {
             60.min(hz)
         } else {
@@ -1986,9 +1988,12 @@ mod tests {
         assert!(chains_gain[1].contains("[2:a]aresample=async=1:first_pts=0,volume=1.40,asplit=2[mic_m][mic_t]"));
         assert!(chains_gain[2].contains("alimiter=level=disabled:limit=0.95"));
 
-        // 120 FPS allowed on 180 Hz monitor, capped safely on 60 Hz monitor.
+        // 90 / 120 FPS allowed on 180 Hz monitor, capped safely on 90 Hz / 60 Hz monitors.
         assert_eq!(effective_fps_for_monitor(120, Some(180)), (120, None));
+        assert_eq!(effective_fps_for_monitor(90, Some(180)), (90, None));
+        assert_eq!(effective_fps_for_monitor(120, Some(90)), (90, Some(120)));
         assert_eq!(effective_fps_for_monitor(120, Some(60)), (60, Some(120)));
+        assert_eq!(effective_fps_for_monitor(90, Some(60)), (60, Some(90)));
         assert_eq!(effective_fps_for_monitor(60, Some(144)), (60, None));
     }
 

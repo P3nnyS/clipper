@@ -205,14 +205,39 @@ pub fn sanitize_clip_duration(secs: u32) -> u32 {
     (clamped / SEGMENT_DURATION_SECS) * SEGMENT_DURATION_SECS
 }
 
+#[cfg(test)]
+pub const SUPPORTED_FPS: [u32; 4] = [30, 60, 90, 120];
+
 pub fn sanitize_fps(fps: u32) -> u32 {
-    if fps >= 100 {
+    if fps >= 105 {
         120
-    } else if fps >= 50 {
+    } else if fps >= 75 {
+        90
+    } else if fps >= 45 {
         60
     } else {
         30
     }
+}
+
+/// Returns supported FPS options (`30 / 60 / 90 / 120`) that evenly divide `refresh_hz`
+/// without pulldown judder (e.g., `180 Hz -> [30, 60, 90]`, `120 Hz -> [30, 60, 120]`).
+#[cfg(test)]
+pub fn smooth_fps_divisors(refresh_hz: u32) -> Vec<u32> {
+    if refresh_hz == 0 {
+        return Vec::new();
+    }
+    SUPPORTED_FPS
+        .iter()
+        .copied()
+        .filter(|&fps| fps <= refresh_hz && refresh_hz % fps == 0)
+        .collect()
+}
+
+/// Returns `true` when `fps` is within `refresh_hz` but does not divide it evenly (3:2 pulldown risk).
+#[cfg(test)]
+pub fn is_non_divisor_fps(fps: u32, refresh_hz: u32) -> bool {
+    refresh_hz > 0 && fps <= refresh_hz && refresh_hz % fps != 0
 }
 
 pub fn overlay_icons_dir(app: &AppHandle) -> PathBuf {
@@ -464,5 +489,20 @@ mod tests {
         assert_eq!(loaded.fps, 60);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sanitizes_90_fps_and_computes_monitor_hz_divisors() {
+        assert_eq!(sanitize_fps(24), 30);
+        assert_eq!(sanitize_fps(60), 60);
+        assert_eq!(sanitize_fps(90), 90);
+        assert_eq!(sanitize_fps(120), 120);
+
+        assert_eq!(smooth_fps_divisors(180), vec![30, 60, 90]);
+        assert_eq!(smooth_fps_divisors(120), vec![30, 60, 120]);
+        assert_eq!(smooth_fps_divisors(60), vec![30, 60]);
+        assert!(!is_non_divisor_fps(90, 180));
+        assert!(is_non_divisor_fps(120, 180));
+        assert!(!is_non_divisor_fps(120, 60)); // exceeds Hz (handled by separate cap warning)
     }
 }

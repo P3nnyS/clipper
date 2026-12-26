@@ -381,5 +381,6 @@
   "recordings.emptyDesc": "サイドバーまたはキャプチャスタジオから手動録画を開始できます。",
   "recordings.searchPlaceholder": "録画を検索…",
   "settings.recordingsSubfolder": "録画サブフォルダー",
-  "settings.exportsSubfolder": "エクスポートサブフォルダー"
+  "settings.exportsSubfolder": "エクスポートサブフォルダー",
+  "settings.fpsNonDivisorHint": "{hz} Hz で最も滑らかな選択肢は {options} FPS です。"
 }

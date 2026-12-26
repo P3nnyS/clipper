@@ -381,5 +381,6 @@
   "recordings.emptyDesc": "사이드바 또는 캡처 스튜디오에서 수동 녹화를 시작하세요.",
   "recordings.searchPlaceholder": "녹화 검색…",
   "settings.recordingsSubfolder": "녹화 하위 폴더",
-  "settings.exportsSubfolder": "내보내기 하위 폴더"
+  "settings.exportsSubfolder": "내보내기 하위 폴더",
+  "settings.fpsNonDivisorHint": "{hz} Hz에서 가장 부드러운 옵션은 {options} FPS입니다."
 }

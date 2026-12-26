@@ -381,5 +381,6 @@
   "recordings.emptyDesc": "Start a manual recording from the sidebar or Capture Studio.",
   "recordings.searchPlaceholder": "Search recordings…",
   "settings.recordingsSubfolder": "Recordings Subfolder",
-  "settings.exportsSubfolder": "Exports Subfolder"
+  "settings.exportsSubfolder": "Exports Subfolder",
+  "settings.fpsNonDivisorHint": "For {hz} Hz, smoothest integer-divisor options are: {options} FPS."
 }

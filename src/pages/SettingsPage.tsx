@@ -57,7 +57,7 @@ interface SettingsPageProps {
 }
 
 const CLIP_DURATIONS = [15, 30, 60, 120];
-const FPS_OPTIONS = [30, 60, 120];
+const FPS_OPTIONS = [30, 60, 90, 120];
 const STORAGE_LIMITS = [0, 10, 25, 50];
 
 export function SettingsPage({
@@ -563,7 +563,8 @@ export function SettingsPage({
                   (m) => m.outputIdx === (recorder?.activeOutputIdx ?? 0),
                 );
                 const reqFps = settings?.fps ?? 30;
-                if (activeMon && reqFps > activeMon.refreshHz) {
+                if (!activeMon) return null;
+                if (reqFps > activeMon.refreshHz) {
                   return (
                     <p className="mt-1 text-[11px] text-[#ffd98a]">
                       {t("settings.fpsExceedsHz", {
@@ -572,6 +573,21 @@ export function SettingsPage({
                       })}
                     </p>
                   );
+                }
+                if (activeMon.refreshHz > 0 && activeMon.refreshHz % reqFps !== 0) {
+                  const smoothDivisors = FPS_OPTIONS.filter(
+                    (f) => f <= activeMon.refreshHz && activeMon.refreshHz % f === 0,
+                  );
+                  if (smoothDivisors.length > 0) {
+                    return (
+                      <p className="mt-1 text-[11px] text-sky-300">
+                        {t("settings.fpsNonDivisorHint", {
+                          hz: activeMon.refreshHz,
+                          options: smoothDivisors.join(" / "),
+                        })}
+                      </p>
+                    );
+                  }
                 }
                 return null;
               })()}

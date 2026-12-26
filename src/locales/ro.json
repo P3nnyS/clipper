@@ -381,5 +381,6 @@
   "recordings.emptyDesc": "Pornește o înregistrare manuală din bara laterală sau Capture Studio.",
   "recordings.searchPlaceholder": "Caută înregistrări…",
   "settings.recordingsSubfolder": "Subfolder înregistrări",
-  "settings.exportsSubfolder": "Subfolder exporturi"
+  "settings.exportsSubfolder": "Subfolder exporturi",
+  "settings.fpsNonDivisorHint": "Pentru {hz} Hz, cele mai fluide opțiuni sunt: {options} FPS."
 }

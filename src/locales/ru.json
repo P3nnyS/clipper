@@ -381,5 +381,6 @@
   "recordings.emptyDesc": "Запустите ручную запись с боковой панели или из Capture Studio.",
   "recordings.searchPlaceholder": "Поиск записей…",
   "settings.recordingsSubfolder": "Подпапка записей",
-  "settings.exportsSubfolder": "Подпапка экспортов"
+  "settings.exportsSubfolder": "Подпапка экспортов",
+  "settings.fpsNonDivisorHint": "Для {hz} Гц самые плавные варианты: {options} FPS."
 }

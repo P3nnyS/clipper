@@ -381,5 +381,6 @@
   "recordings.emptyDesc": "Стартирайте ръчен запис от страничната лента или Capture Studio.",
   "recordings.searchPlaceholder": "Търсене на записи…",
   "settings.recordingsSubfolder": "Подпапка за записи",
-  "settings.exportsSubfolder": "Подпапка за експорт"
+  "settings.exportsSubfolder": "Подпапка за експорт",
+  "settings.fpsNonDivisorHint": "За {hz} Hz най-плавните опции са: {options} FPS."
 }

@@ -381,5 +381,6 @@
   "recordings.emptyDesc": "ابدأ تسجيلاً يدويًا من الشريط الجانبي أو استوديو الالتقاط.",
   "recordings.searchPlaceholder": "ابحث في التسجيلات…",
   "settings.recordingsSubfolder": "مجلد التسجيلات الفرعي",
-  "settings.exportsSubfolder": "مجلد التصدير الفرعي"
+  "settings.exportsSubfolder": "مجلد التصدير الفرعي",
+  "settings.fpsNonDivisorHint": "لشاشة {hz} Hz، الخيارات الأكثر سلاسة هي: {options} FPS."
 }
