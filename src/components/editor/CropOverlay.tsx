@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { SPOTLIGHT_PRESETS } from "../../lib/spotlight";
 import type { CropRegion } from "../../types/app";
 
 interface CropOverlayProps {
-  videoRef: React.RefObject<HTMLVideoElement | null>;
+  videoRef: React.RefObject<HTMLVideoElement | HTMLImageElement | null>;
   sourceWidth: number;
   sourceHeight: number;
   region: CropRegion;
   aspectRatio: number | null;
+  snapEven?: boolean;
+  minPixels?: number;
+  effectActive?: boolean;
   onChange: (next: CropRegion) => void;
 }
 
@@ -19,9 +23,13 @@ interface RenderedBox {
 
 type DragHandle = "move" | "nw" | "ne" | "sw" | "se";
 
-function computeContainedBox(video: HTMLVideoElement, srcW: number, srcH: number): RenderedBox | null {
-  const containerW = video.clientWidth;
-  const containerH = video.clientHeight;
+function computeContainedBox(
+  media: HTMLVideoElement | HTMLImageElement,
+  srcW: number,
+  srcH: number,
+): RenderedBox | null {
+  const containerW = media.clientWidth;
+  const containerH = media.clientHeight;
   if (containerW <= 0 || containerH <= 0 || srcW <= 0 || srcH <= 0) {
     return null;
   }
@@ -42,8 +50,8 @@ function computeContainedBox(video: HTMLVideoElement, srcW: number, srcH: number
   }
 
   return {
-    left: video.offsetLeft + left,
-    top: video.offsetTop + top,
+    left: media.offsetLeft + left,
+    top: media.offsetTop + top,
     width,
     height,
   };
@@ -60,6 +68,9 @@ export function CropOverlay({
   sourceHeight,
   region,
   aspectRatio,
+  snapEven = true,
+  minPixels = 16,
+  effectActive = true,
   onChange,
 }: CropOverlayProps) {
   const boxRef = useRef<HTMLDivElement | null>(null);
@@ -90,10 +101,12 @@ export function CropOverlay({
     observer.observe(el);
     window.addEventListener("resize", measure);
     el.addEventListener("loadedmetadata", measure);
+    el.addEventListener("load", measure);
     return () => {
       observer.disconnect();
       window.removeEventListener("resize", measure);
       el.removeEventListener("loadedmetadata", measure);
+      el.removeEventListener("load", measure);
     };
   }, [measure, videoRef]);
 
@@ -117,8 +130,8 @@ export function CropOverlay({
 
     const dx = (e.clientX - d.startClientX) / rendered.width;
     const dy = (e.clientY - d.startClientY) / rendered.height;
-    const minW = Math.min(0.9, 16 / srcW);
-    const minH = Math.min(0.9, 16 / srcH);
+    const minW = Math.min(0.9, minPixels / srcW);
+    const minH = Math.min(0.9, minPixels / srcH);
     const o = d.origin;
 
     if (d.handle === "move") {
@@ -211,8 +224,30 @@ export function CropOverlay({
 
   const maxEvenW = srcW & ~1;
   const maxEvenH = srcH & ~1;
-  const pxW = Math.max(16, clampEven(region.width * maxEvenW, maxEvenW));
-  const pxH = Math.max(16, clampEven(region.height * maxEvenH, maxEvenH));
+  const pxW = snapEven
+    ? Math.max(minPixels, clampEven(region.width * maxEvenW, maxEvenW))
+    : Math.max(Math.min(minPixels, srcW), Math.min(srcW, Math.round(region.width * srcW)));
+  const pxH = snapEven
+    ? Math.max(minPixels, clampEven(region.height * maxEvenH, maxEvenH))
+    : Math.max(Math.min(minPixels, srcH), Math.min(srcH, Math.round(region.height * srcH)));
+
+  const isSpotlight = region.effect === "spotlight";
+  const showMask = effectActive || isDragging;
+  const preset = SPOTLIGHT_PRESETS[region.strength ?? "balanced"];
+  const previewBlurPx = Math.max(0.5, preset.blurPx * (rendered.height / 1080));
+  const backdropStyle =
+    isSpotlight && showMask
+      ? {
+          backdropFilter: `blur(${previewBlurPx.toFixed(2)}px) brightness(${preset.brightness}) saturate(${preset.saturation})`,
+        }
+      : null;
+
+  const topPct = region.y * 100;
+  const leftPct = region.x * 100;
+  const widthPct = region.width * 100;
+  const heightPct = region.height * 100;
+  const bottomStartPct = topPct + heightPct;
+  const rightStartPct = leftPct + widthPct;
 
   return (
     <div
@@ -225,19 +260,46 @@ export function CropOverlay({
       }}
       className="pointer-events-none absolute overflow-hidden"
     >
+      {/* Live CSS backdrop-filter preview matched to FFmpeg lutyuv + scaled gblur */}
+      {backdropStyle && (
+        <>
+          <div
+            style={{ top: 0, left: 0, right: 0, height: `${topPct}%`, ...backdropStyle }}
+            className="pointer-events-none absolute"
+          />
+          <div
+            style={{ top: `${bottomStartPct}%`, left: 0, right: 0, bottom: 0, ...backdropStyle }}
+            className="pointer-events-none absolute"
+          />
+          <div
+            style={{ top: `${topPct}%`, left: 0, width: `${leftPct}%`, height: `${heightPct}%`, ...backdropStyle }}
+            className="pointer-events-none absolute"
+          />
+          <div
+            style={{ top: `${topPct}%`, left: `${rightStartPct}%`, right: 0, height: `${heightPct}%`, ...backdropStyle }}
+            className="pointer-events-none absolute"
+          />
+        </>
+      )}
+
       <div
         onPointerDown={(e) => startDrag("move", e)}
         onPointerMove={onMove}
         onPointerUp={endDrag}
         onPointerCancel={endDrag}
         style={{
-          left: `${region.x * 100}%`,
-          top: `${region.y * 100}%`,
-          width: `${region.width * 100}%`,
-          height: `${region.height * 100}%`,
-          boxShadow: "0 0 0 9999px rgba(0, 0, 0, 0.62)",
+          left: `${leftPct}%`,
+          top: `${topPct}%`,
+          width: `${widthPct}%`,
+          height: `${heightPct}%`,
+          boxShadow:
+            !isSpotlight && showMask ? "0 0 0 9999px rgba(0, 0, 0, 0.62)" : undefined,
         }}
-        className="pointer-events-auto absolute cursor-move border-2 border-accent"
+        className={
+          showMask
+            ? "pointer-events-auto absolute cursor-move border-2 border-accent"
+            : "pointer-events-auto absolute cursor-move border-2 border-dashed border-sky-400/55"
+        }
       >
         {/* Live even-pixel badge */}
         <span className="pointer-events-none absolute start-1.5 top-1.5 rounded bg-black/80 px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-accent-bright shadow">

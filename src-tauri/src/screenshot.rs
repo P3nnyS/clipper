@@ -318,6 +318,7 @@ pub async fn capture_screenshot(app: &AppHandle) -> Result<ClipSavePayload, Stri
     let state = app.state::<AppState>();
     let settings = state.current_settings();
     let clips_dir = PathBuf::from(&settings.clips_dir);
+    let clips_dir_task = clips_dir.clone();
     let copy_to_clipboard = settings.copy_screenshot_to_clipboard;
     let started = Instant::now();
     let app_prefix = clipper::foreground_app_prefix();
@@ -340,9 +341,10 @@ pub async fn capture_screenshot(app: &AppHandle) -> Result<ClipSavePayload, Stri
             }
             let png_bytes = encode_bgra_to_png(&bgra, w as u32, h as u32)?;
 
-            std::fs::create_dir_all(&clips_dir)
-                .map_err(|err| format!("Failed to create clips folder: {err}"))?;
-            let output_path = clipper::generate_unique_media_path(&clips_dir, &app_prefix, "png");
+            let shots_dir = library::screenshots_subdir(&clips_dir_task);
+            std::fs::create_dir_all(&shots_dir)
+                .map_err(|err| format!("Failed to create screenshots folder: {err}"))?;
+            let output_path = clipper::generate_unique_media_path(&shots_dir, &app_prefix, "png");
             write_png_atomic(&output_path, &png_bytes)?;
 
             Ok((mon.output_idx, w as u32, h as u32, output_path))
@@ -361,12 +363,14 @@ pub async fn capture_screenshot(app: &AppHandle) -> Result<ClipSavePayload, Stri
         overlay::show_overlay_badge(
             target_idx,
             settings.overlay_corner,
+            settings.overlay_scale_pct,
+            settings.overlay_custom_image_path.clone(),
             title.to_string(),
             subtitle,
         );
     }
 
-    let item = library::build_screenshot_item(&output_path, width, height)?;
+    let item = library::build_screenshot_item_in_root(&clips_dir, &output_path, width, height)?;
     let elapsed_ms = started.elapsed().as_millis() as u64;
     let payload = clipper::build_clip_saved_payload(item, 0, elapsed_ms, 0);
 
@@ -374,9 +378,44 @@ pub async fn capture_screenshot(app: &AppHandle) -> Result<ClipSavePayload, Stri
     Ok(payload)
 }
 
-/// Decodes a PNG file from disk and copies it to the Windows clipboard as `CF_DIB`
-/// using the existing `png` crate and Win32 clipboard helpers (zero extra dependencies).
-pub fn copy_png_file_to_clipboard(path: &Path) -> Result<(), String> {
+/// Resolves normalized `0..1` coordinates against `(src_w, src_h)` into exact pixel integers
+/// `(x, y, w, h)` for lossless PNG cropping (no even-pixel requirement; enforces `>= 8×8`
+/// when the source image is at least `8×8`, otherwise `>= 1×1`).
+pub fn resolve_png_crop_pixels(
+    region: clipper::CropRegion,
+    src_w: u32,
+    src_h: u32,
+) -> Result<(u32, u32, u32, u32), String> {
+    if !region.x.is_finite()
+        || !region.y.is_finite()
+        || !region.width.is_finite()
+        || !region.height.is_finite()
+    {
+        return Err("Invalid crop coordinates.".to_string());
+    }
+    if src_w == 0 || src_h == 0 {
+        return Err("Invalid image dimensions.".to_string());
+    }
+    let min_dim = if src_w >= 8 && src_h >= 8 { 8 } else { 1 };
+    let nx = region.x.clamp(0.0, 1.0);
+    let ny = region.y.clamp(0.0, 1.0);
+    let nw = region.width.clamp(0.0, 1.0 - nx);
+    let nh = region.height.clamp(0.0, 1.0 - ny);
+
+    let x = (nx * src_w as f64).round().clamp(0.0, (src_w - 1) as f64) as u32;
+    let y = (ny * src_h as f64).round().clamp(0.0, (src_h - 1) as f64) as u32;
+    let w = ((nw * src_w as f64).round() as u32).min(src_w - x);
+    let h = ((nh * src_h as f64).round() as u32).min(src_h - y);
+
+    if w < min_dim || h < min_dim {
+        return Err(format!(
+            "Crop selection is too small (minimum {min_dim}×{min_dim} pixels)."
+        ));
+    }
+    Ok((x, y, w, h))
+}
+
+fn decode_png_pixels(path: &Path) -> Result<(u32, u32, png::ColorType, Vec<u8>), String> {
     let file =
         std::fs::File::open(path).map_err(|err| format!("Failed to open image file: {err}"))?;
     let mut decoder = png::Decoder::new(std::io::BufReader::new(file));
@@ -391,11 +430,170 @@ pub fn copy_png_file_to_clipboard(path: &Path) -> Result<(), String> {
     let info = reader
         .next_frame(&mut decoded)
         .map_err(|err| format!("Failed to decode PNG frame: {err}"))?;
-    let pixels = &decoded[..info.buffer_size()];
-    let count = (info.width as usize) * (info.height as usize);
+    decoded.truncate(info.buffer_size());
+    Ok((info.width, info.height, info.color_type, decoded))
+}
+
+fn color_type_bpp(color_type: png::ColorType) -> Result<usize, String> {
+    match color_type {
+        png::ColorType::Grayscale => Ok(1),
+        png::ColorType::GrayscaleAlpha => Ok(2),
+        png::ColorType::Rgb => Ok(3),
+        png::ColorType::Rgba => Ok(4),
+        png::ColorType::Indexed => Err("Indexed PNG format is not supported.".to_string()),
+    }
+}
+
+/// Crops a PNG losslessly without even-pixel rounding, preserving the original color type.
+pub fn crop_png_lossless_bytes(
+    source_path: &Path,
+    region: clipper::CropRegion,
+) -> Result<(Vec<u8>, u32, u32), String> {
+    let (src_w, src_h, color_type, pixels) = decode_png_pixels(source_path)?;
+    let bpp = color_type_bpp(color_type)?;
+    let (x, y, w, h) = resolve_png_crop_pixels(region, src_w, src_h)?;
+    let src_stride = (src_w as usize) * bpp;
+    let dst_stride = (w as usize) * bpp;
+    let x_byte = (x as usize) * bpp;
+
+    let mut cropped = Vec::with_capacity(dst_stride * (h as usize));
+    for row in y..(y + h) {
+        let start = (row as usize) * src_stride + x_byte;
+        cropped.extend_from_slice(&pixels[start..start + dst_stride]);
+    }
+
+    let mut out = Vec::with_capacity(cropped.len() / 2 + 1024);
+    {
+        let writer = BufWriter::new(&mut out);
+        let mut encoder = png::Encoder::new(writer, w, h);
+        encoder.set_color(color_type);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_compression(png::Compression::Fast);
+        let mut png_writer = encoder
+            .write_header()
+            .map_err(|err| format!("Failed to write cropped PNG header: {err}"))?;
+        png_writer
+            .write_image_data(&cropped)
+            .map_err(|err| format!("Failed to compress cropped PNG data: {err}"))?;
+    }
+    Ok((out, w, h))
+}
+
+fn generate_cropped_png_path(shots_dir: &Path, source_path: &Path) -> PathBuf {
+    let stem = source_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("Screenshot");
+    let first = shots_dir.join(format!("{stem}_crop.png"));
+    if !first.exists() {
+        return first;
+    }
+    for idx in 2..=999 {
+        let candidate = shots_dir.join(format!("{stem}_crop_{idx}.png"));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    shots_dir.join(format!("{stem}_crop_new.png"))
+}
+
+/// Saves a lossless PNG crop either atomically over the original file (`overwrite == true`)
+/// or as `<root>/screenshots/<stem>_crop.png`.
+pub fn crop_screenshot_file(
+    root_dir: &Path,
+    source_path: &Path,
+    region: clipper::CropRegion,
+    overwrite: bool,
+) -> Result<library::ClipItem, String> {
+    let canonical = library::ensure_path_within_dir(root_dir, source_path)?;
+    let (png_bytes, w, h) = crop_png_lossless_bytes(&canonical, region)?;
+
+    let dest_path = if overwrite {
+        // Preserve caller's display path format (avoiding Windows `\\?\` verbatim prefix)
+        // so frontend cache-busting keys stay consistent with `list_clips`.
+        source_path.to_path_buf()
+    } else {
+        let shots_dir = library::screenshots_subdir(root_dir);
+        std::fs::create_dir_all(&shots_dir)
+            .map_err(|err| format!("Failed to create screenshots folder: {err}"))?;
+        generate_cropped_png_path(&shots_dir, &canonical)
+    };
+
+    if overwrite {
+        let part = dest_path.with_extension("crop.part.png");
+        let backup = dest_path.with_extension("old.bak");
+        let _ = std::fs::remove_file(&backup);
+        std::fs::write(&part, &png_bytes)
+            .map_err(|err| format!("Failed to write cropped PNG: {err}"))?;
+        std::fs::rename(&dest_path, &backup)
+            .map_err(|err| format!("Failed to back up original screenshot: {err}"))?;
+        if let Err(err) = std::fs::rename(&part, &dest_path) {
+            let _ = std::fs::rename(&backup, &dest_path);
+            let _ = std::fs::remove_file(&part);
+            return Err(format!("Failed to replace original screenshot: {err}"));
+        }
+        let _ = std::fs::remove_file(&backup);
+        library::remove_cached_sidecars(root_dir, &dest_path);
+    } else {
+        write_png_atomic(&dest_path, &png_bytes)?;
+    }
+
+    library::build_screenshot_item_in_root(root_dir, &dest_path, w, h)
+}
+
+/// Crops a PNG region directly in memory and copies it to the Windows clipboard as `CF_DIB`.
+pub fn copy_cropped_png_to_clipboard(
+    root_dir: &Path,
+    source_path: &Path,
+    region: clipper::CropRegion,
+) -> Result<(), String> {
+    let canonical = library::ensure_path_within_dir(root_dir, source_path)?;
+    let (src_w, src_h, color_type, pixels) = decode_png_pixels(&canonical)?;
+    let bpp = color_type_bpp(color_type)?;
+    let (x, y, w, h) = resolve_png_crop_pixels(region, src_w, src_h)?;
+    let src_stride = (src_w as usize) * bpp;
+
+    let mut bgra = Vec::with_capacity((w as usize) * (h as usize) * 4);
+    for row in y..(y + h) {
+        let row_start = (row as usize) * src_stride + (x as usize) * bpp;
+        let row_slice = &pixels[row_start..row_start + (w as usize) * bpp];
+        match color_type {
+            png::ColorType::Rgb => {
+                for px in row_slice.chunks_exact(3) {
+                    bgra.extend_from_slice(&[px[2], px[1], px[0], 255]);
+                }
+            }
+            png::ColorType::Rgba => {
+                for px in row_slice.chunks_exact(4) {
+                    bgra.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
+                }
+            }
+            png::ColorType::Grayscale => {
+                for &g in row_slice {
+                    bgra.extend_from_slice(&[g, g, g, 255]);
+                }
+            }
+            png::ColorType::GrayscaleAlpha => {
+                for px in row_slice.chunks_exact(2) {
+                    bgra.extend_from_slice(&[px[0], px[0], px[0], px[1]]);
+                }
+            }
+            png::ColorType::Indexed => unreachable!(),
+        }
+    }
+
+    let dib = build_cf_dib_bytes(&bgra, w, h)?;
+    imp::copy_dib_to_clipboard(&dib)
+}
+
+/// Decodes a PNG file from disk and copies it to the Windows clipboard as `CF_DIB`
+/// using the existing `png` crate and Win32 clipboard helpers (zero extra dependencies).
+pub fn copy_png_file_to_clipboard(path: &Path) -> Result<(), String> {
+    let (width, height, color_type, pixels) = decode_png_pixels(path)?;
+    let count = (width as usize) * (height as usize);
     let mut bgra = Vec::with_capacity(count * 4);
 
-    match info.color_type {
+    match color_type {
         png::ColorType::Rgb => {
             for px in pixels.chunks_exact(3) {
                 bgra.extend_from_slice(&[px[2], px[1], px[0], 255]);
@@ -407,7 +605,7 @@ pub fn copy_png_file_to_clipboard(path: &Path) -> Result<(), String> {
             }
         }
         png::ColorType::Grayscale => {
-            for &g in pixels {
+            for &g in &pixels {
                 bgra.extend_from_slice(&[g, g, g, 255]);
             }
         }
@@ -421,7 +619,7 @@ pub fn copy_png_file_to_clipboard(path: &Path) -> Result<(), String> {
         }
     }
 
-    let dib = build_cf_dib_bytes(&bgra, info.width, info.height)?;
+    let dib = build_cf_dib_bytes(&bgra, width, height)?;
     imp::copy_dib_to_clipboard(&dib)
 }
 
@@ -541,5 +739,69 @@ mod tests {
         let png_bytes = encode_bgra_to_png(&bgra, 64, 64).unwrap();
         assert_eq!(&png_bytes[0..8], b"\x89PNG\r\n\x1a\n");
         assert!(png_bytes.len() > 64);
+    }
+
+    #[test]
+    fn crops_png_losslessly_with_odd_dimensions_and_bounds_check() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("clipper_png_crop_test_{nonce}"));
+        let shots_dir = library::screenshots_subdir(&root);
+        std::fs::create_dir_all(&shots_dir).unwrap();
+
+        // Build a 100×80 test PNG where pixel (x, y) has RGB = (x, y, 200).
+        let w = 100u32;
+        let h = 80u32;
+        let mut bgra = Vec::with_capacity((w * h * 4) as usize);
+        for y in 0..h {
+            for x in 0..w {
+                bgra.extend_from_slice(&[200u8, y as u8, x as u8, 255]);
+            }
+        }
+        let src_path = shots_dir.join("Source_2026-12-26_12-00-00.png");
+        write_png_atomic(&src_path, &encode_bgra_to_png(&bgra, w, h).unwrap()).unwrap();
+
+        // Odd pixel region: x=11, y=13, width=37, height=29 (verifies no even rounding!).
+        let odd_region = clipper::CropRegion {
+            x: 11.0 / 100.0,
+            y: 13.0 / 80.0,
+            width: 37.0 / 100.0,
+            height: 29.0 / 80.0,
+            ..Default::default()
+        };
+        let (rx, ry, rw, rh) = resolve_png_crop_pixels(odd_region, w, h).unwrap();
+        assert_eq!((rx, ry, rw, rh), (11, 13, 37, 29));
+
+        let cropped_item = crop_screenshot_file(&root, &src_path, odd_region, false).unwrap();
+        assert_eq!(cropped_item.width, Some(37));
+        assert_eq!(cropped_item.height, Some(29));
+        assert!(cropped_item.file_name.ends_with("_crop.png"));
+        assert!(PathBuf::from(&cropped_item.path).starts_with(&shots_dir));
+
+        let (cw, ch, ctype, cpix) = decode_png_pixels(Path::new(&cropped_item.path)).unwrap();
+        assert_eq!((cw, ch, ctype), (37, 29, png::ColorType::Rgb));
+        // Top-left pixel of crop must match original (11, 13) exactly.
+        assert_eq!(&cpix[0..3], &[11, 13, 200]);
+
+        // Reject tiny region (< 8×8 on >= 8×8 image).
+        let tiny = clipper::CropRegion {
+            x: 0.0,
+            y: 0.0,
+            width: 0.02,
+            height: 0.02,
+            ..Default::default()
+        };
+        assert!(resolve_png_crop_pixels(tiny, w, h).is_err());
+
+        // Overwrite replaces original atomically.
+        let overwritten = crop_screenshot_file(&root, &src_path, odd_region, true).unwrap();
+        assert_eq!(overwritten.path, src_path.to_string_lossy());
+        assert_eq!(overwritten.width, Some(37));
+        assert_eq!(overwritten.height, Some(29));
+        assert_eq!(library::parse_png_dimensions(&src_path), Some((37, 29)));
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

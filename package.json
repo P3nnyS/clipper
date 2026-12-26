@@ -1,7 +1,7 @@
 {
   "name": "clipper",
   "private": true,
-  "version": "0.2.7",
+  "version": "0.2.8",
   "description": "Local-first desktop and game clipping studio built with Tauri v2, React, TypeScript, and Tailwind CSS",
   "type": "module",
   "scripts": {

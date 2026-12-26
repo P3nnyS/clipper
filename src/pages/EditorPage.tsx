@@ -23,6 +23,7 @@ import {
   VolumeX,
 } from "lucide-react";
 import { CropOverlay } from "../components/editor/CropOverlay";
+import { ScreenshotCropView } from "../components/editor/ScreenshotCropView";
 import {
   type PlaybackRangeConstraint,
   releaseVideoElement,
@@ -40,18 +41,27 @@ import type {
   ClipItem,
   CropEffect,
   CropRegion,
+  CropScope,
   EditorTimelineAssets,
   NavPage,
+  SpotlightStrength,
   TimeRange,
   TrimMode,
 } from "../types/app";
 
 interface EditorPageProps {
+  editorMode: "video" | "screenshot";
+  onChangeEditorMode: (mode: "video" | "screenshot") => void;
   clips: ClipItem[];
+  screenshots: ClipItem[];
   selectedClip: ClipItem | null;
+  selectedScreenshot: ClipItem | null;
+  mediaVersions: Record<string, number>;
   activeEncoderName?: string;
   onSelectClip: (clip: ClipItem) => void;
+  onSelectScreenshot: (item: ClipItem) => void;
   onClipUpdated: (clip: ClipItem) => void;
+  onScreenshotUpdated: (item: ClipItem, overwritten: boolean) => void;
   onNavigate: (page: NavPage) => void;
 }
 
@@ -71,6 +81,8 @@ const DEFAULT_CROP_REGION: CropRegion = {
   width: 0.7,
   height: 0.7,
   effect: "crop",
+  strength: "balanced",
+  scope: "whole_clip",
 };
 const CROP_RATIOS: ReadonlyArray<{ id: string; ratio: number | null }> = [
   { id: "free", ratio: null },
@@ -91,11 +103,18 @@ function splitShortClipLabel(fileName: string): { prefix: string; time: string |
 }
 
 export function EditorPage({
+  editorMode,
+  onChangeEditorMode,
   clips,
+  screenshots,
   selectedClip,
+  selectedScreenshot,
+  mediaVersions,
   activeEncoderName,
   onSelectClip,
+  onSelectScreenshot,
   onClipUpdated,
+  onScreenshotUpdated,
   onNavigate,
 }: EditorPageProps) {
   const { t } = useI18n();
@@ -104,7 +123,10 @@ export function EditorPage({
   const timelineRef = useRef<HTMLDivElement | null>(null);
   const stripScrollRef = useRef<HTMLDivElement | null>(null);
   const shortcutsRef = useRef<HTMLDivElement | null>(null);
-  const activeDragRef = useRef<"start" | "end" | "playhead" | null>(null);
+  const activeDragRef = useRef<
+    "start" | "end" | "playhead" | "effect-start" | "effect-end" | "effect-band" | null
+  >(null);
+  const effectBandOriginRef = useRef<{ start: number; end: number; anchor: number } | null>(null);
   const nextSegIdRef = useRef(2);
 
   const [duration, setDuration] = useState(0);
@@ -116,6 +138,9 @@ export function EditorPage({
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [trimStart, setTrimStart] = useState(0);
   const [trimEnd, setTrimEnd] = useState(0);
+  const [effectStart, setEffectStart] = useState(0);
+  const [effectEnd, setEffectEnd] = useState(0);
+  const [isDraggingEffect, setIsDraggingEffect] = useState(false);
   const [trimMode, setTrimMode] = useState<TrimMode>("lossless_copy");
   const [autoModeWarning, setAutoModeWarning] = useState(false);
   const [cropEnabled, setCropEnabled] = useState(false);
@@ -131,6 +156,9 @@ export function EditorPage({
   const [isTrimming, setIsTrimming] = useState(false);
   const [isSavingFrame, setIsSavingFrame] = useState(false);
   const [cacheBust, setCacheBust] = useState(0);
+  const [reloadNonce, setReloadNonce] = useState(0);
+  const [videoReady, setVideoReady] = useState(false);
+  const [videoError, setVideoError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [releaseVideoForOverwrite, setReleaseVideoForOverwrite] = useState(false);
@@ -143,6 +171,7 @@ export function EditorPage({
 
   const [timelineAssets, setTimelineAssets] = useState<EditorTimelineAssets | null>(null);
   const [assetsLoading, setAssetsLoading] = useState(false);
+  const [stripBroken, setStripBroken] = useState(false);
 
   const videoClips = useMemo(
     () => clips.filter((item) => item.mediaKind !== "screenshot" && !item.isProcessing),
@@ -220,12 +249,11 @@ export function EditorPage({
     resetSeekState,
   } = useVideoPlayback(videoRef, duration, constraintRef);
 
-  // Reset editor state & bind seek coalescing listeners when switching clips.
-  useEffect(() => {
-    const el = videoRef.current;
-    const unbind = bindSeekListeners(el);
-    resetSeekState();
+  const activeVideoPath = clip?.path ?? "";
+  const activeVideoKey = `${activeVideoPath}:${cacheBust}:${reloadNonce}`;
 
+  // Reset editor metadata/trim state when switching clips (never touches <video>.src).
+  useEffect(() => {
     const initDur = clip?.durationSecs ?? 0;
     setDuration(initDur);
     setCurrentTime(0);
@@ -244,22 +272,48 @@ export function EditorPage({
     setPreviewingRange(false);
     setStatusMessage(null);
     setErrorMessage(null);
+    setCacheBust(0);
+    setReloadNonce(0);
+  }, [activeVideoPath, setCurrentTime, setIsPlaying]);
+
+  // Bind seek listeners and release only the unmounting <video> node when key/mount changes.
+  // Because `<video>` is keyed by `activeVideoKey`, React always swaps in a fresh DOM node
+  // before this cleanup runs, so `releaseVideoElement(el)` can never wipe the new clip's `src`.
+  useEffect(() => {
+    if (releaseVideoForOverwrite || !activeVideoPath) {
+      setVideoReady(false);
+      return;
+    }
+    const el = videoRef.current;
+    const unbind = bindSeekListeners(el);
+    resetSeekState();
+    setVideoReady(false);
+    setVideoError(null);
+    setIsPlaying(false);
 
     return () => {
       unbind();
       releaseVideoElement(el);
     };
-  }, [bindSeekListeners, clip?.path, clip?.durationSecs, resetSeekState, setCurrentTime, setIsPlaying]);
+  }, [
+    activeVideoKey,
+    activeVideoPath,
+    bindSeekListeners,
+    releaseVideoForOverwrite,
+    resetSeekState,
+    setIsPlaying,
+  ]);
 
   // Fetch cached or newly built 10-frame filmstrip + 120-point audio waveform
   useEffect(() => {
-    if (!clip) {
+    if (!clip || editorMode === "screenshot") {
       setTimelineAssets(null);
       return;
     }
     let cancelled = false;
     setAssetsLoading(true);
     setTimelineAssets(null);
+    setStripBroken(false);
 
     getEditorTimelineAssets(clip.path)
       .then((assets) => {
@@ -533,8 +587,41 @@ export function EditorPage({
     return ratio * duration;
   };
 
+  const clampEffectRangeToTrim = useCallback(
+    (s: number, e: number, tStart: number, tEnd: number): [number, number] => {
+      const span = Math.max(0, tEnd - tStart);
+      if (span <= MIN_TRIM_GAP_SECS) return [tStart, tEnd];
+      const nextS = Math.max(tStart, Math.min(s, tEnd - MIN_TRIM_GAP_SECS));
+      const nextE = Math.min(tEnd, Math.max(e, nextS + MIN_TRIM_GAP_SECS));
+      return [nextS, nextE];
+    },
+    [],
+  );
+
+  // Keep independent `[effectStart, effectEnd]` clamped inside `[trimStart, trimEnd]`.
+  useEffect(() => {
+    if (trimEnd <= trimStart) return;
+    setEffectStart((prevS) => Math.max(trimStart, Math.min(prevS, trimEnd - MIN_TRIM_GAP_SECS)));
+    setEffectEnd((prevE) => Math.min(trimEnd, Math.max(prevE, trimStart + MIN_TRIM_GAP_SECS)));
+  }, [trimStart, trimEnd]);
+
+  const initDefaultEffectRange = useCallback(() => {
+    if (trimEnd <= trimStart) return;
+    let s = Math.max(trimStart, currentTime - 2);
+    let e = Math.min(trimEnd, currentTime + 3);
+    if (e - s < MIN_TRIM_GAP_SECS) {
+      const mid = (trimStart + trimEnd) / 2;
+      const half = Math.min(2.5, (trimEnd - trimStart) / 2);
+      s = Math.max(trimStart, mid - half);
+      e = Math.min(trimEnd, mid + half);
+    }
+    const [cs, ce] = clampEffectRangeToTrim(s, e, trimStart, trimEnd);
+    setEffectStart(cs);
+    setEffectEnd(ce);
+  }, [clampEffectRangeToTrim, currentTime, trimEnd, trimStart]);
+
   const handlePointerDown = (
-    handle: "start" | "end" | "playhead",
+    handle: "start" | "end" | "playhead" | "effect-start" | "effect-end" | "effect-band",
     event: React.PointerEvent,
   ) => {
     event.preventDefault();
@@ -550,6 +637,19 @@ export function EditorPage({
       const next = Math.min(duration, Math.max(pointTime, trimStart + MIN_TRIM_GAP_SECS));
       setTrimEnd(next);
       seekTo(next);
+    } else if (handle === "effect-start") {
+      setIsDraggingEffect(true);
+      const next = Math.max(trimStart, Math.min(pointTime, effectEnd - MIN_TRIM_GAP_SECS));
+      setEffectStart(next);
+      seekTo(next);
+    } else if (handle === "effect-end") {
+      setIsDraggingEffect(true);
+      const next = Math.min(trimEnd, Math.max(pointTime, effectStart + MIN_TRIM_GAP_SECS));
+      setEffectEnd(next);
+      seekTo(next);
+    } else if (handle === "effect-band") {
+      setIsDraggingEffect(true);
+      effectBandOriginRef.current = { start: effectStart, end: effectEnd, anchor: pointTime };
     } else {
       seekTo(pointTime);
       if (segments.length > 1) {
@@ -571,6 +671,23 @@ export function EditorPage({
       const next = Math.min(duration, Math.max(pointTime, trimStart + MIN_TRIM_GAP_SECS));
       setTrimEnd(next);
       seekTo(next);
+    } else if (mode === "effect-start") {
+      const next = Math.max(trimStart, Math.min(pointTime, effectEnd - MIN_TRIM_GAP_SECS));
+      setEffectStart(next);
+      seekTo(next);
+    } else if (mode === "effect-end") {
+      const next = Math.min(trimEnd, Math.max(pointTime, effectStart + MIN_TRIM_GAP_SECS));
+      setEffectEnd(next);
+      seekTo(next);
+    } else if (mode === "effect-band" && effectBandOriginRef.current) {
+      const origin = effectBandOriginRef.current;
+      const len = origin.end - origin.start;
+      const delta = pointTime - origin.anchor;
+      const nextStart = Math.max(trimStart, Math.min(trimEnd - len, origin.start + delta));
+      const nextEnd = nextStart + len;
+      setEffectStart(nextStart);
+      setEffectEnd(nextEnd);
+      seekTo(nextStart);
     } else {
       seekTo(pointTime);
     }
@@ -578,6 +695,8 @@ export function EditorPage({
 
   const handlePointerUp = () => {
     activeDragRef.current = null;
+    effectBandOriginRef.current = null;
+    setIsDraggingEffect(false);
   };
 
   const handleTrimSave = async () => {
@@ -597,6 +716,17 @@ export function EditorPage({
       const effectiveMode: TrimMode = requiresFrameAccurate ? "frame_accurate" : trimMode;
       const exportStart = keptRanges[0]?.startSecs ?? trimStart;
       const exportEnd = keptRanges[keptRanges.length - 1]?.endSecs ?? trimEnd;
+      const exportCrop: CropRegion | undefined = cropEnabled
+        ? {
+            ...cropRegion,
+            strength: cropRegion.strength ?? "balanced",
+            scope: cropRegion.scope ?? "whole_clip",
+            ...(cropRegion.scope === "selected_range"
+              ? { rangeStartSecs: effectStart, rangeEndSecs: effectEnd }
+              : {}),
+          }
+        : undefined;
+
       const result = await trimClip({
         sourcePath: clip.path,
         startSecs: exportStart,
@@ -605,7 +735,7 @@ export function EditorPage({
         trimMode: effectiveMode,
         segments: segments.length > 1 || skippedRanges.length > 0 ? keptRanges : undefined,
         muteAudio: muteExportAudio,
-        cropRegion: cropEnabled ? cropRegion : undefined,
+        cropRegion: exportCrop,
       });
       setCacheBust(Date.now());
       onClipUpdated(result);
@@ -634,6 +764,47 @@ export function EditorPage({
     [segments, selectedSegmentId],
   );
 
+  const modeToggle = (
+    <div className="flex shrink-0 items-center gap-0.5 rounded-lg border border-line bg-surface p-0.5">
+      <button
+        type="button"
+        onClick={() => onChangeEditorMode("video")}
+        className={cn(
+          "rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors",
+          editorMode === "video" ? "bg-interactive text-ink" : "text-ink-muted hover:text-ink",
+        )}
+      >
+        {t("nav.clips")}
+      </button>
+      <button
+        type="button"
+        onClick={() => onChangeEditorMode("screenshot")}
+        className={cn(
+          "rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors",
+          editorMode === "screenshot"
+            ? "bg-interactive text-ink"
+            : "text-ink-muted hover:text-ink",
+        )}
+      >
+        {t("nav.screenshots")}
+      </button>
+    </div>
+  );
+
+  if (editorMode === "screenshot") {
+    return (
+      <ScreenshotCropView
+        screenshots={screenshots}
+        selectedScreenshot={selectedScreenshot}
+        mediaVersions={mediaVersions}
+        modeToggle={modeToggle}
+        onSelectScreenshot={onSelectScreenshot}
+        onScreenshotUpdated={onScreenshotUpdated}
+        onBackToScreenshots={() => onNavigate("screenshots")}
+      />
+    );
+  }
+
   if (!clip) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-4 p-6 text-center">
@@ -644,13 +815,16 @@ export function EditorPage({
           <h1 className="text-lg font-semibold text-ink">{t("editor.emptyTitle")}</h1>
           <p className="mt-1 max-w-sm text-xs text-ink-muted">{t("editor.emptyDesc")}</p>
         </div>
-        <button
-          type="button"
-          onClick={() => onNavigate("clips")}
-          className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-accent px-4 text-xs font-semibold text-[#141008] hover:bg-accent-bright"
-        >
-          {t("editor.backToClips")}
-        </button>
+        <div className="flex items-center gap-2">
+          {modeToggle}
+          <button
+            type="button"
+            onClick={() => onNavigate("clips")}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-accent px-4 text-xs font-semibold text-[#141008] hover:bg-accent-bright"
+          >
+            {t("editor.backToClips")}
+          </button>
+        </div>
       </div>
     );
   }
@@ -701,13 +875,16 @@ export function EditorPage({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => onNavigate("clips")}
-          className="inline-flex h-8 items-center rounded-lg border border-line-strong bg-elevated px-3 text-xs font-medium text-ink hover:bg-interactive"
-        >
-          {t("editor.backToGallery")}
-        </button>
+        <div className="flex shrink-0 items-center gap-2">
+          {modeToggle}
+          <button
+            type="button"
+            onClick={() => onNavigate("clips")}
+            className="inline-flex h-8 items-center rounded-lg border border-line-strong bg-elevated px-3 text-xs font-medium text-ink hover:bg-interactive"
+          >
+            {t("editor.backToGallery")}
+          </button>
+        </div>
       </div>
 
       {/* Main Editor Stage (Fullscreen Target) */}
@@ -720,54 +897,103 @@ export function EditorPage({
       >
         {/* Maximized Video Viewport */}
         <div className="relative flex min-h-[210px] flex-1 items-center justify-center overflow-hidden bg-[#06080b]">
-          <video
-            ref={videoRef}
-            src={videoSrc}
-            playsInline
-            onClick={togglePlay}
-            onDoubleClick={() => void handleToggleFullscreen()}
-            onLoadedMetadata={(e) => {
-              const dur = e.currentTarget.duration;
-              e.currentTarget.volume = volume;
-              e.currentTarget.muted = muted || volume === 0;
-              e.currentTarget.playbackRate = playbackRate;
-              if (Number.isFinite(dur) && dur > 0) {
-                setDuration(dur);
-                setTrimStart(0);
-                setTrimEnd(dur);
-                setSegments([{ id: 1, start: 0, end: dur, removed: false }]);
-                nextSegIdRef.current = 2;
-                setSelectedSegmentId(null);
-                setUndoStack([]);
-              }
-              if (e.currentTarget.videoWidth > 0 && e.currentTarget.videoHeight > 0) {
-                setVideoNaturalSize({
-                  w: e.currentTarget.videoWidth,
-                  h: e.currentTarget.videoHeight,
-                });
-              }
-            }}
-            onPlay={() => setIsPlaying(true)}
-            onPause={() => setIsPlaying(false)}
-            onEnded={() => {
-              if (loopRange && videoRef.current) {
-                videoRef.current.currentTime = trimStart;
-                void videoRef.current.play();
-              } else {
-                setIsPlaying(false);
-                setPreviewingRange(false);
-              }
-            }}
-            className="h-full w-full cursor-pointer object-contain"
-          />
+          {!releaseVideoForOverwrite && (
+            <video
+              key={activeVideoKey}
+              ref={videoRef}
+              src={videoSrc}
+              preload="auto"
+              playsInline
+              onClick={togglePlay}
+              onDoubleClick={() => void handleToggleFullscreen()}
+              onLoadedMetadata={(e) => {
+                const dur = e.currentTarget.duration;
+                e.currentTarget.volume = volume;
+                e.currentTarget.muted = muted || volume === 0;
+                e.currentTarget.playbackRate = playbackRate;
+                if (Number.isFinite(dur) && dur > 0) {
+                  setDuration(dur);
+                  setTrimStart(0);
+                  setTrimEnd(dur);
+                  setSegments([{ id: 1, start: 0, end: dur, removed: false }]);
+                  nextSegIdRef.current = 2;
+                  setSelectedSegmentId(null);
+                  setUndoStack([]);
+                }
+                if (e.currentTarget.videoWidth > 0 && e.currentTarget.videoHeight > 0) {
+                  setVideoNaturalSize({
+                    w: e.currentTarget.videoWidth,
+                    h: e.currentTarget.videoHeight,
+                  });
+                }
+              }}
+              onLoadedData={() => {
+                setVideoReady(true);
+                setVideoError(null);
+              }}
+              onCanPlay={() => {
+                setVideoReady(true);
+                setVideoError(null);
+              }}
+              onError={() => {
+                setVideoReady(false);
+                setVideoError(t("editor.videoError"));
+              }}
+              onPlay={() => setIsPlaying(true)}
+              onPause={() => setIsPlaying(false)}
+              onEnded={() => {
+                if (loopRange && videoRef.current) {
+                  videoRef.current.currentTime = trimStart;
+                  void videoRef.current.play();
+                } else {
+                  setIsPlaying(false);
+                  setPreviewingRange(false);
+                }
+              }}
+              className="h-full w-full cursor-pointer object-contain"
+            />
+          )}
 
-          {cropEnabled && (
+          {!releaseVideoForOverwrite && !videoReady && !videoError && (
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[#06080b]/80">
+              <div className="flex items-center gap-2 rounded-lg border border-white/10 bg-black/70 px-3 py-1.5 text-xs text-ink-muted">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-accent-bright" />
+                <span>{t("editor.videoLoading")}</span>
+              </div>
+            </div>
+          )}
+
+          {videoError && (
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-[#06080b]/90 px-4 text-center">
+              <AlertTriangle className="h-6 w-6 text-[#ff8a96]" />
+              <p className="text-xs text-[#ff9aa4]">{videoError}</p>
+              <button
+                type="button"
+                onClick={() => {
+                  setVideoError(null);
+                  setVideoReady(false);
+                  setReloadNonce((n) => n + 1);
+                }}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line-strong bg-elevated px-3 text-xs font-medium text-ink hover:bg-interactive"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                {t("editor.reloadVideo")}
+              </button>
+            </div>
+          )}
+
+          {cropEnabled && !releaseVideoForOverwrite && !videoError && (
             <CropOverlay
               videoRef={videoRef}
               sourceWidth={videoNaturalSize.w || clip.width || 1920}
               sourceHeight={videoNaturalSize.h || clip.height || 1080}
               region={cropRegion}
               aspectRatio={cropAspect}
+              effectActive={
+                (cropRegion.scope ?? "whole_clip") === "whole_clip" ||
+                isDraggingEffect ||
+                (currentTime >= effectStart - 0.02 && currentTime <= effectEnd + 0.02)
+              }
               onChange={setCropRegion}
             />
           )}
@@ -1040,12 +1266,14 @@ export function EditorPage({
               className="relative h-14 cursor-pointer overflow-hidden rounded-xl border border-line-strong bg-[#0d1015]"
             >
               {/* 10-frame horizontal filmstrip */}
-              {filmstripUrl ? (
+              {filmstripUrl && !stripBroken ? (
                 <img
+                  key={filmstripUrl}
                   src={filmstripUrl}
                   alt=""
                   draggable={false}
-                  className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-65"
+                  onError={() => setStripBroken(true)}
+                  className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-80"
                 />
               ) : (
                 <div
@@ -1057,8 +1285,8 @@ export function EditorPage({
                 />
               )}
 
-              {/* Dark scrim for waveform legibility */}
-              <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-black/25 to-black/35" />
+              {/* Light scrim for waveform legibility while keeping filmstrip frames clear */}
+              <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/55 via-black/15 to-black/20" />
 
               {/* 120-point normalized audio waveform overlay */}
               {waveformPeaks.length > 0 && hasAudioWaveform ? (
@@ -1145,6 +1373,51 @@ export function EditorPage({
                 style={{ left: `${startPct}%`, width: `${Math.max(0, endPct - startPct)}%` }}
               />
 
+              {/* Independent cyan Selected Range band & handles for Spotlight / Focus Zoom */}
+              {cropEnabled &&
+                (cropRegion.scope ?? "whole_clip") === "selected_range" &&
+                duration > 0 && (
+                  <>
+                    <div
+                      onPointerDown={(e) => handlePointerDown("effect-band", e)}
+                      style={{
+                        left: `${(effectStart / duration) * 100}%`,
+                        width: `${Math.max(0, ((effectEnd - effectStart) / duration) * 100)}%`,
+                      }}
+                      title={`${formatTimePrecise(effectStart)} – ${formatTimePrecise(effectEnd)}`}
+                      className="absolute inset-y-1 z-15 cursor-grab rounded border-y-2 border-sky-400/90 bg-sky-400/20 active:cursor-grabbing"
+                    />
+                    <div
+                      role="slider"
+                      tabIndex={0}
+                      aria-label={t("editor.effectStartAria")}
+                      aria-valuemin={trimStart}
+                      aria-valuemax={trimEnd}
+                      aria-valuenow={effectStart}
+                      onPointerDown={(e) => handlePointerDown("effect-start", e)}
+                      style={{ left: `${(effectStart / duration) * 100}%` }}
+                      className="absolute inset-y-0 z-30 flex w-2.5 -translate-x-1/2 cursor-ew-resize flex-col items-center justify-center rounded-sm bg-sky-400 shadow-lg hover:bg-sky-300"
+                    >
+                      <span className="h-2 w-3.5 -mt-1 rounded-t-sm bg-sky-300 shadow" />
+                      <span className="my-auto h-4 w-0.5 rounded-full bg-[#082f49]/75" />
+                    </div>
+                    <div
+                      role="slider"
+                      tabIndex={0}
+                      aria-label={t("editor.effectEndAria")}
+                      aria-valuemin={trimStart}
+                      aria-valuemax={trimEnd}
+                      aria-valuenow={effectEnd}
+                      onPointerDown={(e) => handlePointerDown("effect-end", e)}
+                      style={{ left: `${(effectEnd / duration) * 100}%` }}
+                      className="absolute inset-y-0 z-30 flex w-2.5 -translate-x-1/2 cursor-ew-resize flex-col items-center justify-center rounded-sm bg-sky-400 shadow-lg hover:bg-sky-300"
+                    >
+                      <span className="h-2 w-3.5 -mt-1 rounded-t-sm bg-sky-300 shadow" />
+                      <span className="my-auto h-4 w-0.5 rounded-full bg-[#082f49]/75" />
+                    </div>
+                  </>
+                )}
+
               {/* Start handle with double vertical grip lines (||) */}
               <div
                 role="slider"
@@ -1196,84 +1469,183 @@ export function EditorPage({
             </div>
           </div>
 
-          {cropEnabled && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-accent/30 bg-canvas/85 px-2.5 py-1.5">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <div className="flex items-center gap-0.5 rounded-md border border-line bg-surface p-0.5">
-                  {(["crop", "spotlight"] as CropEffect[]).map((fx) => (
-                    <button
-                      key={fx}
-                      type="button"
-                      onClick={() => setCropRegion((prev) => ({ ...prev, effect: fx }))}
-                      className={cn(
-                        "rounded px-2 py-0.5 text-[10px] font-semibold transition-colors",
-                        cropRegion.effect === fx
-                          ? "bg-accent text-[#141008]"
-                          : "text-ink-muted hover:text-ink",
-                      )}
-                    >
-                      {fx === "crop"
-                        ? t("editor.cropEffectCrop")
-                        : t("editor.cropEffectSpotlight")}
-                    </button>
-                  ))}
+          {cropEnabled && (() => {
+            const currentScope: CropScope = cropRegion.scope ?? "whole_clip";
+            const currentStrength: SpotlightStrength = cropRegion.strength ?? "balanced";
+            const isZoomScope = cropRegion.effect === "crop" && currentScope === "selected_range";
+            const effectLen = Math.max(0, effectEnd - effectStart);
+
+            return (
+              <div className="space-y-1.5 rounded-lg border border-accent/30 bg-canvas/85 px-2.5 py-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {/* Effect toggle: Crop vs Spotlight */}
+                    <div className="flex items-center gap-0.5 rounded-md border border-line bg-surface p-0.5">
+                      {(["crop", "spotlight"] as CropEffect[]).map((fx) => (
+                        <button
+                          key={fx}
+                          type="button"
+                          onClick={() => setCropRegion((prev) => ({ ...prev, effect: fx }))}
+                          className={cn(
+                            "rounded px-2 py-0.5 text-[10px] font-semibold transition-colors",
+                            cropRegion.effect === fx
+                              ? "bg-accent text-[#141008]"
+                              : "text-ink-muted hover:text-ink",
+                          )}
+                        >
+                          {fx === "crop"
+                            ? t("editor.cropEffectCrop")
+                            : t("editor.cropEffectSpotlight")}
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Scope toggle: Whole Clip vs Selected Range */}
+                    <div className="flex items-center gap-0.5 rounded-md border border-line bg-surface p-0.5">
+                      {(["whole_clip", "selected_range"] as CropScope[]).map((sc) => (
+                        <button
+                          key={sc}
+                          type="button"
+                          onClick={() => {
+                            if (sc === "selected_range" && currentScope !== "selected_range") {
+                              initDefaultEffectRange();
+                            }
+                            setCropRegion((prev) => ({ ...prev, scope: sc }));
+                          }}
+                          className={cn(
+                            "rounded px-2 py-0.5 text-[10px] font-medium transition-colors",
+                            currentScope === sc
+                              ? "bg-interactive text-sky-300"
+                              : "text-ink-muted hover:text-ink",
+                          )}
+                        >
+                          {sc === "whole_clip"
+                            ? t("editor.scopeWholeClip")
+                            : t("editor.scopeSelectedRange")}
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Spotlight strength presets: Soft / Balanced / Strong */}
+                    {cropRegion.effect === "spotlight" && (
+                      <div className="flex items-center gap-0.5 rounded-md border border-line bg-surface p-0.5">
+                        {(["soft", "balanced", "strong"] as SpotlightStrength[]).map((st) => (
+                          <button
+                            key={st}
+                            type="button"
+                            onClick={() => setCropRegion((prev) => ({ ...prev, strength: st }))}
+                            className={cn(
+                              "rounded px-2 py-0.5 text-[10px] font-medium transition-colors",
+                              currentStrength === st
+                                ? "bg-interactive text-accent-bright"
+                                : "text-ink-muted hover:text-ink",
+                            )}
+                          >
+                            {st === "soft"
+                              ? t("editor.spotlightSoft")
+                              : st === "strong"
+                                ? t("editor.spotlightStrong")
+                                : t("editor.spotlightBalanced")}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Aspect ratio presets */}
+                    <div className="flex items-center gap-0.5 rounded-md border border-line bg-surface p-0.5">
+                      {CROP_RATIOS.map((opt) => {
+                        const active = cropAspect === opt.ratio;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => {
+                              setCropAspect(opt.ratio);
+                              if (opt.ratio) {
+                                const sw = videoNaturalSize.w || clip.width || 1920;
+                                const sh = videoNaturalSize.h || clip.height || 1080;
+                                const normRatio = opt.ratio * (sh / sw);
+                                let w = 0.72;
+                                let h = w / normRatio;
+                                if (h > 0.8) {
+                                  h = 0.8;
+                                  w = h * normRatio;
+                                }
+                                setCropRegion((prev) => ({
+                                  ...prev,
+                                  x: (1 - w) / 2,
+                                  y: (1 - h) / 2,
+                                  width: w,
+                                  height: h,
+                                }));
+                              }
+                            }}
+                            className={cn(
+                              "rounded px-2 py-0.5 font-mono text-[10px] font-medium transition-colors",
+                              active
+                                ? "bg-interactive text-accent-bright"
+                                : "text-ink-muted hover:text-ink",
+                            )}
+                          >
+                            {opt.id === "free" ? t("editor.cropFree") : opt.id}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCropAspect(null);
+                      setCropRegion({
+                        ...DEFAULT_CROP_REGION,
+                        effect: cropRegion.effect,
+                        strength: currentStrength,
+                        scope: currentScope,
+                      });
+                    }}
+                    className="inline-flex h-6 items-center gap-1 rounded border border-line-strong bg-elevated px-2 text-[10px] font-medium text-ink hover:bg-interactive"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    {t("common.reset")}
+                  </button>
                 </div>
 
-                <div className="flex items-center gap-0.5 rounded-md border border-line bg-surface p-0.5">
-                  {CROP_RATIOS.map((opt) => {
-                    const active = cropAspect === opt.ratio;
-                    return (
+                {currentScope === "selected_range" && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line/70 pt-1 text-[10px] text-ink-muted">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono tabular-nums text-sky-300">
+                        {formatTimePrecise(effectStart)} – {formatTimePrecise(effectEnd)} ·{" "}
+                        {effectLen.toFixed(2)}s
+                      </span>
                       <button
-                        key={opt.id}
                         type="button"
                         onClick={() => {
-                          setCropAspect(opt.ratio);
-                          if (opt.ratio) {
-                            const sw = videoNaturalSize.w || clip.width || 1920;
-                            const sh = videoNaturalSize.h || clip.height || 1080;
-                            const normRatio = opt.ratio * (sh / sw);
-                            let w = 0.72;
-                            let h = w / normRatio;
-                            if (h > 0.8) {
-                              h = 0.8;
-                              w = h * normRatio;
-                            }
-                            setCropRegion((prev) => ({
-                              ...prev,
-                              x: (1 - w) / 2,
-                              y: (1 - h) / 2,
-                              width: w,
-                              height: h,
-                            }));
-                          }
+                          const next = Math.max(trimStart, Math.min(currentTime, effectEnd - MIN_TRIM_GAP_SECS));
+                          setEffectStart(next);
                         }}
-                        className={cn(
-                          "rounded px-2 py-0.5 font-mono text-[10px] font-medium transition-colors",
-                          active
-                            ? "bg-interactive text-accent-bright"
-                            : "text-ink-muted hover:text-ink",
-                        )}
+                        className="rounded border border-sky-400/40 bg-sky-400/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-300 hover:bg-sky-400/20"
                       >
-                        {opt.id === "free" ? t("editor.cropFree") : opt.id}
+                        In
                       </button>
-                    );
-                  })}
-                </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = Math.min(trimEnd, Math.max(currentTime, effectStart + MIN_TRIM_GAP_SECS));
+                          setEffectEnd(next);
+                        }}
+                        className="rounded border border-sky-400/40 bg-sky-400/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-300 hover:bg-sky-400/20"
+                      >
+                        Out
+                      </button>
+                    </div>
+                    {isZoomScope && <span>{t("editor.focusZoomHint")}</span>}
+                  </div>
+                )}
               </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setCropAspect(null);
-                  setCropRegion({ ...DEFAULT_CROP_REGION, effect: cropRegion.effect });
-                }}
-                className="inline-flex h-6 items-center gap-1 rounded border border-line-strong bg-elevated px-2 text-[10px] font-medium text-ink hover:bg-interactive"
-              >
-                <RotateCcw className="h-3 w-3" />
-                {t("common.reset")}
-              </button>
-            </div>
-          )}
+            );
+          })()}
 
           {autoModeWarning && (
             <div className="flex items-center gap-2 rounded-lg border border-accent/40 bg-accent-soft px-3 py-1.5 text-[11px] text-[#ffd98a]">

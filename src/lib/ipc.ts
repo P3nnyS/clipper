@@ -59,6 +59,8 @@ const BROWSER_PREVIEW_SNAPSHOT: AppSnapshot = {
     customSoundPath: "",
     overlayEnabled: true,
     overlayCorner: "top-right",
+    overlayScalePct: 100,
+    overlayCustomImagePath: "",
     autostartEnabled: false,
     monitorMode: { kind: "fixed", outputIdx: 0 },
   },
@@ -98,7 +100,7 @@ const BROWSER_PREVIEW_SNAPSHOT: AppSnapshot = {
       micAudioAvailable: false,
     },
   },
-  appVersion: "0.2.7",
+  appVersion: "0.2.8",
   platform: "browser-preview",
   phase: 3,
   trayActive: false,
@@ -211,11 +213,32 @@ export async function copyImageToClipboard(path: string): Promise<void> {
   await invoke("copy_image_to_clipboard", { path });
 }
 
-export async function openClipsFolder(): Promise<void> {
+export async function cropScreenshot(params: {
+  sourcePath: string;
+  cropRegion: CropRegion;
+  overwrite: boolean;
+}): Promise<ClipItem> {
+  if (!isTauriRuntime()) {
+    throw new Error("Cropping screenshots only works in the desktop app.");
+  }
+  return invoke<ClipItem>("crop_screenshot", params);
+}
+
+export async function copyCroppedScreenshotToClipboard(params: {
+  sourcePath: string;
+  cropRegion: CropRegion;
+}): Promise<void> {
+  if (!isTauriRuntime()) {
+    throw new Error("Copying images only works in the desktop app.");
+  }
+  await invoke("copy_cropped_screenshot_to_clipboard", params);
+}
+
+export async function openClipsFolder(subfolder?: "clips" | "screenshots"): Promise<void> {
   if (!isTauriRuntime()) {
     return;
   }
-  await invoke("open_clips_folder");
+  await invoke("open_clips_folder", { subfolder: subfolder ?? null });
 }
 
 export async function pickClipsDirectory(): Promise<string | null> {
@@ -242,11 +265,21 @@ export async function previewSound(params?: {
   await invoke("preview_sound", params ?? {});
 }
 
-export async function previewOverlay(): Promise<void> {
+export async function pickOverlayImage(title?: string): Promise<string | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  return invoke<string | null>("pick_overlay_image", { title: title ?? null });
+}
+
+export async function previewOverlay(params?: {
+  scalePct?: number;
+  customImagePath?: string;
+}): Promise<void> {
   if (!isTauriRuntime()) {
     return;
   }
-  await invoke("preview_overlay");
+  await invoke("preview_overlay", params ?? {});
 }
 
 export async function getEditorTimelineAssets(

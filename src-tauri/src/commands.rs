@@ -65,6 +65,10 @@ pub async fn update_settings(
     let new_hotkey = patch.hotkey.clone();
     let new_screenshot_hotkey = patch.screenshot_hotkey.clone();
     let new_clips_dir = patch.clips_dir.clone();
+    let cleared_overlay_image = patch
+        .overlay_custom_image_path
+        .as_deref()
+        .is_some_and(|p| p.trim().is_empty());
     let new_autostart = patch.autostart_enabled;
 
     if let Some(enabled) = new_autostart {
@@ -100,9 +104,14 @@ pub async fn update_settings(
 
     if new_clips_dir.is_some() {
         let path = PathBuf::from(&updated.clips_dir);
-        let _ = std::fs::create_dir_all(&path);
+        let _ = library::ensure_media_subdirs(&path);
         settings::grant_clips_dir_asset_scope(&app, &path);
         let _ = app.emit(CLIPS_CHANGED_EVENT, ());
+    }
+
+    if cleared_overlay_image {
+        let icons_dir = settings::overlay_icons_dir(&app);
+        overlay::clear_managed_overlay_icons(&icons_dir);
     }
 
     tray::sync_tray(&app, status, updated.show_tray_status_badge);
@@ -219,11 +228,53 @@ pub async fn copy_image_to_clipboard(app: AppHandle, path: String) -> Result<(),
 }
 
 #[tauri::command]
-pub fn open_clips_folder(app: AppHandle) -> Result<(), AppError> {
-    let clips_dir = PathBuf::from(app.state::<AppState>().current_settings().clips_dir);
-    std::fs::create_dir_all(&clips_dir)
-        .map_err(|err| AppError::Clip(format!("Failed to create clips folder: {err}")))?;
-    library::reveal_in_explorer(&clips_dir).map_err(AppError::Clip)
+pub async fn crop_screenshot(
+    app: AppHandle,
+    source_path: String,
+    crop_region: CropRegion,
+    overwrite: bool,
+) -> Result<ClipItem, AppError> {
+    let root_dir = PathBuf::from(app.state::<AppState>().current_settings().clips_dir);
+    let source = PathBuf::from(source_path);
+    let cropped = tokio::task::spawn_blocking(move || {
+        screenshot::crop_screenshot_file(&root_dir, &source, crop_region, overwrite)
+    })
+    .await
+    .map_err(|err| AppError::Clip(err.to_string()))?
+    .map_err(AppError::Clip)?;
+
+    let _ = app.emit(CLIPS_CHANGED_EVENT, ());
+    Ok(cropped)
+}
+
+#[tauri::command]
+pub async fn copy_cropped_screenshot_to_clipboard(
+    app: AppHandle,
+    source_path: String,
+    crop_region: CropRegion,
+) -> Result<(), AppError> {
+    let root_dir = PathBuf::from(app.state::<AppState>().current_settings().clips_dir);
+    let source = PathBuf::from(source_path);
+    tokio::task::spawn_blocking(move || {
+        screenshot::copy_cropped_png_to_clipboard(&root_dir, &source, crop_region)
+    })
+    .await
+    .map_err(|err| AppError::Clip(err.to_string()))?
+    .map_err(AppError::Clip)
+}
+
+#[tauri::command]
+pub fn open_clips_folder(app: AppHandle, subfolder: Option<String>) -> Result<(), AppError> {
+    let root_dir = PathBuf::from(app.state::<AppState>().current_settings().clips_dir);
+    let target = match subfolder.as_deref() {
+        Some(library::CLIPS_SUBDIR) => library::clips_subdir(&root_dir),
+        Some(library::SCREENSHOTS_SUBDIR) => library::screenshots_subdir(&root_dir),
+        None | Some("") => root_dir,
+        Some(_) => return Err(AppError::Clip("Invalid subfolder.".to_string())),
+    };
+    std::fs::create_dir_all(&target)
+        .map_err(|err| AppError::Clip(format!("Failed to create folder: {err}")))?;
+    library::reveal_in_explorer(&target).map_err(AppError::Clip)
 }
 
 #[tauri::command]
@@ -376,7 +427,49 @@ pub fn preview_sound(
 }
 
 #[tauri::command]
-pub fn preview_overlay(app: AppHandle) {
+pub async fn pick_overlay_image(
+    app: AppHandle,
+    title: Option<String>,
+) -> Result<Option<String>, AppError> {
+    let dialog_title = title.unwrap_or_else(|| "Choose Notification Image".to_string());
+    let app_for_dialog = app.clone();
+    let picked = tokio::task::spawn_blocking(move || {
+        app_for_dialog
+            .dialog()
+            .file()
+            .set_title(&dialog_title)
+            .add_filter("Image Files", &["png", "jpg", "jpeg", "webp", "bmp"])
+            .blocking_pick_file()
+    })
+    .await
+    .map_err(|err| AppError::Settings(err.to_string()))?;
+
+    let Some(file) = picked else {
+        return Ok(None);
+    };
+
+    let source_path = PathBuf::from(file.to_string());
+    let icons_dir = settings::overlay_icons_dir(&app);
+    let ffmpeg_path = app.state::<AppState>().ffmpeg_binary_path();
+    let icons_dir_clone = icons_dir.clone();
+
+    let saved = tokio::task::spawn_blocking(move || {
+        overlay::import_overlay_image_to_png(ffmpeg_path.as_deref(), &source_path, &icons_dir_clone)
+    })
+    .await
+    .map_err(|err| AppError::Settings(err.to_string()))?
+    .map_err(AppError::Settings)?;
+
+    settings::grant_overlay_icons_asset_scope(&app, &icons_dir);
+    Ok(Some(saved.to_string_lossy().into_owned()))
+}
+
+#[tauri::command]
+pub fn preview_overlay(
+    app: AppHandle,
+    scale_pct: Option<u32>,
+    custom_image_path: Option<String>,
+) {
     let state = app.state::<AppState>();
     let settings = state.current_settings();
     let s = crate::i18n::strings(&settings.language);
@@ -384,6 +477,8 @@ pub fn preview_overlay(app: AppHandle) {
     overlay::show_overlay_badge(
         state.active_output_idx(),
         settings.overlay_corner,
+        scale_pct.unwrap_or(settings.overlay_scale_pct),
+        custom_image_path.unwrap_or(settings.overlay_custom_image_path),
         s.clip_saved_title.to_string(),
         subtitle,
     );

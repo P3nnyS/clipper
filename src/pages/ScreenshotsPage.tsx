@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  Crop,
   FolderOpen,
   Image as ImageIcon,
   Loader2,
@@ -33,10 +34,12 @@ type SortMode = "newest" | "largest";
 interface ScreenshotsPageProps {
   snapshot: AppSnapshot | null;
   screenshots: ClipItem[];
+  mediaVersions: Record<string, number>;
   loading: boolean;
   isTakingScreenshot: boolean;
   previewScreenshot: ClipItem | null;
   onSetPreviewScreenshot: (item: ClipItem | null) => void;
+  onEditScreenshot: (item: ClipItem) => void;
   onTakeScreenshotNow: () => void;
   onRefresh: () => void;
   onDeleted: (id: string) => void;
@@ -45,10 +48,12 @@ interface ScreenshotsPageProps {
 export function ScreenshotsPage({
   snapshot,
   screenshots,
+  mediaVersions,
   loading,
   isTakingScreenshot,
   previewScreenshot,
   onSetPreviewScreenshot,
+  onEditScreenshot,
   onTakeScreenshotNow,
   onRefresh,
   onDeleted,
@@ -240,7 +245,7 @@ export function ScreenshotsPage({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => void openClipsFolder()}
+            onClick={() => void openClipsFolder("screenshots")}
             title={t("common.revealInFolder")}
             className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line-strong bg-elevated px-3 text-xs font-medium text-ink transition-colors hover:bg-interactive"
           >
@@ -347,7 +352,8 @@ export function ScreenshotsPage({
       ) : (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
           {filtered.map((item) => {
-            const imgUrl = toAssetUrl(item.path);
+            const ver = mediaVersions[item.path];
+            const imgUrl = ver ? `${toAssetUrl(item.path)}?v=${ver}` : toAssetUrl(item.path);
             const isConfirming = confirmDeleteId === item.id;
             const isDeleting = deletingId === item.id;
             const resolutionBadge =
@@ -408,6 +414,17 @@ export function ScreenshotsPage({
                     >
                       <Maximize2 className="h-3 w-3" />
                       {t("common.preview")}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onEditScreenshot(item)}
+                      title={t("screenshots.crop")}
+                      aria-label={t("screenshots.crop")}
+                      className="inline-flex items-center justify-center gap-1 rounded-lg border border-line bg-canvas px-2 py-1.5 text-[11px] font-medium text-ink-muted transition-colors hover:border-accent/45 hover:bg-interactive hover:text-accent-bright"
+                    >
+                      <Crop className="h-3 w-3" />
+                      {t("screenshots.crop")}
                     </button>
 
                     <button
@@ -523,6 +540,15 @@ export function ScreenshotsPage({
 
               <button
                 type="button"
+                onClick={() => onEditScreenshot(previewScreenshot)}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 text-xs font-semibold text-[#141008] hover:bg-accent-bright"
+              >
+                <Crop className="h-3.5 w-3.5" />
+                {t("screenshots.crop")}
+              </button>
+
+              <button
+                type="button"
                 disabled={copying}
                 onClick={() => void handleCopyImage(previewScreenshot)}
                 className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-accent/40 bg-accent-soft px-3 text-xs font-semibold text-accent-bright hover:bg-accent/25 disabled:opacity-50"
@@ -605,7 +631,11 @@ export function ScreenshotsPage({
             )}
           >
             <img
-              src={toAssetUrl(previewScreenshot.path)}
+              src={
+                mediaVersions[previewScreenshot.path]
+                  ? `${toAssetUrl(previewScreenshot.path)}?v=${mediaVersions[previewScreenshot.path]}`
+                  : toAssetUrl(previewScreenshot.path)
+              }
               alt={previewScreenshot.fileName}
               draggable={false}
               style={{

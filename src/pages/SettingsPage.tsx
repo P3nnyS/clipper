@@ -19,6 +19,7 @@ import {
   Terminal,
   Volume2,
 } from "lucide-react";
+import { ClipperLogo } from "../components/ui/ClipperLogo";
 import { HotkeyInput } from "../components/ui/HotkeyInput";
 import { StatusBadge } from "../components/ui/StatusBadge";
 import { ToggleSwitch } from "../components/ui/ToggleSwitch";
@@ -27,9 +28,11 @@ import {
   listMonitors,
   openClipsFolder,
   pickClipsDirectory,
+  pickOverlayImage,
   pickSoundFile,
   previewOverlay,
   previewSound,
+  toAssetUrl,
 } from "../lib/ipc";
 import { cn, formatBytes } from "../lib/utils";
 import type {
@@ -75,6 +78,9 @@ export function SettingsPage({
   const [draftSysVol, setDraftSysVol] = useState(settings?.systemAudioVolumePct ?? 100);
   const [draftMicVol, setDraftMicVol] = useState(settings?.micVolumePct ?? 100);
   const [draftSoundVol, setDraftSoundVol] = useState(settings?.soundVolumePct ?? 100);
+  const [draftOverlayScale, setDraftOverlayScale] = useState(settings?.overlayScalePct ?? 100);
+  const [overlayImgError, setOverlayImgError] = useState(false);
+  const [overlayActionError, setOverlayActionError] = useState<string | null>(null);
   const [soundActionError, setSoundActionError] = useState<string | null>(null);
 
   // Searchable Language Picker state
@@ -93,6 +99,14 @@ export function SettingsPage({
   useEffect(() => {
     setDraftSoundVol(settings?.soundVolumePct ?? 100);
   }, [settings?.soundVolumePct]);
+
+  useEffect(() => {
+    setDraftOverlayScale(settings?.overlayScalePct ?? 100);
+  }, [settings?.overlayScalePct]);
+
+  useEffect(() => {
+    setOverlayImgError(false);
+  }, [settings?.overlayCustomImagePath]);
 
   useEffect(() => {
     if (!langOpen) return;
@@ -174,6 +188,19 @@ export function SettingsPage({
     const chosen = await pickSoundFile();
     if (chosen) {
       await onPatchSettings({ customSoundPath: chosen });
+    }
+  };
+
+  const handlePickOverlayImage = async () => {
+    setOverlayActionError(null);
+    try {
+      const chosen = await pickOverlayImage(t("settings.overlayPickTitle"));
+      if (chosen) {
+        setOverlayImgError(false);
+        await onPatchSettings({ overlayCustomImagePath: chosen });
+      }
+    } catch (err) {
+      setOverlayActionError(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -648,6 +675,115 @@ export function SettingsPage({
               />
             </div>
 
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-ink-muted">
+                  {t("settings.overlayScale")}
+                </span>
+                <div className="flex items-center gap-1">
+                  {[
+                    { label: "S", val: 75 },
+                    { label: "M", val: 100 },
+                    { label: "L", val: 135 },
+                  ].map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      disabled={isBusy || !snapshot || !(settings?.overlayEnabled ?? true)}
+                      onClick={() => {
+                        setDraftOverlayScale(preset.val);
+                        void onPatchSettings({ overlayScalePct: preset.val });
+                      }}
+                      className={cn(
+                        "rounded border px-2 py-0.5 font-mono text-[10px] font-semibold transition-colors disabled:opacity-45",
+                        draftOverlayScale === preset.val
+                          ? "border-accent/60 bg-accent-soft text-accent-bright"
+                          : "border-line bg-canvas text-ink-muted hover:text-ink",
+                      )}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                  <span className="ms-1.5 w-12 text-end font-mono text-xs tabular-nums text-ink">
+                    {fmtPct(draftOverlayScale)}
+                  </span>
+                </div>
+              </div>
+              <input
+                type="range"
+                min={60}
+                max={180}
+                step={5}
+                value={draftOverlayScale}
+                disabled={isBusy || !(settings?.overlayEnabled ?? true)}
+                onChange={(e) => setDraftOverlayScale(Number(e.target.value))}
+                onPointerUp={() => {
+                  if (draftOverlayScale !== settings?.overlayScalePct) {
+                    void onPatchSettings({ overlayScalePct: draftOverlayScale });
+                  }
+                }}
+                onKeyUp={() => {
+                  if (draftOverlayScale !== settings?.overlayScalePct) {
+                    void onPatchSettings({ overlayScalePct: draftOverlayScale });
+                  }
+                }}
+                className="w-full accent-amber-500 disabled:opacity-40"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-canvas/70 px-3 py-2">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line-strong bg-surface">
+                  {settings?.overlayCustomImagePath && !overlayImgError ? (
+                    <img
+                      src={toAssetUrl(settings.overlayCustomImagePath)}
+                      alt=""
+                      onError={() => setOverlayImgError(true)}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <ClipperLogo className="h-7 w-7" />
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-ink">{t("settings.overlayCustomImage")}</p>
+                  <p className="truncate font-mono text-[10px] text-ink-subtle">
+                    {settings?.overlayCustomImagePath
+                      ? settings.overlayCustomImagePath.split(/[\\/]/).pop()
+                      : t("settings.overlayDefaultLogo")}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={isBusy || !snapshot}
+                  onClick={() => void handlePickOverlayImage()}
+                  className="rounded-md border border-line-strong bg-elevated px-2.5 py-1 text-[11px] font-medium text-ink hover:bg-interactive disabled:opacity-50"
+                >
+                  {t("settings.overlayChooseImage")}
+                </button>
+                {settings?.overlayCustomImagePath && (
+                  <button
+                    type="button"
+                    disabled={isBusy || !snapshot}
+                    onClick={() => {
+                      setOverlayActionError(null);
+                      setOverlayImgError(false);
+                      void onPatchSettings({ overlayCustomImagePath: "" });
+                    }}
+                    className="rounded-md border border-line-strong bg-elevated px-2.5 py-1 text-[11px] font-medium text-ink-muted hover:bg-interactive hover:text-ink disabled:opacity-50"
+                  >
+                    {t("common.reset")}
+                  </button>
+                )}
+              </div>
+            </div>
+            {overlayActionError && (
+              <p className="text-[11px] text-[#ff8a96]">{overlayActionError}</p>
+            )}
+
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-1.5 rounded-lg border border-line bg-canvas p-1">
                 <button
@@ -681,7 +817,12 @@ export function SettingsPage({
               <button
                 type="button"
                 disabled={!(settings?.overlayEnabled ?? true)}
-                onClick={() => void previewOverlay()}
+                onClick={() =>
+                  void previewOverlay({
+                    scalePct: draftOverlayScale,
+                    customImagePath: settings?.overlayCustomImagePath ?? "",
+                  })
+                }
                 className="rounded-md border border-accent/40 bg-accent-soft px-3 py-1.5 text-[11px] font-semibold text-accent-bright hover:bg-accent/25 disabled:opacity-45"
               >
                 {t("settings.testOverlay")}
@@ -843,32 +984,76 @@ export function SettingsPage({
         </header>
 
         <div className="space-y-3 px-5 py-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-canvas/70 px-3.5 py-3">
-            <div className="min-w-0 flex-1">
-              <p className="text-xs font-medium text-ink">{t("settings.clipsDir")}</p>
-              <p className="mt-0.5 break-all font-mono text-[11px] text-ink-muted">
-                {settings?.clipsDir ?? t("sidebar.loading")}
-              </p>
+          <div className="space-y-2.5 rounded-lg border border-line bg-canvas/70 px-3.5 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-medium text-ink">{t("settings.clipsDir")}</p>
+                <p className="mt-0.5 break-all font-mono text-[11px] text-ink-muted">
+                  {settings?.clipsDir ?? t("sidebar.loading")}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => void handleChooseClipsDir()}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line-strong bg-elevated px-3 text-xs font-medium text-ink hover:bg-interactive disabled:opacity-50"
+                >
+                  <Folder className="h-3.5 w-3.5" />
+                  {t("settings.chooseFolder")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void openClipsFolder()}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line-strong bg-elevated px-3 text-xs font-medium text-ink hover:bg-interactive"
+                >
+                  <FolderOpen className="h-3.5 w-3.5" />
+                  {t("common.open")}
+                </button>
+              </div>
             </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                disabled={isBusy}
-                onClick={() => void handleChooseClipsDir()}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line-strong bg-elevated px-3 text-xs font-medium text-ink hover:bg-interactive disabled:opacity-50"
-              >
-                <Folder className="h-3.5 w-3.5" />
-                {t("settings.chooseFolder")}
-              </button>
-              <button
-                type="button"
-                onClick={() => void openClipsFolder()}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line-strong bg-elevated px-3 text-xs font-medium text-ink hover:bg-interactive"
-              >
-                <FolderOpen className="h-3.5 w-3.5" />
-                {t("common.open")}
-              </button>
+
+            <div className="grid grid-cols-1 gap-2 border-t border-line/70 pt-2.5 sm:grid-cols-2">
+              <div className="flex items-center justify-between gap-2 rounded-md border border-line/80 bg-surface/70 px-2.5 py-1.5">
+                <div className="min-w-0">
+                  <p className="text-[10px] font-medium uppercase tracking-wider text-ink-subtle">
+                    {t("settings.clipsSubfolder")}
+                  </p>
+                  <p className="truncate font-mono text-[11px] text-ink-muted">
+                    {settings?.clipsDir ? `${settings.clipsDir}\\clips` : "clips"}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void openClipsFolder("clips")}
+                  className="inline-flex h-6 shrink-0 items-center gap-1 rounded border border-line-strong bg-elevated px-2 text-[10px] font-medium text-ink hover:bg-interactive"
+                >
+                  <FolderOpen className="h-3 w-3" />
+                  {t("common.open")}
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 rounded-md border border-line/80 bg-surface/70 px-2.5 py-1.5">
+                <div className="min-w-0">
+                  <p className="text-[10px] font-medium uppercase tracking-wider text-ink-subtle">
+                    {t("settings.screenshotsSubfolder")}
+                  </p>
+                  <p className="truncate font-mono text-[11px] text-ink-muted">
+                    {settings?.clipsDir ? `${settings.clipsDir}\\screenshots` : "screenshots"}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void openClipsFolder("screenshots")}
+                  className="inline-flex h-6 shrink-0 items-center gap-1 rounded border border-line-strong bg-elevated px-2 text-[10px] font-medium text-ink hover:bg-interactive"
+                >
+                  <FolderOpen className="h-3 w-3" />
+                  {t("common.open")}
+                </button>
+              </div>
             </div>
+
+            <p className="text-[10px] text-ink-subtle">{t("settings.legacyRootNote")}</p>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-line bg-canvas/70 px-3.5 py-3">
@@ -1045,7 +1230,7 @@ export function SettingsPage({
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <InfoRow
               label={t("settings.version")}
-              value={`Clipper v${snapshot?.appVersion ?? "0.2.7"}`}
+              value={`Clipper v${snapshot?.appVersion ?? "0.2.8"}`}
             />
             <InfoRow
               label={t("settings.activeEncoder")}
