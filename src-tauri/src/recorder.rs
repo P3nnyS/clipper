@@ -142,17 +142,59 @@ pub fn is_buffer_stale(last_progress_elapsed: Duration, timeout: Duration) -> bo
     last_progress_elapsed >= timeout
 }
 
-/// Returns progressive auto-recovery backoff delay in milliseconds
-/// (`500 ms -> 1s -> 2s -> 4s -> 8s -> max 10s`).
+/// Captures the stream parameters that must match across a transient DXGI reset
+/// (`Alt-Tab` / `DXGI_ERROR_ACCESS_LOST`) to safely keep completed buffer segments.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CaptureSignature {
+    pub output_idx: u32,
+    pub resolution: Option<(u32, u32)>,
+    pub fps: u32,
+    pub multi_track_audio: bool,
+}
+
+/// Returns `true` when a transient recovery may preserve completed buffer segments
+/// (identical capture signature and fewer than 3 consecutive empty failures).
+pub fn should_preserve_buffer_on_recovery(
+    prev_sig: Option<&CaptureSignature>,
+    next_sig: &CaptureSignature,
+    consecutive_empty_failures: u32,
+) -> bool {
+    prev_sig == Some(next_sig) && consecutive_empty_failures < 3
+}
+
+/// Returns progressive auto-recovery backoff delay in milliseconds:
+/// fast transient retry (`200 ms`), then progressive backoff (`500 ms -> 1s -> 2s -> 4s -> 8s -> max 10s`).
 pub fn recovery_backoff_ms(attempt: u32) -> u64 {
     match attempt {
-        0 | 1 => 500,
-        2 => 1_000,
-        3 => 2_000,
-        4 => 4_000,
-        5 => 8_000,
+        0 | 1 => 200,
+        2 => 500,
+        3 => 1_000,
+        4 => 2_000,
+        5 => 4_000,
+        6 => 8_000,
         _ => 10_000,
     }
+}
+
+/// Drops only the trailing actively-written (potentially partial or 0-byte) segment and any
+/// stray 0-byte segments, preserving all completed `.ts` files across a transient DXGI reset.
+/// Returns `(kept_count, kept_bytes, next_segment_start_number)`.
+pub fn prune_trailing_incomplete_segment_sync(dir: &Path) -> (usize, u64, u64) {
+    let mut segments = list_segments_sorted(dir);
+    if let Some((last_path, _)) = segments.pop() {
+        let _ = std::fs::remove_file(last_path);
+    }
+    segments.retain(|(path, size)| {
+        if *size == 0 {
+            let _ = std::fs::remove_file(path);
+            false
+        } else {
+            true
+        }
+    });
+    let total_bytes: u64 = segments.iter().map(|(_, sz)| *sz).sum();
+    let next_start = next_segment_start_number(dir);
+    (segments.len(), total_bytes, next_start)
 }
 
 /// Flushes stale ring-buffer segments after a frozen/crashed capture session so `F9`
@@ -308,8 +350,10 @@ struct ManualRecordingSession {
 pub struct RecorderManager {
     session: Mutex<Option<RunningSession>>,
     manual_session: Mutex<Option<ManualRecordingSession>>,
+    last_capture_sig: Mutex<Option<CaptureSignature>>,
     temp_buffer_dir: PathBuf,
     recovery_count: AtomicU32,
+    consecutive_empty_failures: AtomicU32,
     op_lock: tokio::sync::Mutex<()>,
 }
 
@@ -318,8 +362,10 @@ impl RecorderManager {
         Self {
             session: Mutex::new(None),
             manual_session: Mutex::new(None),
+            last_capture_sig: Mutex::new(None),
             temp_buffer_dir,
             recovery_count: AtomicU32::new(0),
+            consecutive_empty_failures: AtomicU32::new(0),
             op_lock: tokio::sync::Mutex::new(()),
         }
     }
@@ -334,6 +380,28 @@ impl RecorderManager {
 
     pub fn reset_recovery_count(&self) {
         self.recovery_count.store(0, Ordering::SeqCst);
+    }
+
+    pub fn consecutive_empty_failures(&self) -> u32 {
+        self.consecutive_empty_failures.load(Ordering::SeqCst)
+    }
+
+    pub fn bump_empty_failures(&self) -> u32 {
+        self.consecutive_empty_failures.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    pub fn reset_empty_failures(&self) {
+        self.consecutive_empty_failures.store(0, Ordering::SeqCst);
+    }
+
+    pub fn last_capture_sig(&self) -> Option<CaptureSignature> {
+        self.last_capture_sig.lock().ok().and_then(|g| g.clone())
+    }
+
+    pub fn set_last_capture_sig(&self, sig: Option<CaptureSignature>) {
+        if let Ok(mut g) = self.last_capture_sig.lock() {
+            *g = sig;
+        }
     }
 
     pub fn temp_buffer_dir(&self) -> &Path {
@@ -1005,6 +1073,7 @@ fn spawn_pruner_task(
     app: AppHandle,
     buffer_dir: PathBuf,
     clip_duration_secs: u32,
+    preserved_initial_buffer: bool,
     mut stop_rx: watch::Receiver<bool>,
 ) {
     let max_completed = max_completed_segments_for(clip_duration_secs) as usize;
@@ -1020,6 +1089,8 @@ fn spawn_pruner_task(
         let session_started_at = Instant::now();
         let mut last_progress_at = Instant::now();
         let mut last_progress_snapshot: Option<BufferProgressSnapshot> = None;
+        let mut saw_baseline = !preserved_initial_buffer;
+        let mut produced_new_segment = false;
         let mut healthy_reset_done = false;
 
         loop {
@@ -1039,15 +1110,23 @@ fn spawn_pruner_task(
                     .await
                     .unwrap_or((0, 0, BufferProgressSnapshot::default()));
 
-                    if has_buffer_progressed(last_progress_snapshot, progress) {
+                    let recorder = app.state::<RecorderManager>();
+                    if !saw_baseline {
+                        saw_baseline = true;
                         last_progress_snapshot = Some(progress);
                         last_progress_at = Instant::now();
+                    } else if has_buffer_progressed(last_progress_snapshot, progress) {
+                        last_progress_snapshot = Some(progress);
+                        last_progress_at = Instant::now();
+                        if !produced_new_segment {
+                            produced_new_segment = true;
+                            recorder.reset_empty_failures();
+                        }
                     }
 
                     let elapsed_ms = last_progress_at.elapsed().as_millis();
-                    let mut crashed_session: Option<(RunningSession, String, bool)> = None;
+                    let mut crashed_session: Option<(RunningSession, String, bool, bool)> = None;
                     let state = app.state::<AppState>();
-                    let recorder = app.state::<RecorderManager>();
                     let mut is_running_now = false;
 
                     if let Ok(mut session_guard) = recorder.session.lock() {
@@ -1065,7 +1144,7 @@ fn spawn_pruner_task(
                                 };
                                 let should_recover = fatal_hit || !state.is_quitting();
                                 if let Some(dead) = session_guard.take() {
-                                    crashed_session = Some((dead, msg, should_recover));
+                                    crashed_session = Some((dead, msg, should_recover, true));
                                 }
                             } else if fatal_hit || stale_hit {
                                 let detail = session.format_stderr_tail().unwrap_or_default();
@@ -1082,7 +1161,7 @@ fn spawn_pruner_task(
                                     )
                                 };
                                 if let Some(stuck) = session_guard.take() {
-                                    crashed_session = Some((stuck, reason, true));
+                                    crashed_session = Some((stuck, reason, true, fatal_hit));
                                 }
                             } else {
                                 is_running_now = true;
@@ -1090,18 +1169,36 @@ fn spawn_pruner_task(
                         }
                     }
 
-                    if let Some((dead, reason, auto_recover)) = crashed_session {
+                    if let Some((dead, reason, auto_recover, is_transient)) = crashed_session {
+                        let empty_fails = if produced_new_segment {
+                            0
+                        } else {
+                            recorder.bump_empty_failures()
+                        };
+                        let preserve_on_recover = is_transient && empty_fails < 3;
                         let flush_dir = buffer_dir.clone();
-                        let (flushed_count, flushed_bytes) = tokio::task::spawn_blocking(move || {
-                            dead.terminate_gracefully();
-                            flush_stale_buffer_sync(&flush_dir)
-                        })
-                        .await
-                        .unwrap_or((0, 0));
+                        let (kept_count, kept_bytes, next_start) =
+                            tokio::task::spawn_blocking(move || {
+                                dead.terminate_gracefully();
+                                if preserve_on_recover {
+                                    prune_trailing_incomplete_segment_sync(&flush_dir)
+                                } else {
+                                    let (c, b) = flush_stale_buffer_sync(&flush_dir);
+                                    (c, b, 0)
+                                }
+                            })
+                            .await
+                            .unwrap_or((0, 0, 0));
 
-                        crate::logger::warn(&format!(
-                            "Watchdog tripped: {reason} | flushed stale temp_buffer | auto_recover={auto_recover}"
-                        ));
+                        if preserve_on_recover {
+                            crate::logger::warn(&format!(
+                                "Watchdog tripped (transient): {reason} | preserved {kept_count} completed segments (next_seg={next_start}) | auto_recover={auto_recover}"
+                            ));
+                        } else {
+                            crate::logger::warn(&format!(
+                                "Watchdog tripped: {reason} | flushed stale temp_buffer (empty_fails={empty_fails}) | auto_recover={auto_recover}"
+                            ));
+                        }
 
                         if auto_recover
                             && !state.is_quitting()
@@ -1112,13 +1209,14 @@ fn spawn_pruner_task(
                             let hint = (attempt >= 3).then(|| "borderless_hint".to_string());
                             let delay_ms = recovery_backoff_ms(attempt);
                             crate::logger::info(&format!(
-                                "Auto-recovery attempt #{attempt} scheduled in {delay_ms} ms"
+                                "Auto-recovery attempt #{attempt} scheduled in {delay_ms} ms (preserve={preserve_on_recover})"
                             ));
                             state.set_reconnecting(true, attempt, hint);
+                            let kept_completed = kept_count.min(max_completed);
                             let _ = state.update_recorder_metrics(
-                                flushed_count,
-                                0,
-                                flushed_bytes,
+                                kept_count,
+                                kept_completed,
+                                kept_bytes,
                                 None,
                                 None,
                                 None,
@@ -1142,14 +1240,21 @@ fn spawn_pruner_task(
                                     && !rec.is_manual_recording()
                                     && !rec.is_running()
                                 {
-                                    let _ = start_recording(&app_recover).await;
+                                    let _ = start_recording_internal(
+                                        &app_recover,
+                                        None,
+                                        None,
+                                        preserve_on_recover,
+                                        true,
+                                    )
+                                    .await;
                                 }
                             });
                         } else {
                             let _ = state.update_recorder_metrics(
-                                flushed_count,
-                                0,
-                                flushed_bytes,
+                                kept_count,
+                                kept_count.min(max_completed),
+                                kept_bytes,
                                 None,
                                 None,
                                 None,
@@ -1214,7 +1319,7 @@ fn spawn_pruner_task(
 }
 
 pub async fn start_recording(app: &AppHandle) -> Result<(), String> {
-    start_recording_internal(app, None, None, false).await
+    start_recording_internal(app, None, None, false, false).await
 }
 
 async fn start_recording_internal(
@@ -1222,6 +1327,7 @@ async fn start_recording_internal(
     explicit_output_idx: Option<u32>,
     explicit_notice: Option<String>,
     preserve_buffer: bool,
+    from_recovery: bool,
 ) -> Result<(), String> {
     let recorder = app.state::<RecorderManager>();
     let _op_guard = recorder.op_lock.lock().await;
@@ -1274,6 +1380,23 @@ async fn start_recording_internal(
         let _ = app.emit(APP_STATE_CHANGED_EVENT, snapshot);
     }
 
+    let next_sig = CaptureSignature {
+        output_idx: target_output_idx,
+        resolution: monitor_resolution,
+        fps: capture_fps,
+        multi_track_audio: settings.multi_track_audio,
+    };
+    let effective_preserve = if from_recovery {
+        preserve_buffer
+            && should_preserve_buffer_on_recovery(
+                recorder.last_capture_sig().as_ref(),
+                &next_sig,
+                recorder.consecutive_empty_failures(),
+            )
+    } else {
+        preserve_buffer
+    };
+
     let buffer_dir = recorder.temp_buffer_dir().to_path_buf();
     let clip_duration_secs = settings.clip_duration_secs;
     let max_completed = max_completed_segments_for(clip_duration_secs) as usize;
@@ -1292,7 +1415,7 @@ async fn start_recording_internal(
                 &settings,
                 capture_fps,
                 &buffer_dir,
-                !preserve_buffer,
+                !effective_preserve,
                 None,
             ) {
                 Ok(mut session) => {
@@ -1336,8 +1459,9 @@ async fn start_recording_internal(
             if let Ok(mut guard) = recorder.session.lock() {
                 *guard = Some(session);
             }
+            recorder.set_last_capture_sig(Some(next_sig));
 
-            let (init_count, init_bytes) = if preserve_buffer {
+            let (init_count, init_bytes) = if effective_preserve {
                 let segments = list_segments_sorted(recorder.temp_buffer_dir());
                 let total_bytes: u64 = segments.iter().map(|(_, sz)| *sz).sum();
                 (segments.len(), total_bytes)
@@ -1366,6 +1490,7 @@ async fn start_recording_internal(
                 app.clone(),
                 recorder.temp_buffer_dir().to_path_buf(),
                 clip_duration_secs,
+                effective_preserve && init_count > 0,
                 stop_rx,
             );
 
@@ -1428,6 +1553,7 @@ pub async fn pause_recording(app: &AppHandle, clear_segments: bool) {
     let _ = state.update_recorder_metrics(count, completed, bytes, None, None, None, false, None, None);
     state.set_reconnecting(false, 0, None);
     recorder.reset_recovery_count();
+    recorder.reset_empty_failures();
     if let Ok((st, app_settings)) = state.set_recording_status(RecordingStatus::Paused) {
         tray::sync_tray(app, st, app_settings.show_tray_status_badge);
     }
@@ -1457,7 +1583,7 @@ pub async fn restart_if_running(app: &AppHandle) -> Result<(), String> {
         return Ok(());
     }
     pause_recording(app, true).await;
-    start_recording_internal(app, None, None, false).await
+    start_recording_internal(app, None, None, false, false).await
 }
 
 pub async fn restart_preserving_buffer(app: &AppHandle) -> Result<(), String> {
@@ -1466,7 +1592,7 @@ pub async fn restart_preserving_buffer(app: &AppHandle) -> Result<(), String> {
         return Ok(());
     }
     pause_recording(app, false).await;
-    start_recording_internal(app, None, None, true).await
+    start_recording_internal(app, None, None, true, false).await
 }
 
 pub async fn restart_for_monitor(
@@ -1479,7 +1605,7 @@ pub async fn restart_for_monitor(
         return Ok(());
     }
     pause_recording(app, false).await;
-    start_recording_internal(app, Some(target_output_idx), notice, true).await
+    start_recording_internal(app, Some(target_output_idx), notice, true, false).await
 }
 
 pub async fn start_manual_recording(app: &AppHandle) -> Result<(), String> {
@@ -2106,15 +2232,61 @@ mod tests {
         assert!(!is_buffer_stale(Duration::from_millis(4900), STALE_BUFFER_TIMEOUT));
         assert!(is_buffer_stale(Duration::from_secs(5), STALE_BUFFER_TIMEOUT));
         assert!(is_buffer_stale(Duration::from_secs(7), STALE_BUFFER_TIMEOUT));
-        assert_eq!(recovery_backoff_ms(1), 500);
-        assert_eq!(recovery_backoff_ms(2), 1_000);
-        assert_eq!(recovery_backoff_ms(3), 2_000);
-        assert_eq!(recovery_backoff_ms(4), 4_000);
-        assert_eq!(recovery_backoff_ms(5), 8_000);
-        assert_eq!(recovery_backoff_ms(6), 10_000);
+        assert_eq!(recovery_backoff_ms(1), 200);
+        assert_eq!(recovery_backoff_ms(2), 500);
+        assert_eq!(recovery_backoff_ms(3), 1_000);
+        assert_eq!(recovery_backoff_ms(4), 2_000);
+        assert_eq!(recovery_backoff_ms(5), 4_000);
+        assert_eq!(recovery_backoff_ms(6), 8_000);
+        assert_eq!(recovery_backoff_ms(7), 10_000);
         assert_eq!(recovery_backoff_ms(25), 10_000);
         assert!(STALE_STARTUP_GRACE >= Duration::from_millis(4500));
         assert!(STALE_BUFFER_TIMEOUT >= Duration::from_secs(5));
+    }
+
+    #[test]
+    fn preserves_completed_segments_on_transient_dxgi_reset_and_advances_seg_start() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("clipper_alttab_preserve_{nonce}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Completed segments 0..=2 plus an interrupted trailing 0-byte segment 3.
+        std::fs::write(dir.join("seg_000000.ts"), vec![1u8; 4096]).unwrap();
+        std::fs::write(dir.join("seg_000001.ts"), vec![1u8; 4096]).unwrap();
+        std::fs::write(dir.join("seg_000002.ts"), vec![1u8; 4096]).unwrap();
+        std::fs::write(dir.join("seg_000003.ts"), Vec::<u8>::new()).unwrap();
+
+        let sig = CaptureSignature {
+            output_idx: 0,
+            resolution: Some((2560, 1440)),
+            fps: 90,
+            multi_track_audio: true,
+        };
+        assert!(should_preserve_buffer_on_recovery(Some(&sig), &sig, 0));
+        assert!(should_preserve_buffer_on_recovery(Some(&sig), &sig, 2));
+
+        let (kept_count, kept_bytes, next_start) = prune_trailing_incomplete_segment_sync(&dir);
+        assert_eq!(kept_count, 3);
+        assert_eq!(kept_bytes, 4096 * 3);
+        assert_eq!(next_start, 3);
+        assert!(!dir.join("seg_000003.ts").exists());
+        assert!(dir.join("seg_000002.ts").is_file());
+
+        // Changing resolution, FPS, monitor, multi-track, or hitting >=3 empty failures forces clean flush.
+        let diff_res = CaptureSignature { resolution: Some((1920, 1080)), ..sig.clone() };
+        let diff_fps = CaptureSignature { fps: 60, ..sig.clone() };
+        let diff_mon = CaptureSignature { output_idx: 1, ..sig.clone() };
+        let diff_aud = CaptureSignature { multi_track_audio: false, ..sig.clone() };
+        assert!(!should_preserve_buffer_on_recovery(Some(&sig), &diff_res, 0));
+        assert!(!should_preserve_buffer_on_recovery(Some(&sig), &diff_fps, 0));
+        assert!(!should_preserve_buffer_on_recovery(Some(&sig), &diff_mon, 0));
+        assert!(!should_preserve_buffer_on_recovery(Some(&sig), &diff_aud, 0));
+        assert!(!should_preserve_buffer_on_recovery(Some(&sig), &sig, 3));
+        assert!(!should_preserve_buffer_on_recovery(None, &sig, 0));
+
+        clear_buffer_dir_sync(&dir, true);
     }
 
     #[test]
