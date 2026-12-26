@@ -302,5 +302,6 @@
   "editor.cropAndSave": "Cortar e salvar",
   "editor.cropping": "Cortando…",
   "editor.screenshotSavedOverwrite": "Cortada sem perdas e salva sobre {name}.",
-  "editor.screenshotSavedNew": "Captura recortada salva: {name}"
+  "editor.screenshotSavedNew": "Captura recortada salva: {name}",
+  "editor.otherScreenshots": "Outras capturas"
 }

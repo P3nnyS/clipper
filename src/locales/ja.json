@@ -302,5 +302,6 @@
   "editor.cropAndSave": "切り抜いて保存",
   "editor.cropping": "切り抜き中…",
   "editor.screenshotSavedOverwrite": "ロスレスで切り抜き、{name} に上書き保存しました。",
-  "editor.screenshotSavedNew": "切り抜いたスクリーンショットを保存しました: {name}"
+  "editor.screenshotSavedNew": "切り抜いたスクリーンショットを保存しました: {name}",
+  "editor.otherScreenshots": "他のスクリーンショット"
 }

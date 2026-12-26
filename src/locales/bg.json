@@ -302,5 +302,6 @@
   "editor.cropAndSave": "Изрежи и запази",
   "editor.cropping": "Изрязване…",
   "editor.screenshotSavedOverwrite": "Изрязано без загуби и записано върху {name}.",
-  "editor.screenshotSavedNew": "Запазена изрязана снимка: {name}"
+  "editor.screenshotSavedNew": "Запазена изрязана снимка: {name}",
+  "editor.otherScreenshots": "Други снимки"
 }

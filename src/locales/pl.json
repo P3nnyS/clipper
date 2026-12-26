@@ -302,5 +302,6 @@
   "editor.cropAndSave": "Przytnij i zapisz",
   "editor.cropping": "Przycinanie…",
   "editor.screenshotSavedOverwrite": "Przycięto bezstratnie i zapisano na {name}.",
-  "editor.screenshotSavedNew": "Zapisano przycięty zrzut: {name}"
+  "editor.screenshotSavedNew": "Zapisano przycięty zrzut: {name}",
+  "editor.otherScreenshots": "Inne zrzuty"
 }

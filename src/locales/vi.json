@@ -302,5 +302,6 @@
   "editor.cropAndSave": "Cắt & Lưu",
   "editor.cropping": "Đang cắt…",
   "editor.screenshotSavedOverwrite": "Đã cắt không mất chất lượng và ghi đè {name}.",
-  "editor.screenshotSavedNew": "Đã lưu ảnh chụp đã cắt: {name}"
+  "editor.screenshotSavedNew": "Đã lưu ảnh chụp đã cắt: {name}",
+  "editor.otherScreenshots": "Ảnh chụp khác"
 }

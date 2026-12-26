@@ -302,5 +302,6 @@
   "editor.cropAndSave": "Decupează și salvează",
   "editor.cropping": "Se decupează…",
   "editor.screenshotSavedOverwrite": "Decupat fără pierderi și salvat peste {name}.",
-  "editor.screenshotSavedNew": "Captură decupată salvată: {name}"
+  "editor.screenshotSavedNew": "Captură decupată salvată: {name}",
+  "editor.otherScreenshots": "Alte capturi"
 }

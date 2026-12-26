@@ -302,5 +302,6 @@
   "editor.cropAndSave": "قص وحفظ",
   "editor.cropping": "جارٍ القص…",
   "editor.screenshotSavedOverwrite": "تم القص دون فقدان وحُفظ فوق {name}.",
-  "editor.screenshotSavedNew": "تم حفظ اللقطة المقصوصة: {name}"
+  "editor.screenshotSavedNew": "تم حفظ اللقطة المقصوصة: {name}",
+  "editor.otherScreenshots": "لقطات أخرى"
 }

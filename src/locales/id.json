@@ -302,5 +302,6 @@
   "editor.cropAndSave": "Pangkas & Simpan",
   "editor.cropping": "Memangkas…",
   "editor.screenshotSavedOverwrite": "Dipangkas tanpa kehilangan dan menimpa {name}.",
-  "editor.screenshotSavedNew": "Screenshot pangkas disimpan: {name}"
+  "editor.screenshotSavedNew": "Screenshot pangkas disimpan: {name}",
+  "editor.otherScreenshots": "Screenshot Lainnya"
 }

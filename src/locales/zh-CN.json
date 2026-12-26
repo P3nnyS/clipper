@@ -302,5 +302,6 @@
   "editor.cropAndSave": "裁剪并保存",
   "editor.cropping": "正在裁剪…",
   "editor.screenshotSavedOverwrite": "已无损裁剪并覆盖 {name}。",
-  "editor.screenshotSavedNew": "已保存裁剪截图：{name}"
+  "editor.screenshotSavedNew": "已保存裁剪截图：{name}",
+  "editor.otherScreenshots": "其他截图"
 }

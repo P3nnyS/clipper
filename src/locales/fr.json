@@ -302,5 +302,6 @@
   "editor.cropAndSave": "Recadrer et enregistrer",
   "editor.cropping": "Recadrage…",
   "editor.screenshotSavedOverwrite": "Recadrée sans perte et enregistrée sur {name}.",
-  "editor.screenshotSavedNew": "Capture recadrée enregistrée : {name}"
+  "editor.screenshotSavedNew": "Capture recadrée enregistrée : {name}",
+  "editor.otherScreenshots": "Autres captures"
 }

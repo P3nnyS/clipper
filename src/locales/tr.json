@@ -302,5 +302,6 @@
   "editor.cropAndSave": "Kırp ve Kaydet",
   "editor.cropping": "Kırpılıyor…",
   "editor.screenshotSavedOverwrite": "{name} üzerine kayıpsız kırpılarak kaydedildi.",
-  "editor.screenshotSavedNew": "Kırpılmış ekran görüntüsü kaydedildi: {name}"
+  "editor.screenshotSavedNew": "Kırpılmış ekran görüntüsü kaydedildi: {name}",
+  "editor.otherScreenshots": "Diğer Ekran Görüntüleri"
 }

@@ -302,5 +302,6 @@
   "editor.cropAndSave": "Bijsnijden & opslaan",
   "editor.cropping": "Bijsnijden…",
   "editor.screenshotSavedOverwrite": "Verliesloos bijgesneden en opgeslagen over {name}.",
-  "editor.screenshotSavedNew": "Bijgesneden screenshot opgeslagen: {name}"
+  "editor.screenshotSavedNew": "Bijgesneden screenshot opgeslagen: {name}",
+  "editor.otherScreenshots": "Overige screenshots"
 }

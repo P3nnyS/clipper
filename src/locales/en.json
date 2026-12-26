@@ -302,5 +302,6 @@
   "editor.cropAndSave": "Crop & Save",
   "editor.cropping": "Cropping…",
   "editor.screenshotSavedOverwrite": "Cropped losslessly and saved over {name}.",
-  "editor.screenshotSavedNew": "Saved cropped screenshot: {name}"
+  "editor.screenshotSavedNew": "Saved cropped screenshot: {name}",
+  "editor.otherScreenshots": "Other Screenshots"
 }

@@ -163,6 +163,7 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
               mediaVersions={mediaVersions}
               activeEncoderName={snapshot?.encoderReport.active?.ffmpegName}
               onSelectClip={setEditingClip}
+              onSelectScreenshot={setEditingScreenshot}
               onClipUpdated={(updated) => {
                 setEditingClip(updated);
                 void refreshClips();

@@ -302,5 +302,6 @@
   "editor.cropAndSave": "Περικοπή & αποθήκευση",
   "editor.cropping": "Περικοπή…",
   "editor.screenshotSavedOverwrite": "Περικόπηκε χωρίς απώλειες και αποθηκεύτηκε πάνω στο {name}.",
-  "editor.screenshotSavedNew": "Αποθηκεύτηκε περικομμένο στιγμιότυπο: {name}"
+  "editor.screenshotSavedNew": "Αποθηκεύτηκε περικομμένο στιγμιότυπο: {name}",
+  "editor.otherScreenshots": "Άλλα στιγμιότυπα"
 }

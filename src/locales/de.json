@@ -302,5 +302,6 @@
   "editor.cropAndSave": "Zuschneiden & speichern",
   "editor.cropping": "Wird zugeschnitten…",
   "editor.screenshotSavedOverwrite": "Verlustfrei zugeschnitten und über {name} gespeichert.",
-  "editor.screenshotSavedNew": "Zugeschnittener Screenshot gespeichert: {name}"
+  "editor.screenshotSavedNew": "Zugeschnittener Screenshot gespeichert: {name}",
+  "editor.otherScreenshots": "Weitere Screenshots"
 }

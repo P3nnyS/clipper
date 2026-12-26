@@ -302,5 +302,6 @@
   "editor.cropAndSave": "자르기 및 저장",
   "editor.cropping": "자르는 중…",
   "editor.screenshotSavedOverwrite": "무손실로 잘라 {name}에 덮어썼습니다.",
-  "editor.screenshotSavedNew": "자른 스크린샷 저장됨: {name}"
+  "editor.screenshotSavedNew": "자른 스크린샷 저장됨: {name}",
+  "editor.otherScreenshots": "다른 스크린샷"
 }

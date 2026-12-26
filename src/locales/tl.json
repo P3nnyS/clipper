@@ -302,5 +302,6 @@
   "editor.cropAndSave": "I-crop at I-save",
   "editor.cropping": "Kino-crop…",
   "editor.screenshotSavedOverwrite": "Na-crop nang lossless at na-save sa {name}.",
-  "editor.screenshotSavedNew": "Na-save ang na-crop na screenshot: {name}"
+  "editor.screenshotSavedNew": "Na-save ang na-crop na screenshot: {name}",
+  "editor.otherScreenshots": "Ibang Screenshots"
 }

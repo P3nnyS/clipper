@@ -302,5 +302,6 @@
   "editor.cropAndSave": "Обрезать и сохранить",
   "editor.cropping": "Обрезка…",
   "editor.screenshotSavedOverwrite": "Обрезано без потерь и сохранено поверх {name}.",
-  "editor.screenshotSavedNew": "Обрезанный скриншот сохранён: {name}"
+  "editor.screenshotSavedNew": "Обрезанный скриншот сохранён: {name}",
+  "editor.otherScreenshots": "Другие скриншоты"
 }

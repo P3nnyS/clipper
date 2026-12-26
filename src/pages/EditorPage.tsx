@@ -57,6 +57,7 @@ interface EditorPageProps {
   mediaVersions: Record<string, number>;
   activeEncoderName?: string;
   onSelectClip: (clip: ClipItem) => void;
+  onSelectScreenshot: (item: ClipItem) => void;
   onClipUpdated: (clip: ClipItem) => void;
   onScreenshotUpdated: (item: ClipItem, overwritten: boolean) => void;
   onNavigate: (page: NavPage) => void;
@@ -107,6 +108,7 @@ export function EditorPage({
   mediaVersions,
   activeEncoderName,
   onSelectClip,
+  onSelectScreenshot,
   onClipUpdated,
   onScreenshotUpdated,
   onNavigate,
@@ -708,6 +710,7 @@ export function EditorPage({
         selectedScreenshot={selectedScreenshot}
         mediaVersions={mediaVersions}
         modeToggle={modeToggle}
+        onSelectScreenshot={onSelectScreenshot}
         onScreenshotUpdated={onScreenshotUpdated}
         onBackToScreenshots={() => onNavigate("screenshots")}
       />

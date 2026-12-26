@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   Crop,
   Image as ImageIcon,
@@ -23,8 +25,19 @@ interface ScreenshotCropViewProps {
   selectedScreenshot: ClipItem | null;
   mediaVersions: Record<string, number>;
   modeToggle: React.ReactNode;
+  onSelectScreenshot: (item: ClipItem) => void;
   onScreenshotUpdated: (item: ClipItem, overwritten: boolean) => void;
   onBackToScreenshots: () => void;
+}
+
+function splitShortScreenshotLabel(fileName: string): { prefix: string; time: string | null } {
+  const stem = fileName.replace(/\.png$/i, "");
+  const m = /^(.+?)_\d{4}-\d{2}-\d{2}_(\d{2})-(\d{2})-(\d{2})(.*)$/.exec(stem);
+  if (m) {
+    const suffix = m[5] ? ` ${m[5].replace(/^_/, "")}` : "";
+    return { prefix: m[1], time: `${m[2]}:${m[3]}:${m[4]}${suffix}` };
+  }
+  return { prefix: stem, time: null };
 }
 
 const DEFAULT_SHOT_CROP: CropRegion = {
@@ -48,11 +61,13 @@ export function ScreenshotCropView({
   selectedScreenshot,
   mediaVersions,
   modeToggle,
+  onSelectScreenshot,
   onScreenshotUpdated,
   onBackToScreenshots,
 }: ScreenshotCropViewProps) {
   const { t } = useI18n();
   const imgRef = useRef<HTMLImageElement | null>(null);
+  const stripScrollRef = useRef<HTMLDivElement | null>(null);
 
   const shot = selectedScreenshot ?? screenshots[0] ?? null;
 
@@ -67,6 +82,29 @@ export function ScreenshotCropView({
   const [isCopying, setIsCopying] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
+
+  const updateStripScrollState = useCallback(() => {
+    const el = stripScrollRef.current;
+    if (!el) {
+      setCanScrollLeft(false);
+      setCanScrollRight(false);
+      return;
+    }
+    setCanScrollLeft(el.scrollLeft > 4);
+    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+  }, []);
+
+  useEffect(() => {
+    updateStripScrollState();
+    window.addEventListener("resize", updateStripScrollState);
+    return () => window.removeEventListener("resize", updateStripScrollState);
+  }, [screenshots.length, updateStripScrollState]);
+
+  const scrollStrip = (direction: -1 | 1) => {
+    stripScrollRef.current?.scrollBy({ left: direction * 240, behavior: "smooth" });
+  };
 
   useEffect(() => {
     setRegion(DEFAULT_SHOT_CROP);
@@ -339,6 +377,100 @@ export function ScreenshotCropView({
           )}
         </div>
       </div>
+
+      {/* Compact Quick Screenshot Switcher Strip */}
+      {screenshots.length > 1 && (
+        <div className="shrink-0 space-y-1.5">
+          <div className="flex items-center justify-between">
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-subtle">
+              {t("editor.otherScreenshots")}
+            </p>
+            {(canScrollLeft || canScrollRight) && (
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  disabled={!canScrollLeft}
+                  onClick={() => scrollStrip(-1)}
+                  aria-label={t("editor.scrollLeft")}
+                  className="inline-flex h-5 w-5 items-center justify-center rounded border border-line bg-elevated text-ink-muted hover:text-ink disabled:opacity-35"
+                >
+                  <ChevronLeft className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  disabled={!canScrollRight}
+                  onClick={() => scrollStrip(1)}
+                  aria-label={t("editor.scrollRight")}
+                  className="inline-flex h-5 w-5 items-center justify-center rounded border border-line bg-elevated text-ink-muted hover:text-ink disabled:opacity-35"
+                >
+                  <ChevronRight className="h-3 w-3" />
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="relative" dir="ltr">
+            <div
+              ref={stripScrollRef}
+              onScroll={updateStripScrollState}
+              className="flex gap-2 overflow-x-auto pb-0.5"
+            >
+              {screenshots.map((item) => {
+                const selected = item.id === shot.id;
+                const itemVer = mediaVersions[item.path];
+                const thumbUrl = itemVer
+                  ? `${toAssetUrl(item.path)}?v=${itemVer}`
+                  : toAssetUrl(item.path);
+                const { prefix, time } = splitShortScreenshotLabel(item.fileName);
+                const resBadge =
+                  item.width && item.height ? `${item.width}×${item.height}` : "PNG";
+
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    title={item.fileName}
+                    onClick={() => {
+                      if (item.path !== shot.path) {
+                        setRegion(DEFAULT_SHOT_CROP);
+                        setAspect(null);
+                        onSelectScreenshot(item);
+                      }
+                    }}
+                    className={cn(
+                      "flex w-48 shrink-0 items-center gap-2 rounded-lg border p-1 text-start transition-colors",
+                      selected
+                        ? "border-accent/60 bg-accent-soft"
+                        : "border-line bg-surface hover:border-line-strong hover:bg-elevated",
+                    )}
+                  >
+                    <div className="relative h-9 w-16 shrink-0 overflow-hidden rounded bg-[#080a0d]">
+                      <img src={thumbUrl} alt="" loading="lazy" className="h-full w-full object-cover" />
+                      <span className="absolute bottom-0.5 end-0.5 rounded bg-black/80 px-1 py-px font-mono text-[8px] font-medium tabular-nums text-white">
+                        {resBadge}
+                      </span>
+                    </div>
+                    <div className="flex min-w-0 flex-1 items-baseline gap-1">
+                      <span className="min-w-0 truncate text-[11px] font-semibold text-ink">
+                        {prefix}
+                      </span>
+                      {time && (
+                        <span className="shrink-0 font-mono text-[10px] tabular-nums text-ink-muted">
+                          · {time}
+                        </span>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {canScrollRight && (
+              <div className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-canvas to-transparent" />
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -302,5 +302,6 @@
   "editor.cropAndSave": "ครอบตัดและบันทึก",
   "editor.cropping": "กำลังครอบตัด…",
   "editor.screenshotSavedOverwrite": "ครอบตัดแบบไม่สูญเสียและบันทึกทับ {name} แล้ว",
-  "editor.screenshotSavedNew": "บันทึกภาพที่ครอบตัดแล้ว: {name}"
+  "editor.screenshotSavedNew": "บันทึกภาพที่ครอบตัดแล้ว: {name}",
+  "editor.otherScreenshots": "ภาพหน้าจออื่น"
 }
