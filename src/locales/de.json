@@ -252,7 +252,7 @@
   "settings.version": "Version",
   "settings.activeEncoder": "Aktiver Encoder",
   "settings.stage": "Ausgabe",
-  "settings.releaseLabel": "v0.2.7 · Release",
+  "settings.releaseLabel": "v0.2.8 · Release",
   "hotkey.press": "Taste drücken…",
   "hotkey.hint": "Esc zum Abbrechen",
   "hotkey.invalid": "Strg/Alt/Umschalt + Taste oder F1–F12 nutzen.",

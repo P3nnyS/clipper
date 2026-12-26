@@ -252,7 +252,7 @@
   "settings.version": "버전",
   "settings.activeEncoder": "활성 인코더",
   "settings.stage": "릴리스",
-  "settings.releaseLabel": "v0.2.7 · 정식",
+  "settings.releaseLabel": "v0.2.8 · 정식",
   "hotkey.press": "키 입력…",
   "hotkey.hint": "Esc 취소",
   "hotkey.invalid": "Ctrl/Alt/Shift + 키 또는 F1–F12 사용.",
