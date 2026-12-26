@@ -268,5 +268,17 @@
   "editor.undo": "Deshacer",
   "editor.muteAudio": "Sin audio",
   "editor.muteAudioTooltip": "Elimina la pista de audio (-an) del clip exportado.",
-  "editor.autoSwitchedAccurate": "Los cortes múltiples requieren modo Precisión de fotograma para sincronizar audio/video; se cambió automáticamente."
+  "editor.autoSwitchedAccurate": "Los cortes múltiples requieren modo Precisión de fotograma para sincronizar audio/video; se cambió automáticamente.",
+  "editor.cropFocus": "Recortar / Enfocar",
+  "editor.cropEffectCrop": "Recortar",
+  "editor.cropEffectSpotlight": "Foco",
+  "editor.cropFree": "Libre",
+  "editor.autoSwitchedAccurateCrop": "Recortar / Foco requiere modo Precisión de fotograma; se cambió automáticamente.",
+  "editor.saveRawFrameTooltip": "Guardar el fotograma sin recortar como PNG",
+  "screenshots.copyImage": "Copiar imagen",
+  "screenshots.copiedToast": "Imagen copiada al portapapeles",
+  "screenshots.copyFailed": "No se pudo copiar la imagen",
+  "screenshots.zoomFit": "Ajustar",
+  "screenshots.zoomActual": "100%",
+  "viewer.showInFolder": "Mostrar en carpeta"
 }

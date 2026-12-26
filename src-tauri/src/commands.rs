@@ -5,7 +5,7 @@ use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_dialog::DialogExt;
 
 use crate::audio;
-use crate::clipper::{self, ClipSavePayload, TimeRange, TrimMode, CLIP_SAVED_EVENT};
+use crate::clipper::{self, ClipSavePayload, CropRegion, TimeRange, TrimMode, CLIP_SAVED_EVENT};
 use crate::encoder::{self, EncoderKind, EncoderReport};
 use crate::error::AppError;
 use crate::ffmpeg;
@@ -292,6 +292,7 @@ pub async fn trim_clip(
     trim_mode: Option<TrimMode>,
     segments: Option<Vec<TimeRange>>,
     mute_audio: Option<bool>,
+    crop_region: Option<CropRegion>,
 ) -> Result<ClipItem, AppError> {
     let state = app.state::<AppState>();
     let ffmpeg_path = state
@@ -321,6 +322,7 @@ pub async fn trim_clip(
             settings.quality_profile,
             segments,
             muted,
+            crop_region,
         )
     })
     .await

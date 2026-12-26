@@ -268,5 +268,17 @@
   "editor.undo": "Отмени",
   "editor.muteAudio": "Без звук",
   "editor.muteAudioTooltip": "Премахва аудио следата (-an) от експортирания клип.",
-  "editor.autoSwitchedAccurate": "Многосегментните изрязвания изискват Точност до кадър за A/V синхрон; превключено автоматично."
+  "editor.autoSwitchedAccurate": "Многосегментните изрязвания изискват Точност до кадър за A/V синхрон; превключено автоматично.",
+  "editor.cropFocus": "Изрязване / Фокус",
+  "editor.cropEffectCrop": "Изрежи",
+  "editor.cropEffectSpotlight": "Прожектор",
+  "editor.cropFree": "Свободно",
+  "editor.autoSwitchedAccurateCrop": "Изрязване / Прожектор изисква Точност до кадър; превключено автоматично.",
+  "editor.saveRawFrameTooltip": "Запази текущия суров кадър като PNG",
+  "screenshots.copyImage": "Копирай изображение",
+  "screenshots.copiedToast": "Изображението е копирано",
+  "screenshots.copyFailed": "Грешка при копиране",
+  "screenshots.zoomFit": "Побиране",
+  "screenshots.zoomActual": "100%",
+  "viewer.showInFolder": "Покажи в папката"
 }

@@ -7,6 +7,7 @@ import type {
   ClipItem,
   ClipSavePayload,
   ClipThumbnailReadyEvent,
+  CropRegion,
   EditorTimelineAssets,
   MonitorInfo,
   RecorderMetricsEvent,
@@ -268,6 +269,7 @@ export async function trimClip(params: {
   trimMode?: TrimMode;
   segments?: TimeRange[];
   muteAudio?: boolean;
+  cropRegion?: CropRegion;
 }): Promise<ClipItem> {
   if (!isTauriRuntime()) {
     throw new Error("Trimming only works in the desktop app.");

@@ -268,5 +268,17 @@
   "editor.undo": "Annuler",
   "editor.muteAudio": "Sans audio",
   "editor.muteAudioTooltip": "Supprime la piste audio (-an) du clip exporté.",
-  "editor.autoSwitchedAccurate": "Les coupes multiples exigent le mode Précis à l’image pour la synchro A/V ; bascule automatique."
+  "editor.autoSwitchedAccurate": "Les coupes multiples exigent le mode Précis à l’image pour la synchro A/V ; bascule automatique.",
+  "editor.cropFocus": "Recadrer / Focus",
+  "editor.cropEffectCrop": "Recadrer",
+  "editor.cropEffectSpotlight": "Projecteur",
+  "editor.cropFree": "Libre",
+  "editor.autoSwitchedAccurateCrop": "Recadrer / Projecteur nécessite le mode Précis à l’image ; bascule automatique.",
+  "editor.saveRawFrameTooltip": "Enregistrer l’image brute actuelle en PNG",
+  "screenshots.copyImage": "Copier l’image",
+  "screenshots.copiedToast": "Image copiée dans le presse-papiers",
+  "screenshots.copyFailed": "Échec de la copie",
+  "screenshots.zoomFit": "Ajuster",
+  "screenshots.zoomActual": "100%",
+  "viewer.showInFolder": "Afficher dans le dossier"
 }

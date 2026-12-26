@@ -268,5 +268,17 @@
   "editor.undo": "Rückgängig",
   "editor.muteAudio": "Ton entfernen",
   "editor.muteAudioTooltip": "Entfernt die Audiospur (-an) aus dem exportierten Clip.",
-  "editor.autoSwitchedAccurate": "Schnitte mit mehreren Segmenten erfordern den Modus Bildgenau für A/V-Sync; automatisch umgeschaltet."
+  "editor.autoSwitchedAccurate": "Schnitte mit mehreren Segmenten erfordern den Modus Bildgenau für A/V-Sync; automatisch umgeschaltet.",
+  "editor.cropFocus": "Zuschneiden / Fokus",
+  "editor.cropEffectCrop": "Zuschneiden",
+  "editor.cropEffectSpotlight": "Spotlight",
+  "editor.cropFree": "Frei",
+  "editor.autoSwitchedAccurateCrop": "Zuschneiden / Spotlight erfordert den Modus Bildgenau; automatisch umgeschaltet.",
+  "editor.saveRawFrameTooltip": "Aktuelles Rohbild als PNG speichern (ungeschnitten)",
+  "screenshots.copyImage": "Bild kopieren",
+  "screenshots.copiedToast": "Bild in Zwischenablage kopiert",
+  "screenshots.copyFailed": "Bild konnte nicht kopiert werden",
+  "screenshots.zoomFit": "Einpassen",
+  "screenshots.zoomActual": "100%",
+  "viewer.showInFolder": "Im Ordner anzeigen"
 }

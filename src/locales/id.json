@@ -268,5 +268,17 @@
   "editor.undo": "Urungkan",
   "editor.muteAudio": "Bisukan Audio",
   "editor.muteAudioTooltip": "Menghapus trek audio (-an) dari klip yang diekspor.",
-  "editor.autoSwitchedAccurate": "Potongan multi-segmen memerlukan mode Presisi Frame agar A/V sinkron; dialihkan otomatis."
+  "editor.autoSwitchedAccurate": "Potongan multi-segmen memerlukan mode Presisi Frame agar A/V sinkron; dialihkan otomatis.",
+  "editor.cropFocus": "Pangkas / Fokus",
+  "editor.cropEffectCrop": "Pangkas",
+  "editor.cropEffectSpotlight": "Sorotan",
+  "editor.cropFree": "Bebas",
+  "editor.autoSwitchedAccurateCrop": "Pangkas / Sorotan memerlukan mode Presisi Frame; dialihkan otomatis.",
+  "editor.saveRawFrameTooltip": "Simpan frame mentah saat ini sebagai PNG",
+  "screenshots.copyImage": "Salin Gambar",
+  "screenshots.copiedToast": "Gambar disalin ke clipboard",
+  "screenshots.copyFailed": "Gagal menyalin gambar",
+  "screenshots.zoomFit": "Pas",
+  "screenshots.zoomActual": "100%",
+  "viewer.showInFolder": "Tampilkan di folder"
 }

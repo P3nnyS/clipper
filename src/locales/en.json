@@ -268,5 +268,17 @@
   "editor.undo": "Undo",
   "editor.muteAudio": "Mute Audio",
   "editor.muteAudioTooltip": "Removes the audio track (-an) from the exported clip.",
-  "editor.autoSwitchedAccurate": "Multi-segment cuts require Frame-Accurate mode for A/V sync; switched automatically."
+  "editor.autoSwitchedAccurate": "Multi-segment cuts require Frame-Accurate mode for A/V sync; switched automatically.",
+  "editor.cropFocus": "Crop / Focus",
+  "editor.cropEffectCrop": "Crop",
+  "editor.cropEffectSpotlight": "Spotlight",
+  "editor.cropFree": "Free",
+  "editor.autoSwitchedAccurateCrop": "Crop / Spotlight requires Frame-Accurate mode; switched automatically.",
+  "editor.saveRawFrameTooltip": "Save current raw frame as PNG (uncropped)",
+  "screenshots.copyImage": "Copy Image",
+  "screenshots.copiedToast": "Image copied to clipboard",
+  "screenshots.copyFailed": "Failed to copy image",
+  "screenshots.zoomFit": "Fit",
+  "screenshots.zoomActual": "100%",
+  "viewer.showInFolder": "Show in folder"
 }

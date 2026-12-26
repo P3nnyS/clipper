@@ -268,5 +268,17 @@
   "editor.undo": "Annulla",
   "editor.muteAudio": "Rimuovi audio",
   "editor.muteAudioTooltip": "Rimuove la traccia audio (-an) dalla clip esportata.",
-  "editor.autoSwitchedAccurate": "I tagli multi-segmento richiedono la modalità Preciso al fotogramma per la sincronia A/V; attivata automaticamente."
+  "editor.autoSwitchedAccurate": "I tagli multi-segmento richiedono la modalità Preciso al fotogramma per la sincronia A/V; attivata automaticamente.",
+  "editor.cropFocus": "Ritaglia / Focus",
+  "editor.cropEffectCrop": "Ritaglia",
+  "editor.cropEffectSpotlight": "Spotlight",
+  "editor.cropFree": "Libero",
+  "editor.autoSwitchedAccurateCrop": "Ritaglia / Spotlight richiede la modalità Preciso al fotogramma; attivata automaticamente.",
+  "editor.saveRawFrameTooltip": "Salva il fotogramma originale come PNG",
+  "screenshots.copyImage": "Copia immagine",
+  "screenshots.copiedToast": "Immagine copiata negli appunti",
+  "screenshots.copyFailed": "Impossibile copiare l’immagine",
+  "screenshots.zoomFit": "Adatta",
+  "screenshots.zoomActual": "100%",
+  "viewer.showInFolder": "Mostra nella cartella"
 }

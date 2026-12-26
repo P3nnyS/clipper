@@ -268,5 +268,17 @@
   "editor.undo": "元に戻す",
   "editor.muteAudio": "音声を削除",
   "editor.muteAudioTooltip": "書き出しクリップから音声トラック (-an) を削除します。",
-  "editor.autoSwitchedAccurate": "複数区間のカットは音ズレ防止のためフレーム精度モードへ自動切り替えしました。"
+  "editor.autoSwitchedAccurate": "複数区間のカットは音ズレ防止のためフレーム精度モードへ自動切り替えしました。",
+  "editor.cropFocus": "切り抜き / フォーカス",
+  "editor.cropEffectCrop": "切り抜き",
+  "editor.cropEffectSpotlight": "スポットライト",
+  "editor.cropFree": "自由",
+  "editor.autoSwitchedAccurateCrop": "切り抜き / スポットライトはフレーム精度モードが必要なため自動切替しました。",
+  "editor.saveRawFrameTooltip": "現在の元フレームを PNG で保存（未切り抜き）",
+  "screenshots.copyImage": "画像をコピー",
+  "screenshots.copiedToast": "クリップボードにコピーしました",
+  "screenshots.copyFailed": "コピーに失敗しました",
+  "screenshots.zoomFit": "全体表示",
+  "screenshots.zoomActual": "100%",
+  "viewer.showInFolder": "フォルダーで表示"
 }

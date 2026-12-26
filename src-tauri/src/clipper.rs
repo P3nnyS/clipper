@@ -61,8 +61,97 @@ pub fn trim_encoder_candidates(mode: TrimMode, preferred: EncoderKind) -> Vec<En
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CropEffect {
+    #[default]
+    Crop,
+    Spotlight,
+}
+
+/// Normalized (`0.0..=1.0`) crop/focus region mapped against the actual rendered video frame.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CropRegion {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    #[serde(default)]
+    pub effect: CropEffect,
+}
+
+/// Resolves normalized `0..1` coordinates against `(src_w, src_h)` into even pixel integers
+/// `(x, y, w, h)` compatible with H.264 `yuv420p`/`nv12`, enforcing minimum `16×16`.
+pub fn resolve_even_crop_pixels(
+    region: CropRegion,
+    src_w: u32,
+    src_h: u32,
+) -> Result<(u32, u32, u32, u32), String> {
+    if !region.x.is_finite()
+        || !region.y.is_finite()
+        || !region.width.is_finite()
+        || !region.height.is_finite()
+    {
+        return Err("Invalid crop coordinates.".to_string());
+    }
+    let max_w = src_w & !1;
+    let max_h = src_h & !1;
+    if max_w < 16 || max_h < 16 {
+        return Err("Source video is too small to crop (min 16×16).".to_string());
+    }
+
+    let nx = region.x.clamp(0.0, 1.0);
+    let ny = region.y.clamp(0.0, 1.0);
+    let nw = region.width.clamp(0.0, 1.0 - nx);
+    let nh = region.height.clamp(0.0, 1.0 - ny);
+
+    let mut x = ((nx * max_w as f64).round() as u32) & !1;
+    let mut y = ((ny * max_h as f64).round() as u32) & !1;
+    let mut w = ((nw * max_w as f64).round() as u32) & !1;
+    let mut h = ((nh * max_h as f64).round() as u32) & !1;
+
+    if x >= max_w {
+        x = max_w - 16;
+    }
+    if y >= max_h {
+        y = max_h - 16;
+    }
+    w = w.min(max_w - x) & !1;
+    h = h.min(max_h - y) & !1;
+
+    if w < 16 || h < 16 {
+        return Err("Crop selection is too small (minimum 16×16 pixels).".to_string());
+    }
+    Ok((x, y, w, h))
+}
+
+/// Builds a `filter_complex` chain applying either hard `crop` or `Spotlight` focus blur/dim.
+pub fn build_crop_filter_chain(
+    input_label: &str,
+    output_label: &str,
+    region: CropRegion,
+    src_w: u32,
+    src_h: u32,
+) -> Result<String, String> {
+    let (x, y, w, h) = resolve_even_crop_pixels(region, src_w, src_h)?;
+    Ok(match region.effect {
+        CropEffect::Crop => format!("[{input_label}]crop={w}:{h}:{x}:{y},setsar=1[{output_label}]"),
+        CropEffect::Spotlight => {
+            let radius = (src_w.min(src_h) / 16).clamp(2, 10);
+            format!(
+                "[{input_label}]split=2[sp_bg][sp_fg];\
+                 [sp_bg]boxblur={radius}:2,eq=brightness=-0.28:saturation=0.55[sp_dim];\
+                 [sp_fg]crop={w}:{h}:{x}:{y}[sp_hi];\
+                 [sp_dim][sp_hi]overlay={x}:{y},setsar=1[{output_label}]"
+            )
+        }
+    })
+}
+
 /// Builds FFmpeg CLI arguments for either fast lossless (`-c copy`) or frame-accurate
-/// re-encoded trimming (active GPU encoder with `libx264` fallback), with optional `-an`.
+/// re-encoded trimming (active GPU encoder with `libx264` fallback), optional `-an`,
+/// and optional `CropRegion` (`Crop` or `Spotlight`).
 #[allow(clippy::too_many_arguments)]
 pub fn build_trim_ffmpeg_args(
     source_path: &Path,
@@ -75,10 +164,16 @@ pub fn build_trim_ffmpeg_args(
     fps: u32,
     profile: QualityProfile,
     resolution: Option<(u32, u32)>,
+    crop_region: Option<CropRegion>,
 ) -> Vec<String> {
     let start_str = format!("{start_secs:.3}");
     let end_str = format!("{end_secs:.3}");
     let duration_str = format!("{:.3}", (end_secs - start_secs).max(0.2));
+    let effective_mode = if crop_region.is_some() {
+        TrimMode::FrameAccurate
+    } else {
+        mode
+    };
     let mut args = vec![
         "-hide_banner".to_string(),
         "-loglevel".to_string(),
@@ -86,7 +181,7 @@ pub fn build_trim_ffmpeg_args(
         "-y".to_string(),
     ];
 
-    match mode {
+    match effective_mode {
         TrimMode::LosslessCopy => {
             args.extend(["-ss", &start_str, "-to", &end_str, "-i"].into_iter().map(str::to_string));
             args.push(source_path.to_string_lossy().into_owned());
@@ -106,6 +201,18 @@ pub fn build_trim_ffmpeg_args(
             args.push("-i".to_string());
             args.push(source_path.to_string_lossy().into_owned());
             args.extend(["-ss", &start_str, "-t", &duration_str].into_iter().map(str::to_string));
+
+            if let (Some(region), Some((sw, sh))) = (crop_region, resolution) {
+                if let Ok(chain) = build_crop_filter_chain("0:v", "vout", region, sw, sh) {
+                    args.push("-filter_complex".to_string());
+                    args.push(chain);
+                    args.extend(["-map", "[vout]"].into_iter().map(str::to_string));
+                    if !mute_audio {
+                        args.extend(["-map", "0:a?"].into_iter().map(str::to_string));
+                    }
+                }
+            }
+
             args.extend(crate::encoder::build_encoder_args(
                 encoder_kind,
                 fps.max(1),
@@ -134,8 +241,8 @@ pub fn build_trim_ffmpeg_args(
     args
 }
 
-/// Builds a single-pass `filter_complex` (`trim` / optional `atrim` + `concat`) command
-/// to stitch multiple non-contiguous kept segments with exact A/V sync.
+/// Builds a single-pass `filter_complex` (`trim` / optional `atrim` + `concat` + optional crop/spotlight)
+/// command to stitch multiple non-contiguous kept segments with exact A/V sync.
 #[allow(clippy::too_many_arguments)]
 pub fn build_multi_segment_trim_ffmpeg_args(
     source_path: &Path,
@@ -147,9 +254,18 @@ pub fn build_multi_segment_trim_ffmpeg_args(
     fps: u32,
     profile: QualityProfile,
     resolution: Option<(u32, u32)>,
+    crop_region: Option<CropRegion>,
 ) -> Vec<String> {
     let include_audio = has_audio && !mute_audio;
-    let mut chains = Vec::with_capacity(segments.len() * 2 + 1);
+    let crop_chain = match (crop_region, resolution) {
+        (Some(region), Some((sw, sh))) => {
+            build_crop_filter_chain("vraw", "vout", region, sw, sh).ok()
+        }
+        _ => None,
+    };
+    let concat_v_label = if crop_chain.is_some() { "vraw" } else { "vout" };
+
+    let mut chains = Vec::with_capacity(segments.len() * 2 + 2);
     let mut concat_inputs = String::new();
 
     for (idx, seg) in segments.iter().enumerate() {
@@ -169,14 +285,18 @@ pub fn build_multi_segment_trim_ffmpeg_args(
 
     if include_audio {
         chains.push(format!(
-            "{concat_inputs}concat=n={}:v=1:a=1[vout][aout]",
+            "{concat_inputs}concat=n={}:v=1:a=1[{concat_v_label}][aout]",
             segments.len()
         ));
     } else {
         chains.push(format!(
-            "{concat_inputs}concat=n={}:v=1:a=0[vout]",
+            "{concat_inputs}concat=n={}:v=1:a=0[{concat_v_label}]",
             segments.len()
         ));
+    }
+
+    if let Some(chain) = crop_chain {
+        chains.push(chain);
     }
 
     let mut args = vec![
@@ -1607,6 +1727,7 @@ mod tests {
             60,
             QualityProfile::High,
             Some((1920, 1080)),
+            None,
         );
         let ss_pos = copy_args.iter().position(|a| a == "-ss").unwrap();
         let i_pos = copy_args.iter().position(|a| a == "-i").unwrap();
@@ -1625,6 +1746,7 @@ mod tests {
             60,
             QualityProfile::High,
             Some((1920, 1080)),
+            None,
         );
         assert!(muted_copy_args.windows(2).any(|w| w == ["-c:v", "copy"]));
         assert!(muted_copy_args.iter().any(|a| a == "-an"));
@@ -1640,6 +1762,7 @@ mod tests {
             60,
             QualityProfile::Ultra,
             Some((1920, 1080)),
+            None,
         );
         let acc_ss_pos = acc_nvenc.iter().position(|a| a == "-ss").unwrap();
         let acc_i_pos = acc_nvenc.iter().position(|a| a == "-i").unwrap();
@@ -1660,6 +1783,7 @@ mod tests {
             30,
             QualityProfile::Balanced,
             Some((1280, 720)),
+            None,
         );
         assert!(acc_cpu.windows(2).any(|w| w == ["-c:v", "libx264"]));
         assert!(acc_cpu.windows(2).any(|w| w == ["-pix_fmt", "yuv420p"]));
@@ -1686,6 +1810,7 @@ mod tests {
             60,
             QualityProfile::High,
             Some((1920, 1080)),
+            None,
         );
         let fc_idx = with_audio.iter().position(|a| a == "-filter_complex").unwrap();
         let fc = &with_audio[fc_idx + 1];
@@ -1706,6 +1831,7 @@ mod tests {
             60,
             QualityProfile::High,
             Some((1920, 1080)),
+            None,
         );
         let sfc_idx = silent.iter().position(|a| a == "-filter_complex").unwrap();
         let sfc = &silent[sfc_idx + 1];
@@ -1724,11 +1850,89 @@ mod tests {
             60,
             QualityProfile::High,
             Some((1920, 1080)),
+            None,
         );
         let mfc_idx = muted.iter().position(|a| a == "-filter_complex").unwrap();
         assert!(!muted[mfc_idx + 1].contains("atrim"));
         assert!(muted.iter().any(|a| a == "-an"));
         assert!(muted.windows(2).any(|w| w == ["-c:v", "h264_nvenc"]));
+    }
+
+    #[test]
+    fn rounds_even_crop_pixels_and_builds_crop_and_spotlight_graphs() {
+        let crop = CropRegion {
+            x: 0.253,
+            y: 0.111,
+            width: 0.501,
+            height: 0.505,
+            effect: CropEffect::Crop,
+        };
+        let (x, y, w, h) = resolve_even_crop_pixels(crop, 1920, 1080).unwrap();
+        assert_eq!((x % 2, y % 2, w % 2, h % 2), (0, 0, 0, 0));
+        assert!(x + w <= 1920 && y + h <= 1080);
+        assert!(w >= 16 && h >= 16);
+
+        // Rejects too-small crops.
+        assert!(resolve_even_crop_pixels(
+            CropRegion { x: 0.1, y: 0.1, width: 0.002, height: 0.002, effect: CropEffect::Crop },
+            1920,
+            1080
+        )
+        .is_err());
+
+        // Clamps overflow coordinates cleanly.
+        let (cx, cy, cw, ch) = resolve_even_crop_pixels(
+            CropRegion { x: 0.8, y: 0.8, width: 0.9, height: 0.9, effect: CropEffect::Crop },
+            1920,
+            1080,
+        )
+        .unwrap();
+        assert_eq!(cx + cw, 1920);
+        assert_eq!(cy + ch, 1080);
+
+        let src = Path::new("C:/Clips/Game.mp4");
+        let dst = Path::new("C:/Clips/Game_crop.mp4");
+        let single_crop = build_trim_ffmpeg_args(
+            src,
+            dst,
+            1.0,
+            5.0,
+            TrimMode::LosslessCopy, // must auto-escalate to FrameAccurate when crop is set
+            false,
+            EncoderKind::Nvenc,
+            60,
+            QualityProfile::High,
+            Some((1920, 1080)),
+            Some(crop),
+        );
+        let fc_idx = single_crop.iter().position(|a| a == "-filter_complex").unwrap();
+        assert!(single_crop[fc_idx + 1].contains(&format!("[0:v]crop={w}:{h}:{x}:{y},setsar=1[vout]")));
+        assert!(single_crop.windows(2).any(|w| w == ["-c:v", "h264_nvenc"]));
+
+        let spotlight = CropRegion { effect: CropEffect::Spotlight, ..crop };
+        let segs = vec![
+            TimeRange { start_secs: 0.0, end_secs: 2.0 },
+            TimeRange { start_secs: 4.0, end_secs: 6.0 },
+        ];
+        let multi_spot = build_multi_segment_trim_ffmpeg_args(
+            src,
+            dst,
+            &segs,
+            true,
+            true,
+            EncoderKind::Libx264,
+            30,
+            QualityProfile::High,
+            Some((1920, 1080)),
+            Some(spotlight),
+        );
+        let mfc_idx = multi_spot.iter().position(|a| a == "-filter_complex").unwrap();
+        let mfc = &multi_spot[mfc_idx + 1];
+        assert!(mfc.contains("concat=n=2:v=1:a=0[vraw]"));
+        assert!(mfc.contains("[vraw]split=2[sp_bg][sp_fg]"));
+        assert!(mfc.contains("boxblur="));
+        assert!(mfc.contains("overlay="));
+        assert!(multi_spot.iter().any(|a| a == "-an"));
     }
 
     #[test]

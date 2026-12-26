@@ -268,5 +268,17 @@
   "editor.undo": "Ongedaan maken",
   "editor.muteAudio": "Audio dempen",
   "editor.muteAudioTooltip": "Verwijdert het audiospoor (-an) uit de geëxporteerde clip.",
-  "editor.autoSwitchedAccurate": "Meerdere segmenten vereisen Frame-nauwkeurig voor A/V-sync; automatisch gewisseld."
+  "editor.autoSwitchedAccurate": "Meerdere segmenten vereisen Frame-nauwkeurig voor A/V-sync; automatisch gewisseld.",
+  "editor.cropFocus": "Bijsnijden / Focus",
+  "editor.cropEffectCrop": "Bijsnijden",
+  "editor.cropEffectSpotlight": "Spotlight",
+  "editor.cropFree": "Vrij",
+  "editor.autoSwitchedAccurateCrop": "Bijsnijden / Spotlight vereist Frame-nauwkeurig; automatisch gewisseld.",
+  "editor.saveRawFrameTooltip": "Huidig origineel frame opslaan als PNG",
+  "screenshots.copyImage": "Afbeelding kopiëren",
+  "screenshots.copiedToast": "Afbeelding gekopieerd naar klembord",
+  "screenshots.copyFailed": "Kopiëren mislukt",
+  "screenshots.zoomFit": "Passend",
+  "screenshots.zoomActual": "100%",
+  "viewer.showInFolder": "Tonen in map"
 }

@@ -268,5 +268,17 @@
   "editor.undo": "撤销",
   "editor.muteAudio": "静音导出",
   "editor.muteAudioTooltip": "在导出剪辑时移除音轨 (-an)。",
-  "editor.autoSwitchedAccurate": "多片段剪切需要帧精确模式以保持音画同步；已自动切换。"
+  "editor.autoSwitchedAccurate": "多片段剪切需要帧精确模式以保持音画同步；已自动切换。",
+  "editor.cropFocus": "裁剪 / 聚焦",
+  "editor.cropEffectCrop": "裁剪",
+  "editor.cropEffectSpotlight": "聚光灯",
+  "editor.cropFree": "自由",
+  "editor.autoSwitchedAccurateCrop": "裁剪 / 聚光灯需要帧精确模式；已自动切换。",
+  "editor.saveRawFrameTooltip": "将当前原始帧保存为 PNG（未裁剪）",
+  "screenshots.copyImage": "复制图像",
+  "screenshots.copiedToast": "图像已复制到剪贴板",
+  "screenshots.copyFailed": "复制图像失败",
+  "screenshots.zoomFit": "适应",
+  "screenshots.zoomActual": "100%",
+  "viewer.showInFolder": "在文件夹中显示"
 }

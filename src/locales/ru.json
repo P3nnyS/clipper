@@ -268,5 +268,17 @@
   "editor.undo": "Отменить",
   "editor.muteAudio": "Без звука",
   "editor.muteAudioTooltip": "Удаляет аудиодорожку (-an) из экспортируемого клипа.",
-  "editor.autoSwitchedAccurate": "Вырезка нескольких фрагментов требует покадрового режима для синхронизации A/V; переключено автоматически."
+  "editor.autoSwitchedAccurate": "Вырезка нескольких фрагментов требует покадрового режима для синхронизации A/V; переключено автоматически.",
+  "editor.cropFocus": "Кадрирование / Фокус",
+  "editor.cropEffectCrop": "Кадрировать",
+  "editor.cropEffectSpotlight": "Подсветка",
+  "editor.cropFree": "Свободно",
+  "editor.autoSwitchedAccurateCrop": "Кадрирование / Подсветка требует покадрового режима; переключено автоматически.",
+  "editor.saveRawFrameTooltip": "Сохранить исходный текущий кадр как PNG",
+  "screenshots.copyImage": "Копировать",
+  "screenshots.copiedToast": "Изображение скопировано в буфер",
+  "screenshots.copyFailed": "Не удалось скопировать",
+  "screenshots.zoomFit": "По размеру",
+  "screenshots.zoomActual": "100%",
+  "viewer.showInFolder": "Показать в папке"
 }

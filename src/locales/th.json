@@ -268,5 +268,17 @@
   "editor.undo": "เลิกทำ",
   "editor.muteAudio": "ปิดเสียงออก",
   "editor.muteAudioTooltip": "ลบแทร็กเสียง (-an) ออกจากคลิปที่ส่งออก",
-  "editor.autoSwitchedAccurate": "การตัดหลายช่วงต้องใช้โหมดแม่นยำระดับเฟรมเพื่อให้ภาพและเสียงตรงกัน ระบบสลับให้อัตโนมัติ"
+  "editor.autoSwitchedAccurate": "การตัดหลายช่วงต้องใช้โหมดแม่นยำระดับเฟรมเพื่อให้ภาพและเสียงตรงกัน ระบบสลับให้อัตโนมัติ",
+  "editor.cropFocus": "ครอบตัด / โฟกัส",
+  "editor.cropEffectCrop": "ครอบตัด",
+  "editor.cropEffectSpotlight": "สปอตไลต์",
+  "editor.cropFree": "อิสระ",
+  "editor.autoSwitchedAccurateCrop": "ครอบตัด / สปอตไลต์ต้องใช้โหมดแม่นยำระดับเฟรม ระบบสลับให้อัตโนมัติ",
+  "editor.saveRawFrameTooltip": "บันทึกเฟรมต้นฉบับปัจจุบันเป็น PNG",
+  "screenshots.copyImage": "คัดลอกรูปภาพ",
+  "screenshots.copiedToast": "คัดลอกรูปภาพไปยังคลิปบอร์ดแล้ว",
+  "screenshots.copyFailed": "ไม่สามารถคัดลอกรูปภาพได้",
+  "screenshots.zoomFit": "พอดี",
+  "screenshots.zoomActual": "100%",
+  "viewer.showInFolder": "แสดงในโฟลเดอร์"
 }

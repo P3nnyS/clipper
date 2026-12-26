@@ -7,7 +7,7 @@ use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
 
-use crate::clipper::{self, TimeRange, TrimMode};
+use crate::clipper::{self, CropRegion, TimeRange, TrimMode};
 use crate::encoder::EncoderKind;
 use crate::ffmpeg::configure_background_command;
 use crate::settings::QualityProfile;
@@ -943,6 +943,7 @@ pub fn trim_clip_with_mode(
     profile: QualityProfile,
     segments: Option<Vec<TimeRange>>,
     mute_audio: bool,
+    crop_region: Option<CropRegion>,
 ) -> Result<ClipItem, String> {
     let valid_segments: Option<Vec<TimeRange>> = segments.map(|list| {
         list.into_iter()
@@ -970,7 +971,7 @@ pub fn trim_clip_with_mode(
     let is_multi_segment = valid_segments
         .as_ref()
         .is_some_and(|segs| segs.len() > 1);
-    let effective_mode = if is_multi_segment {
+    let effective_mode = if is_multi_segment || crop_region.is_some() {
         TrimMode::FrameAccurate
     } else {
         trim_mode
@@ -1012,6 +1013,11 @@ pub fn trim_clip_with_mode(
         (None, true)
     };
 
+    if let (Some(region), Some((sw, sh))) = (crop_region, resolution) {
+        // Validate crop dimensions early before launching FFmpeg.
+        let _ = clipper::resolve_even_crop_pixels(region, sw, sh)?;
+    }
+
     let candidates = clipper::trim_encoder_candidates(effective_mode, encoder_kind);
     let mut last_err: Option<String> = None;
     let mut succeeded = false;
@@ -1029,6 +1035,7 @@ pub fn trim_clip_with_mode(
                     fps,
                     profile,
                     resolution,
+                    crop_region,
                 )
             } else {
                 clipper::build_trim_ffmpeg_args(
@@ -1037,11 +1044,12 @@ pub fn trim_clip_with_mode(
                     single_start,
                     single_end,
                     effective_mode,
-                    mute_audio,
+                    mute_audio || !has_audio,
                     candidate,
                     fps,
                     profile,
                     resolution,
+                    crop_region,
                 )
             }
         } else {
@@ -1051,11 +1059,12 @@ pub fn trim_clip_with_mode(
                 single_start,
                 single_end,
                 effective_mode,
-                mute_audio,
+                mute_audio || !has_audio,
                 candidate,
                 fps,
                 profile,
                 resolution,
+                crop_region,
             )
         };
 
@@ -1142,6 +1151,7 @@ pub fn trim_clip(
         QualityProfile::High,
         None,
         false,
+        None,
     )
 }
 
@@ -1385,6 +1395,7 @@ mod tests {
             QualityProfile::Balanced,
             Some(keep.clone()),
             false,
+            None,
         )
         .unwrap();
         assert!(out_audio.duration_secs >= 1.7 && out_audio.duration_secs <= 2.4);
@@ -1404,6 +1415,7 @@ mod tests {
             QualityProfile::Balanced,
             Some(keep.clone()),
             false,
+            None,
         )
         .unwrap();
         assert!(out_silent.duration_secs >= 1.7 && out_silent.duration_secs <= 2.4);
@@ -1423,10 +1435,66 @@ mod tests {
             QualityProfile::Balanced,
             Some(keep),
             true,
+            None,
         )
         .unwrap();
         assert!(out_muted.duration_secs >= 1.7 && out_muted.duration_secs <= 2.4);
         assert!(!probe_media_metadata(&ffmpeg_path, Path::new(&out_muted.path)).has_audio);
+
+        // Crop 320×180 center 50% -> exact 160×90 output with audio preserved.
+        let cropped = trim_clip_with_mode(
+            &ffmpeg_path,
+            &dir,
+            &audio_mp4,
+            0.0,
+            2.0,
+            false,
+            TrimMode::FrameAccurate,
+            EncoderKind::Libx264,
+            15,
+            QualityProfile::Balanced,
+            None,
+            false,
+            Some(CropRegion {
+                x: 0.25,
+                y: 0.25,
+                width: 0.5,
+                height: 0.5,
+                effect: crate::clipper::CropEffect::Crop,
+            }),
+        )
+        .unwrap();
+        assert_eq!(cropped.width, Some(160));
+        assert_eq!(cropped.height, Some(90));
+        assert!(cropped.duration_secs >= 1.7 && cropped.duration_secs <= 2.3);
+        assert!(probe_media_metadata(&ffmpeg_path, Path::new(&cropped.path)).has_audio);
+
+        // Spotlight keeps original 320×180 resolution.
+        let focused = trim_clip_with_mode(
+            &ffmpeg_path,
+            &dir,
+            &audio_mp4,
+            0.0,
+            2.0,
+            false,
+            TrimMode::FrameAccurate,
+            EncoderKind::Libx264,
+            15,
+            QualityProfile::Balanced,
+            None,
+            false,
+            Some(CropRegion {
+                x: 0.25,
+                y: 0.25,
+                width: 0.5,
+                height: 0.5,
+                effect: crate::clipper::CropEffect::Spotlight,
+            }),
+        )
+        .unwrap();
+        assert_eq!(focused.width, Some(320));
+        assert_eq!(focused.height, Some(180));
+        assert!(probe_media_metadata(&ffmpeg_path, Path::new(&focused.path)).has_audio);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

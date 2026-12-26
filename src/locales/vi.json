@@ -268,5 +268,17 @@
   "editor.undo": "Hoàn tác",
   "editor.muteAudio": "Tắt âm thanh",
   "editor.muteAudioTooltip": "Loại bỏ rãnh âm thanh (-an) khỏi clip xuất ra.",
-  "editor.autoSwitchedAccurate": "Cắt nhiều đoạn cần chế độ Chính xác khung hình để đồng bộ hình/tiếng; đã tự động chuyển."
+  "editor.autoSwitchedAccurate": "Cắt nhiều đoạn cần chế độ Chính xác khung hình để đồng bộ hình/tiếng; đã tự động chuyển.",
+  "editor.cropFocus": "Cắt khung / Tiêu điểm",
+  "editor.cropEffectCrop": "Cắt khung",
+  "editor.cropEffectSpotlight": "Tâm điểm",
+  "editor.cropFree": "Tự do",
+  "editor.autoSwitchedAccurateCrop": "Cắt khung / Tâm điểm cần chế độ Chính xác khung hình; đã tự động chuyển.",
+  "editor.saveRawFrameTooltip": "Lưu khung hình gốc hiện tại dạng PNG",
+  "screenshots.copyImage": "Sao chép ảnh",
+  "screenshots.copiedToast": "Đã sao chép ảnh vào bộ nhớ tạm",
+  "screenshots.copyFailed": "Sao chép ảnh thất bại",
+  "screenshots.zoomFit": "Vừa khung",
+  "screenshots.zoomActual": "100%",
+  "viewer.showInFolder": "Hiển thị trong thư mục"
 }

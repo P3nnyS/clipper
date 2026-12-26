@@ -268,5 +268,17 @@
   "editor.undo": "I-undo",
   "editor.muteAudio": "Alisin ang Audio",
   "editor.muteAudioTooltip": "Tinatanggal ang audio track (-an) sa na-export na clip.",
-  "editor.autoSwitchedAccurate": "Kailangan ng Frame-Accurate mode para sa maraming putol at A/V sync; awtomatikong lumipat."
+  "editor.autoSwitchedAccurate": "Kailangan ng Frame-Accurate mode para sa maraming putol at A/V sync; awtomatikong lumipat.",
+  "editor.cropFocus": "I-crop / Focus",
+  "editor.cropEffectCrop": "I-crop",
+  "editor.cropEffectSpotlight": "Spotlight",
+  "editor.cropFree": "Malaya",
+  "editor.autoSwitchedAccurateCrop": "Kailangan ng Frame-Accurate mode para sa Crop / Spotlight; awtomatikong lumipat.",
+  "editor.saveRawFrameTooltip": "I-save ang kasalukuyang raw frame bilang PNG",
+  "screenshots.copyImage": "Kopyahin ang Larawan",
+  "screenshots.copiedToast": "Nakopya ang larawan sa clipboard",
+  "screenshots.copyFailed": "Hindi nakopya ang larawan",
+  "screenshots.zoomFit": "Fit",
+  "screenshots.zoomActual": "100%",
+  "viewer.showInFolder": "Ipakita sa folder"
 }

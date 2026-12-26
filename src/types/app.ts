@@ -26,6 +26,16 @@ export type OverlayCorner = "top-right" | "top-left";
 export type MediaKind = "video" | "screenshot";
 export type TrimMode = "lossless_copy" | "frame_accurate";
 
+export type CropEffect = "crop" | "spotlight";
+
+export interface CropRegion {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  effect: CropEffect;
+}
+
 export interface TimeRange {
   startSecs: number;
   endSecs: number;

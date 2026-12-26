@@ -268,5 +268,17 @@
   "editor.undo": "Cofnij",
   "editor.muteAudio": "Usuń dźwięk",
   "editor.muteAudioTooltip": "Usuwa ścieżkę audio (-an) z eksportowanego klipu.",
-  "editor.autoSwitchedAccurate": "Cięcia wielosegmentowe wymagają trybu Co do klatki dla synchronizacji A/V; przełączono automatycznie."
+  "editor.autoSwitchedAccurate": "Cięcia wielosegmentowe wymagają trybu Co do klatki dla synchronizacji A/V; przełączono automatycznie.",
+  "editor.cropFocus": "Kadrowanie / Fokus",
+  "editor.cropEffectCrop": "Kadruj",
+  "editor.cropEffectSpotlight": "Reflektor",
+  "editor.cropFree": "Dowolne",
+  "editor.autoSwitchedAccurateCrop": "Kadrowanie / Reflektor wymaga trybu Co do klatki; przełączono automatycznie.",
+  "editor.saveRawFrameTooltip": "Zapisz bieżącą surową klatkę jako PNG",
+  "screenshots.copyImage": "Kopiuj obraz",
+  "screenshots.copiedToast": "Obraz skopiowano do schowka",
+  "screenshots.copyFailed": "Nie udało się skopiować obrazu",
+  "screenshots.zoomFit": "Dopasuj",
+  "screenshots.zoomActual": "100%",
+  "viewer.showInFolder": "Pokaż w folderze"
 }

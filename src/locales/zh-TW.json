@@ -268,5 +268,17 @@
   "editor.undo": "復原",
   "editor.muteAudio": "靜音匯出",
   "editor.muteAudioTooltip": "匯出剪輯時移除音軌 (-an)。",
-  "editor.autoSwitchedAccurate": "多片段剪輯需要影格精確模式以保持影音同步；已自動切換。"
+  "editor.autoSwitchedAccurate": "多片段剪輯需要影格精確模式以保持影音同步；已自動切換。",
+  "editor.cropFocus": "裁切 / 聚焦",
+  "editor.cropEffectCrop": "裁切",
+  "editor.cropEffectSpotlight": "聚光燈",
+  "editor.cropFree": "自由",
+  "editor.autoSwitchedAccurateCrop": "裁切 / 聚光燈需要影格精確模式；已自動切換。",
+  "editor.saveRawFrameTooltip": "將目前原始影格儲存為 PNG（未裁切）",
+  "screenshots.copyImage": "複製圖片",
+  "screenshots.copiedToast": "圖片已複製至剪貼簿",
+  "screenshots.copyFailed": "複製圖片失敗",
+  "screenshots.zoomFit": "符合",
+  "screenshots.zoomActual": "100%",
+  "viewer.showInFolder": "在資料夾中顯示"
 }

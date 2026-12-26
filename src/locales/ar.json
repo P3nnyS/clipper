@@ -268,5 +268,17 @@
   "editor.undo": "تراجع",
   "editor.muteAudio": "إزالة الصوت",
   "editor.muteAudioTooltip": "يزيل مسار الصوت (-an) من المقطع المصدّر.",
-  "editor.autoSwitchedAccurate": "تتطلب المقاطع المتعددة وضع الدقة بالإطار لمزامنة الصوت والصورة؛ تم التبديل تلقائيًا."
+  "editor.autoSwitchedAccurate": "تتطلب المقاطع المتعددة وضع الدقة بالإطار لمزامنة الصوت والصورة؛ تم التبديل تلقائيًا.",
+  "editor.cropFocus": "قص / تركيز",
+  "editor.cropEffectCrop": "قص",
+  "editor.cropEffectSpotlight": "تسليط الضوء",
+  "editor.cropFree": "حر",
+  "editor.autoSwitchedAccurateCrop": "يتطلب القص / تسليط الضوء وضع الدقة بالإطار؛ تم التبديل تلقائيًا.",
+  "editor.saveRawFrameTooltip": "حفظ الإطار الأصلي الحالي كصورة PNG",
+  "screenshots.copyImage": "نسخ الصورة",
+  "screenshots.copiedToast": "تم نسخ الصورة إلى الحافظة",
+  "screenshots.copyFailed": "فشل نسخ الصورة",
+  "screenshots.zoomFit": "ملاءمة",
+  "screenshots.zoomActual": "100%",
+  "viewer.showInFolder": "إظهار في المجلد"
 }

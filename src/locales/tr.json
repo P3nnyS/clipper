@@ -268,5 +268,17 @@
   "editor.undo": "Geri Al (Ctrl+Z)",
   "editor.muteAudio": "Sesi Kapat",
   "editor.muteAudioTooltip": "Dışa aktarılan klipten ses akışını (-an) kaldırır.",
-  "editor.autoSwitchedAccurate": "Çok parçalı kesimler ses/görüntü senkronu için Kare Hassasiyetli mod gerektirir; otomatik geçildi."
+  "editor.autoSwitchedAccurate": "Çok parçalı kesimler ses/görüntü senkronu için Kare Hassasiyetli mod gerektirir; otomatik geçildi.",
+  "editor.cropFocus": "Kırp / Odak",
+  "editor.cropEffectCrop": "Kırp",
+  "editor.cropEffectSpotlight": "Odak (Spotlight)",
+  "editor.cropFree": "Serbest",
+  "editor.autoSwitchedAccurateCrop": "Kırp / Odak özelliği Kare Hassasiyetli mod gerektirir; otomatik geçildi.",
+  "editor.saveRawFrameTooltip": "Mevcut ham kareyi PNG olarak kaydet (kırpılmamış)",
+  "screenshots.copyImage": "Panoya Kopyala",
+  "screenshots.copiedToast": "Görüntü panoya kopyalandı",
+  "screenshots.copyFailed": "Görüntü kopyalanamadı",
+  "screenshots.zoomFit": "Sığdır",
+  "screenshots.zoomActual": "100%",
+  "viewer.showInFolder": "Klasörde göster"
 }

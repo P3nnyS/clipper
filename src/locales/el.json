@@ -268,5 +268,17 @@
   "editor.undo": "Αναίρεση",
   "editor.muteAudio": "Χωρίς ήχο",
   "editor.muteAudioTooltip": "Αφαιρεί το κανάλι ήχου (-an) από το εξαγόμενο κλιπ.",
-  "editor.autoSwitchedAccurate": "Οι πολλαπλές αποκοπές απαιτούν Ακρίβεια καρέ για συγχρονισμό A/V· έγινε αυτόματη εναλλαγή."
+  "editor.autoSwitchedAccurate": "Οι πολλαπλές αποκοπές απαιτούν Ακρίβεια καρέ για συγχρονισμό A/V· έγινε αυτόματη εναλλαγή.",
+  "editor.cropFocus": "Περικοπή / Εστίαση",
+  "editor.cropEffectCrop": "Περικοπή",
+  "editor.cropEffectSpotlight": "Προβολέας",
+  "editor.cropFree": "Ελεύθερο",
+  "editor.autoSwitchedAccurateCrop": "Η Περικοπή / Προβολέας απαιτεί Ακρίβεια καρέ· έγινε αυτόματη εναλλαγή.",
+  "editor.saveRawFrameTooltip": "Αποθήκευση τρέχοντος αρχικού καρέ ως PNG",
+  "screenshots.copyImage": "Αντιγραφή εικόνας",
+  "screenshots.copiedToast": "Η εικόνα αντιγράφηκε στο πρόχειρο",
+  "screenshots.copyFailed": "Αποτυχία αντιγραφής",
+  "screenshots.zoomFit": "Προσαρμογή",
+  "screenshots.zoomActual": "100%",
+  "viewer.showInFolder": "Εμφάνιση σε φάκελο"
 }
