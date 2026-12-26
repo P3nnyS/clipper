@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  FolderOpen,
   Loader2,
   Maximize2,
   Minimize2,
@@ -25,7 +26,12 @@ import {
   writeStoredAudio,
 } from "../../hooks/useVideoPlayback";
 import { useI18n } from "../../i18n";
-import { saveVideoFramePng, toAssetUrl } from "../../lib/ipc";
+import {
+  getEditorTimelineAssets,
+  revealClipInFolder,
+  saveVideoFramePng,
+  toAssetUrl,
+} from "../../lib/ipc";
 import { cn, formatBytes, formatClipDate, formatTimePrecise } from "../../lib/utils";
 import type { ClipItem } from "../../types/app";
 
@@ -65,6 +71,9 @@ export function ClipViewerModal({
   const [isSavingFrame, setIsSavingFrame] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [filmstripUrl, setFilmstripUrl] = useState<string | null>(null);
+  const [hoverTime, setHoverTime] = useState<number | null>(null);
+  const [hoverPct, setHoverPct] = useState<number>(0);
 
   const constraintRef = useRef<PlaybackRangeConstraint | null>(null);
   constraintRef.current = {
@@ -138,6 +147,23 @@ export function ClipViewerModal({
       releaseVideoElement(el);
     };
   }, [bindSeekListeners, clip.durationSecs, clip.path, resetSeekState, setCurrentTime, setIsPlaying]);
+
+  // Opportunistically fetch cached `_strip.jpg` filmstrip for seek bar hover preview frames.
+  useEffect(() => {
+    let cancelled = false;
+    setFilmstripUrl(null);
+    setHoverTime(null);
+    getEditorTimelineAssets(clip.path)
+      .then((assets) => {
+        if (!cancelled && assets.filmstripPath) {
+          setFilmstripUrl(toAssetUrl(assets.filmstripPath));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [clip.path]);
 
   useEffect(() => {
     scheduleAutoHide(isPlaying);
@@ -452,22 +478,38 @@ export function ClipViewerModal({
             scheduleAutoHide(isPlaying);
           }}
           className={cn(
-            "absolute inset-x-0 top-0 flex items-center justify-between gap-3 bg-gradient-to-b from-black/85 via-black/45 to-transparent px-5 py-4 transition-opacity duration-200",
+            "absolute inset-x-0 top-0 flex items-center justify-between gap-3 bg-gradient-to-b from-black/95 via-black/70 to-transparent px-5 pb-10 pt-4 transition-opacity duration-200",
             controlsVisible ? "opacity-100" : "pointer-events-none opacity-0",
           )}
         >
-          <div className="min-w-0">
-            <h2 className="truncate text-sm font-semibold text-white">
-              {clip.fileName.replace(/\.mp4$/i, "")}
-            </h2>
-            <p className="mt-0.5 text-[11px] tabular-nums text-white/65">
-              {clip.width && clip.height ? `${clip.width}×${clip.height} · ` : ""}
-              {clip.fps ? `${Math.round(clip.fps)} FPS · ` : ""}
-              {formatBytes(clip.sizeBytes)} · {formatClipDate(clip.createdAtUnixSecs, lang)}
-            </p>
+          <div className="flex min-w-0 items-center gap-3">
+            {currentIdx >= 0 && (
+              <span className="shrink-0 rounded-md border border-white/20 bg-black/65 px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-accent-bright shadow">
+                {currentIdx + 1} / {clips.length}
+              </span>
+            )}
+            <div className="min-w-0">
+              <h2 className="truncate text-sm font-semibold text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]">
+                {clip.fileName.replace(/\.mp4$/i, "")}
+              </h2>
+              <p className="mt-0.5 text-[11px] tabular-nums text-white/80 drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]">
+                {clip.width && clip.height ? `${clip.width}×${clip.height} · ` : ""}
+                {clip.fps ? `${Math.round(clip.fps)} FPS · ` : ""}
+                {formatBytes(clip.sizeBytes)} · {formatClipDate(clip.createdAtUnixSecs, lang)}
+              </p>
+            </div>
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void revealClipInFolder(clip.path)}
+              title={t("viewer.showInFolder")}
+              aria-label={t("viewer.showInFolder")}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/20 bg-black/65 text-white hover:bg-white/20"
+            >
+              <FolderOpen className="h-3.5 w-3.5" />
+            </button>
             <button
               type="button"
               onClick={handleEditCurrent}
@@ -482,7 +524,7 @@ export function ClipViewerModal({
               onClick={handleClose}
               title={`${t("common.close")} (Esc)`}
               aria-label={t("common.close")}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-black/55 text-white hover:bg-white/15"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/20 bg-black/65 text-white hover:bg-white/20"
             >
               <X className="h-4 w-4" />
             </button>
@@ -515,21 +557,49 @@ export function ClipViewerModal({
             scheduleAutoHide(isPlaying);
           }}
           className={cn(
-            "absolute inset-x-0 bottom-0 space-y-2.5 bg-gradient-to-t from-black/90 via-black/60 to-transparent px-5 pb-4 pt-8 transition-opacity duration-200",
+            "absolute inset-x-0 bottom-0 space-y-2.5 bg-gradient-to-t from-black/95 via-black/75 to-transparent px-5 pb-4 pt-12 transition-opacity duration-200",
             controlsVisible ? "opacity-100" : "pointer-events-none opacity-0",
           )}
         >
-          {/* Smooth Seek Bar (always LTR chronologically) */}
+          {/* Smooth Seek Bar with hover timestamp & `_strip.jpg` frame preview */}
           <div
             ref={seekBarRef}
             dir="ltr"
+            onMouseMove={(e) => {
+              const rect = seekBarRef.current?.getBoundingClientRect();
+              if (!rect || rect.width <= 0 || duration <= 0) return;
+              const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+              setHoverPct(ratio * 100);
+              setHoverTime(ratio * duration);
+            }}
+            onMouseLeave={() => setHoverTime(null)}
             onPointerDown={handleSeekPointerDown}
             onPointerMove={handleSeekPointerMove}
             onPointerUp={handleSeekPointerUp}
             onPointerCancel={handleSeekPointerUp}
-            className="group relative flex h-5 cursor-pointer items-center select-none"
+            className="group relative flex h-5 cursor-pointer select-none items-center"
           >
-            <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-white/25 transition-all group-hover:h-2">
+            {hoverTime !== null && duration > 0 && (
+              <div
+                style={{ left: `${Math.max(8, Math.min(92, hoverPct))}%` }}
+                className="pointer-events-none absolute bottom-7 flex -translate-x-1/2 flex-col items-center gap-1"
+              >
+                {filmstripUrl && (
+                  <div
+                    style={{
+                      backgroundImage: `url("${filmstripUrl}")`,
+                      backgroundSize: "1000% 100%",
+                      backgroundPosition: `${Math.min(9, Math.floor((hoverTime / duration) * 10)) * (100 / 9)}% 0%`,
+                    }}
+                    className="h-[72px] w-[128px] rounded-md border border-white/25 bg-black shadow-2xl"
+                  />
+                )}
+                <span className="rounded bg-black/90 px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-white shadow">
+                  {formatTimePrecise(hoverTime)}
+                </span>
+              </div>
+            )}
+            <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-white/30 transition-all group-hover:h-2">
               <div
                 className="h-full rounded-full bg-accent"
                 style={{ width: `${pct}%` }}

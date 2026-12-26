@@ -80,14 +80,14 @@ const CROP_RATIOS: ReadonlyArray<{ id: string; ratio: number | null }> = [
   { id: "4:3", ratio: 4 / 3 },
 ];
 
-function formatShortClipLabel(fileName: string): string {
+function splitShortClipLabel(fileName: string): { prefix: string; time: string | null } {
   const stem = fileName.replace(/\.mp4$/i, "");
   const m = /^(.+?)_\d{4}-\d{2}-\d{2}_(\d{2})-(\d{2})-(\d{2})(.*)$/.exec(stem);
   if (m) {
-    const suffix = m[5] ? m[5].replace(/^_/, " ") : "";
-    return `${m[1]} · ${m[2]}:${m[3]}:${m[4]}${suffix ? ` ${suffix}` : ""}`;
+    const suffix = m[5] ? ` ${m[5].replace(/^_/, "")}` : "";
+    return { prefix: m[1], time: `${m[2]}:${m[3]}:${m[4]}${suffix}` };
   }
-  return stem;
+  return { prefix: stem, time: null };
 }
 
 export function EditorPage({
@@ -978,7 +978,7 @@ export function EditorPage({
                 }}
                 title={t("editor.resetSelection")}
                 aria-label={t("editor.resetSelection")}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line-strong bg-elevated text-ink-muted hover:text-ink"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/20 bg-elevated text-ink transition-colors hover:bg-interactive"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
               </button>
@@ -994,8 +994,8 @@ export function EditorPage({
                   className={cn(
                     "inline-flex h-8 w-8 items-center justify-center rounded-lg border transition-colors",
                     shortcutsOpen
-                      ? "border-accent/60 bg-accent-soft text-accent-bright"
-                      : "border-line-strong bg-elevated text-ink-muted hover:text-ink",
+                      ? "border-accent/65 bg-accent-soft text-accent-bright"
+                      : "border-white/20 bg-elevated text-ink hover:bg-interactive",
                   )}
                 >
                   <HelpCircle className="h-3.5 w-3.5" />
@@ -1017,7 +1017,7 @@ export function EditorPage({
                 onClick={() => void handleToggleFullscreen()}
                 title={isFullscreen ? t("editor.exitFullscreen") : t("editor.fullscreen")}
                 aria-label={isFullscreen ? t("editor.exitFullscreen") : t("editor.fullscreen")}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line-strong bg-elevated text-ink-muted hover:text-ink"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/20 bg-elevated text-ink transition-colors hover:bg-interactive"
               >
                 {isFullscreen ? (
                   <Minimize2 className="h-3.5 w-3.5" />
@@ -1457,9 +1457,23 @@ export function EditorPage({
                         {formatDuration(item.durationSecs)}
                       </span>
                     </div>
-                    <p className="min-w-0 flex-1 truncate text-[11px] font-semibold text-ink">
-                      {formatShortClipLabel(item.fileName)}
-                    </p>
+                    <div className="flex min-w-0 flex-1 items-baseline gap-1">
+                      {(() => {
+                        const { prefix, time } = splitShortClipLabel(item.fileName);
+                        return (
+                          <>
+                            <span className="min-w-0 truncate text-[11px] font-semibold text-ink">
+                              {prefix}
+                            </span>
+                            {time && (
+                              <span className="shrink-0 font-mono text-[10px] tabular-nums text-ink-muted">
+                                · {time}
+                              </span>
+                            )}
+                          </>
+                        );
+                      })()}
+                    </div>
                   </button>
                 );
               })}
