@@ -1,11 +1,11 @@
 {
   "app.tagline": "Lokales Clip-Studio",
-  "nav.clips": "Meine Clips",
+  "nav.clips": "Clips",
   "nav.screenshots": "Screenshots",
   "nav.capture": "Aufnahme",
   "nav.editor": "Editor",
   "nav.settings": "Einstellungen",
-  "title.clips": "Meine Clips",
+  "title.clips": "Clips",
   "title.screenshots": "Screenshots",
   "title.capture": "Aufnahmestudio",
   "title.editor": "Video-Editor",

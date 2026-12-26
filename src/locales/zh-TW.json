@@ -1,11 +1,11 @@
 {
   "app.tagline": "本機剪輯工作室",
-  "nav.clips": "我的剪輯",
+  "nav.clips": "剪輯",
   "nav.screenshots": "螢幕截圖",
   "nav.capture": "錄製",
   "nav.editor": "編輯器",
   "nav.settings": "設定",
-  "title.clips": "我的剪輯",
+  "title.clips": "剪輯",
   "title.screenshots": "螢幕截圖",
   "title.capture": "錄製工作室",
   "title.editor": "影片編輯器",

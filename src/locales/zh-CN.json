@@ -1,11 +1,11 @@
 {
   "app.tagline": "本地剪辑工作室",
-  "nav.clips": "我的剪辑",
+  "nav.clips": "剪辑",
   "nav.screenshots": "截图",
   "nav.capture": "录制",
   "nav.editor": "编辑器",
   "nav.settings": "设置",
-  "title.clips": "我的剪辑",
+  "title.clips": "剪辑",
   "title.screenshots": "屏幕截图",
   "title.capture": "录制工作室",
   "title.editor": "视频编辑器",
