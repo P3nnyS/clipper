@@ -195,9 +195,9 @@
   "quality.balanced": "Ausgewogen",
   "quality.high": "Hoch",
   "quality.ultra": "Ultra",
-  "quality.balancedDesc": "CQ 24 · 192 kbps AAC",
-  "quality.highDesc": "CQ 20 · 192 kbps AAC",
-  "quality.ultraDesc": "CQ 17 · 256 kbps AAC",
+  "quality.balancedDesc": "CQ 26 · 192 kbps AAC",
+  "quality.highDesc": "CQ 23 · 192 kbps AAC",
+  "quality.ultraDesc": "CQ 19 · 256 kbps AAC",
   "settings.sysAudioDesc": "Nimmt Systemton auf ({pct} ohne Zusatzfilter).",
   "settings.micDesc": "Fügt Mikrofon hinzu ({pct} ohne Zusatzfilter).",
   "settings.gain": "Pegel",
@@ -369,5 +369,6 @@
   "settings.unassigned": "Nicht belegt",
   "settings.privacyTitle": "Datenschutz-Sperrliste",
   "settings.privacyDesc": "Da ddagrab den ganzen Monitor aufnimmt, pausiert der Puffer bei fokussierten Apps dieser Liste und läuft danach weiter.",
-  "settings.privacyAdd": "Hinzufügen"
+  "settings.privacyAdd": "Hinzufügen",
+  "settings.fpsExceedsHz": "{fps} FPS überschreitet die {hz}-Hz-Bildwiederholrate; die Aufnahme wird sicher begrenzt."
 }

@@ -195,9 +195,9 @@
   "quality.balanced": "สมดุล",
   "quality.high": "สูง",
   "quality.ultra": "อัลตรา",
-  "quality.balancedDesc": "CQ 24 · 192 kbps AAC",
-  "quality.highDesc": "CQ 20 · 192 kbps AAC",
-  "quality.ultraDesc": "CQ 17 · 256 kbps AAC",
+  "quality.balancedDesc": "CQ 26 · 192 kbps AAC",
+  "quality.highDesc": "CQ 23 · 192 kbps AAC",
+  "quality.ultraDesc": "CQ 19 · 256 kbps AAC",
   "settings.sysAudioDesc": "เสียงระบบ ({pct} ไม่เพิ่มฟิลเตอร์)",
   "settings.micDesc": "ไมโครโฟน ({pct} ไม่เพิ่มฟิลเตอร์)",
   "settings.gain": "ความดัง",
@@ -369,5 +369,6 @@
   "settings.unassigned": "ยังไม่กำหนด",
   "settings.privacyTitle": "รายการแอปความเป็นส่วนตัว",
   "settings.privacyDesc": "เนื่องจาก ddagrab จับภาพทั้งหน้าจอ บัฟเฟอร์จะหยุดชั่วคราวเมื่อแอปในรายการอยู่เบื้องหน้า",
-  "settings.privacyAdd": "เพิ่ม"
+  "settings.privacyAdd": "เพิ่ม",
+  "settings.fpsExceedsHz": "{fps} FPS เกินรีเฟรชเรต {hz} Hz ของจอภาพนี้ ระบบจะจำกัดค่าอย่างปลอดภัย"
 }

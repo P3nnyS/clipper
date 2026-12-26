@@ -195,9 +195,9 @@
   "quality.balanced": "متوازن",
   "quality.high": "عالي",
   "quality.ultra": "فائق",
-  "quality.balancedDesc": "CQ 24 · 192 kbps AAC",
-  "quality.highDesc": "CQ 20 · 192 kbps AAC",
-  "quality.ultraDesc": "CQ 17 · 256 kbps AAC",
+  "quality.balancedDesc": "CQ 26 · 192 kbps AAC",
+  "quality.highDesc": "CQ 23 · 192 kbps AAC",
+  "quality.ultraDesc": "CQ 19 · 256 kbps AAC",
   "settings.sysAudioDesc": "صوت النظام ({pct} بدون مرشح إضافي).",
   "settings.micDesc": "الميكروفون ({pct} بدون مرشح إضافي).",
   "settings.gain": "الكسب",
@@ -369,5 +369,6 @@
   "settings.unassigned": "غير معيّن",
   "settings.privacyTitle": "قائمة حظر الخصوصية",
   "settings.privacyDesc": "بما أن ddagrab يلتقط الشاشة بالكامل، يتوقف التسجيل مؤقتًا أثناء التركيز على أي تطبيق مدرج ويستأنف بعد المغادرة.",
-  "settings.privacyAdd": "إضافة"
+  "settings.privacyAdd": "إضافة",
+  "settings.fpsExceedsHz": "تتجاوز سرعة {fps} إطارًا/ث معدل تحديث الشاشة ({hz} Hz)؛ سيتم التحديد بأمان."
 }

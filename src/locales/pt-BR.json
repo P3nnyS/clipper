@@ -195,9 +195,9 @@
   "quality.balanced": "Equilibrado",
   "quality.high": "Alto",
   "quality.ultra": "Ultra",
-  "quality.balancedDesc": "CQ 24 · 192 kbps AAC",
-  "quality.highDesc": "CQ 20 · 192 kbps AAC",
-  "quality.ultraDesc": "CQ 17 · 256 kbps AAC",
+  "quality.balancedDesc": "CQ 26 · 192 kbps AAC",
+  "quality.highDesc": "CQ 23 · 192 kbps AAC",
+  "quality.ultraDesc": "CQ 19 · 256 kbps AAC",
   "settings.sysAudioDesc": "Captura áudio do sistema ({pct} sem filtro extra).",
   "settings.micDesc": "Adiciona microfone ({pct} sem filtro extra).",
   "settings.gain": "Ganho",
@@ -369,5 +369,6 @@
   "settings.unassigned": "Não definido",
   "settings.privacyTitle": "Lista de privacidade",
   "settings.privacyDesc": "Como ddagrab captura o monitor inteiro, o buffer pausa quando um app listado está em foco e retoma ao sair.",
-  "settings.privacyAdd": "Adicionar"
+  "settings.privacyAdd": "Adicionar",
+  "settings.fpsExceedsHz": "{fps} FPS excede a taxa de {hz} Hz deste monitor; a gravação será limitada com segurança."
 }

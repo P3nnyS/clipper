@@ -195,9 +195,9 @@
   "quality.balanced": "バランス",
   "quality.high": "高画質",
   "quality.ultra": "ウルトラ",
-  "quality.balancedDesc": "CQ 24 · 192 kbps AAC",
-  "quality.highDesc": "CQ 20 · 192 kbps AAC",
-  "quality.ultraDesc": "CQ 17 · 256 kbps AAC",
+  "quality.balancedDesc": "CQ 26 · 192 kbps AAC",
+  "quality.highDesc": "CQ 23 · 192 kbps AAC",
+  "quality.ultraDesc": "CQ 19 · 256 kbps AAC",
   "settings.sysAudioDesc": "システム音 ({pct} は追加フィルタなし)。",
   "settings.micDesc": "マイク音 ({pct} は追加フィルタなし)。",
   "settings.gain": "ゲイン",
@@ -369,5 +369,6 @@
   "settings.unassigned": "未割り当て",
   "settings.privacyTitle": "プライバシー除外リスト",
   "settings.privacyDesc": "ddagrabは画面全体を撮影するため、一覧のアプリが最前面の間はバッファ録画を自動一時停止します。",
-  "settings.privacyAdd": "追加"
+  "settings.privacyAdd": "追加",
+  "settings.fpsExceedsHz": "選択した {fps} FPS はモニターの {hz} Hz を超えているため、安全に制限されます。"
 }

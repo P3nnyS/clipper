@@ -195,9 +195,9 @@
   "quality.balanced": "Seimbang",
   "quality.high": "Tinggi",
   "quality.ultra": "Ultra",
-  "quality.balancedDesc": "CQ 24 · 192 kbps AAC",
-  "quality.highDesc": "CQ 20 · 192 kbps AAC",
-  "quality.ultraDesc": "CQ 17 · 256 kbps AAC",
+  "quality.balancedDesc": "CQ 26 · 192 kbps AAC",
+  "quality.highDesc": "CQ 23 · 192 kbps AAC",
+  "quality.ultraDesc": "CQ 19 · 256 kbps AAC",
   "settings.sysAudioDesc": "Audio sistem ({pct} tanpa filter ekstra).",
   "settings.micDesc": "Mikrofon ({pct} tanpa filter ekstra).",
   "settings.gain": "Penguatan",
@@ -369,5 +369,6 @@
   "settings.unassigned": "Belum diatur",
   "settings.privacyTitle": "Daftar Hitam Privasi",
   "settings.privacyDesc": "Karena ddagrab merekam seluruh layar, buffer otomatis dijeda saat aplikasi di daftar sedang aktif.",
-  "settings.privacyAdd": "Tambah"
+  "settings.privacyAdd": "Tambah",
+  "settings.fpsExceedsHz": "{fps} FPS melebihi refresh rate {hz} Hz monitor ini; perekaman akan dibatasi dengan aman."
 }

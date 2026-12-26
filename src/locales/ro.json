@@ -195,9 +195,9 @@
   "quality.balanced": "Echilibrat",
   "quality.high": "Ridicat",
   "quality.ultra": "Ultra",
-  "quality.balancedDesc": "CQ 24 · 192 kbps AAC",
-  "quality.highDesc": "CQ 20 · 192 kbps AAC",
-  "quality.ultraDesc": "CQ 17 · 256 kbps AAC",
+  "quality.balancedDesc": "CQ 26 · 192 kbps AAC",
+  "quality.highDesc": "CQ 23 · 192 kbps AAC",
+  "quality.ultraDesc": "CQ 19 · 256 kbps AAC",
   "settings.sysAudioDesc": "Audio sistem ({pct} fără filtre extra).",
   "settings.micDesc": "Microfon ({pct} fără filtre extra).",
   "settings.gain": "Amplificare",
@@ -369,5 +369,6 @@
   "settings.unassigned": "Neatribuit",
   "settings.privacyTitle": "Listă confidențialitate",
   "settings.privacyDesc": "Deoarece ddagrab capturează întregul monitor, buffer-ul se oprește când o aplicație din listă este activă.",
-  "settings.privacyAdd": "Adaugă"
+  "settings.privacyAdd": "Adaugă",
+  "settings.fpsExceedsHz": "{fps} FPS depășește rata de {hz} Hz a acestui monitor; înregistrarea va fi limitată în siguranță."
 }

@@ -195,9 +195,9 @@
   "quality.balanced": "Gebalanceerd",
   "quality.high": "Hoog",
   "quality.ultra": "Ultra",
-  "quality.balancedDesc": "CQ 24 · 192 kbps AAC",
-  "quality.highDesc": "CQ 20 · 192 kbps AAC",
-  "quality.ultraDesc": "CQ 17 · 256 kbps AAC",
+  "quality.balancedDesc": "CQ 26 · 192 kbps AAC",
+  "quality.highDesc": "CQ 23 · 192 kbps AAC",
+  "quality.ultraDesc": "CQ 19 · 256 kbps AAC",
   "settings.sysAudioDesc": "Systeemaudio ({pct} zonder extra filter).",
   "settings.micDesc": "Microfoon ({pct} zonder extra filter).",
   "settings.gain": "Versterking",
@@ -369,5 +369,6 @@
   "settings.unassigned": "Niet ingesteld",
   "settings.privacyTitle": "Privacy-blokkeerlijst",
   "settings.privacyDesc": "Omdat ddagrab het hele scherm opneemt, pauzeert de buffer bij actieve apps uit deze lijst.",
-  "settings.privacyAdd": "Toevoegen"
+  "settings.privacyAdd": "Toevoegen",
+  "settings.fpsExceedsHz": "{fps} FPS overschrijdt de {hz} Hz van deze monitor; de opname wordt veilig begrensd."
 }

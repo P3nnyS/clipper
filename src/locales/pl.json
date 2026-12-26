@@ -195,9 +195,9 @@
   "quality.balanced": "Zbalansowany",
   "quality.high": "Wysoki",
   "quality.ultra": "Ultra",
-  "quality.balancedDesc": "CQ 24 · 192 kbps AAC",
-  "quality.highDesc": "CQ 20 · 192 kbps AAC",
-  "quality.ultraDesc": "CQ 17 · 256 kbps AAC",
+  "quality.balancedDesc": "CQ 26 · 192 kbps AAC",
+  "quality.highDesc": "CQ 23 · 192 kbps AAC",
+  "quality.ultraDesc": "CQ 19 · 256 kbps AAC",
   "settings.sysAudioDesc": "Dźwięk systemu ({pct} bez filtra).",
   "settings.micDesc": "Mikrofon ({pct} bez filtra).",
   "settings.gain": "Wzmocnienie",
@@ -369,5 +369,6 @@
   "settings.unassigned": "Nieprzypisany",
   "settings.privacyTitle": "Lista prywatności",
   "settings.privacyDesc": "ddagrab rejestruje cały ekran, więc bufor pauzuje, gdy aktywna jest aplikacja z listy.",
-  "settings.privacyAdd": "Dodaj"
+  "settings.privacyAdd": "Dodaj",
+  "settings.fpsExceedsHz": "{fps} FPS przekracza odświeżanie monitora ({hz} Hz); nagrywanie zostanie bezpiecznie ograniczone."
 }

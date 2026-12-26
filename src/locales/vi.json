@@ -195,9 +195,9 @@
   "quality.balanced": "Cân bằng",
   "quality.high": "Cao",
   "quality.ultra": "Siêu cao",
-  "quality.balancedDesc": "CQ 24 · 192 kbps AAC",
-  "quality.highDesc": "CQ 20 · 192 kbps AAC",
-  "quality.ultraDesc": "CQ 17 · 256 kbps AAC",
+  "quality.balancedDesc": "CQ 26 · 192 kbps AAC",
+  "quality.highDesc": "CQ 23 · 192 kbps AAC",
+  "quality.ultraDesc": "CQ 19 · 256 kbps AAC",
   "settings.sysAudioDesc": "Âm thanh hệ thống ({pct} không thêm lọc).",
   "settings.micDesc": "Micrô ({pct} không thêm lọc).",
   "settings.gain": "Âm lượng",
@@ -369,5 +369,6 @@
   "settings.unassigned": "Chưa gán",
   "settings.privacyTitle": "Danh sách riêng tư",
   "settings.privacyDesc": "Do ddagrab quay toàn màn hình, bộ đệm sẽ tự tạm dừng khi ứng dụng trong danh sách đang hoạt động.",
-  "settings.privacyAdd": "Thêm"
+  "settings.privacyAdd": "Thêm",
+  "settings.fpsExceedsHz": "{fps} FPS vượt quá tần số quét {hz} Hz của màn hình này; bản ghi sẽ được giới hạn an toàn."
 }

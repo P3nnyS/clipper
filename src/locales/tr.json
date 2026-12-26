@@ -195,9 +195,9 @@
   "quality.balanced": "Dengeli",
   "quality.high": "Yüksek",
   "quality.ultra": "Ultra",
-  "quality.balancedDesc": "CQ 24 · 192 kbps AAC",
-  "quality.highDesc": "CQ 20 · 192 kbps AAC",
-  "quality.ultraDesc": "CQ 17 · 256 kbps AAC",
+  "quality.balancedDesc": "CQ 26 · 192 kbps AAC",
+  "quality.highDesc": "CQ 23 · 192 kbps AAC",
+  "quality.ultraDesc": "CQ 19 · 256 kbps AAC",
   "settings.sysAudioDesc": "Oyun ve masaüstü ses çıkışını kaydeder ({pct} değerinde ekstra filtre eklenmez).",
   "settings.micDesc": "Varsayılan mikrofonu klibe ekler ({pct} değerinde ekstra filtre eklenmez).",
   "settings.gain": "Kazanç",
@@ -369,5 +369,6 @@
   "settings.unassigned": "Atanmadı",
   "settings.privacyTitle": "Gizlilik Kara Listesi",
   "settings.privacyDesc": "ddagrab tüm monitörü yakaladığı için listedeki bir uygulama odaktayken tampon kaydı otomatik duraklar, odak ayrılınca devam eder.",
-  "settings.privacyAdd": "Ekle"
+  "settings.privacyAdd": "Ekle",
+  "settings.fpsExceedsHz": "Seçili {fps} FPS bu monitörün {hz} Hz yenileme hızını aşıyor; kayıt güvenle sınırlandırılacak."
 }

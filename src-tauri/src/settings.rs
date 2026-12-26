@@ -206,7 +206,13 @@ pub fn sanitize_clip_duration(secs: u32) -> u32 {
 }
 
 pub fn sanitize_fps(fps: u32) -> u32 {
-    if fps >= 60 { 60 } else { 30 }
+    if fps >= 100 {
+        120
+    } else if fps >= 50 {
+        60
+    } else {
+        30
+    }
 }
 
 pub fn overlay_icons_dir(app: &AppHandle) -> PathBuf {

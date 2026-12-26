@@ -195,9 +195,9 @@
   "quality.balanced": "Balanse",
   "quality.high": "Mataas",
   "quality.ultra": "Ultra",
-  "quality.balancedDesc": "CQ 24 · 192 kbps AAC",
-  "quality.highDesc": "CQ 20 · 192 kbps AAC",
-  "quality.ultraDesc": "CQ 17 · 256 kbps AAC",
+  "quality.balancedDesc": "CQ 26 · 192 kbps AAC",
+  "quality.highDesc": "CQ 23 · 192 kbps AAC",
+  "quality.ultraDesc": "CQ 19 · 256 kbps AAC",
   "settings.sysAudioDesc": "System audio ({pct} walang extra filter).",
   "settings.micDesc": "Mikropono ({pct} walang extra filter).",
   "settings.gain": "Lakas",
@@ -369,5 +369,6 @@
   "settings.unassigned": "Walang nakatakda",
   "settings.privacyTitle": "Privacy Blacklist",
   "settings.privacyDesc": "Dahil buong monitor ang kinukunan ng ddagrab, awtomatikong naka-pause ang buffer habang naka-focus ang nakalistang app.",
-  "settings.privacyAdd": "Idagdag"
+  "settings.privacyAdd": "Idagdag",
+  "settings.fpsExceedsHz": "Lumampas ang {fps} FPS sa {hz} Hz na refresh rate ng monitor; ligtas itong lilimitahan."
 }

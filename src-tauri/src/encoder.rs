@@ -284,9 +284,22 @@ fn format_scaled_bitrate(base_kbps: u32, scale: f64) -> String {
     format!("{}k", scale_bitrate_kbps(base_kbps, scale))
 }
 
+/// Computes FPS-proportional bitrate cap scaling (`30 -> 0.60`, `60 -> 1.00`, `120 -> 1.45`)
+/// so static/low-FPS captures stay compact and `30 < 60 < 120` scaling remains monotonic.
+pub fn fps_bitrate_scale(fps: u32) -> f64 {
+    if fps <= 30 {
+        0.60
+    } else if fps <= 60 {
+        1.00
+    } else {
+        1.45
+    }
+}
+
 /// Returns tuned low-latency H.264 encoder arguments aligned to `segment_duration_secs`
-/// IDR keyframes for the requested quality profile (`Balanced`, `High`, `Ultra`), scaling
-/// reference 2560×1440 bitrates to the active monitor resolution without adding software scaling.
+/// IDR keyframes for the requested quality profile (`Balanced`, `High`, `Ultra`), using
+/// pure CQ (`-b:v 0`) with resolution+FPS-scaled `-maxrate`/`-bufsize` caps so static menus
+/// never bloat while gameplay keeps full visual clarity at 30/60/120 FPS.
 pub fn build_encoder_args(
     kind: EncoderKind,
     fps: u32,
@@ -297,17 +310,16 @@ pub fn build_encoder_args(
     let seg_secs = segment_duration_secs.max(1);
     let gop = (fps.max(1) * seg_secs).to_string();
     let force_kf = format!("expr:gte(t,n_forced*{seg_secs})");
-    let scale = resolution_bitrate_scale(resolution);
+    let scale = resolution_bitrate_scale(resolution) * fps_bitrate_scale(fps);
     let mut args = vec!["-c:v".to_string(), kind.ffmpeg_name().to_string()];
 
     match kind {
         EncoderKind::Nvenc => {
-            let (preset, cq, base_bitrate, base_maxrate, base_bufsize) = match profile {
-                QualityProfile::Balanced => ("p4", "24", 10_000, 16_000, 24_000),
-                QualityProfile::High => ("p4", "20", 18_000, 28_000, 40_000),
-                QualityProfile::Ultra => ("p5", "17", 30_000, 45_000, 64_000),
+            let (preset, cq, base_maxrate, base_bufsize) = match profile {
+                QualityProfile::Balanced => ("p4", "26", 9_000, 18_000),
+                QualityProfile::High => ("p4", "23", 15_000, 30_000),
+                QualityProfile::Ultra => ("p4", "19", 24_000, 48_000),
             };
-            let bitrate = format_scaled_bitrate(base_bitrate, scale);
             let maxrate = format_scaled_bitrate(base_maxrate, scale);
             let bufsize = format_scaled_bitrate(base_bufsize, scale);
             args.extend(
@@ -321,7 +333,7 @@ pub fn build_encoder_args(
                     "-cq",
                     cq,
                     "-b:v",
-                    &bitrate,
+                    "0",
                     "-maxrate",
                     &maxrate,
                     "-bufsize",
@@ -346,12 +358,11 @@ pub fn build_encoder_args(
             );
         }
         EncoderKind::Amf => {
-            let (quality, qvbr, base_bitrate, base_maxrate, base_bufsize) = match profile {
-                QualityProfile::Balanced => ("speed", "24", 10_000, 16_000, 24_000),
-                QualityProfile::High => ("balanced", "20", 18_000, 28_000, 40_000),
-                QualityProfile::Ultra => ("quality", "17", 30_000, 45_000, 64_000),
+            let (quality, qvbr, base_maxrate, base_bufsize) = match profile {
+                QualityProfile::Balanced => ("speed", "26", 9_000, 18_000),
+                QualityProfile::High => ("balanced", "23", 15_000, 30_000),
+                QualityProfile::Ultra => ("quality", "19", 24_000, 48_000),
             };
-            let bitrate = format_scaled_bitrate(base_bitrate, scale);
             let maxrate = format_scaled_bitrate(base_maxrate, scale);
             let bufsize = format_scaled_bitrate(base_bufsize, scale);
             args.extend(
@@ -365,7 +376,7 @@ pub fn build_encoder_args(
                     "-qvbr_quality_level",
                     qvbr,
                     "-b:v",
-                    &bitrate,
+                    "0",
                     "-maxrate",
                     &maxrate,
                     "-bufsize",
@@ -384,12 +395,11 @@ pub fn build_encoder_args(
             );
         }
         EncoderKind::Qsv => {
-            let (preset, global_q, base_bitrate, base_maxrate, base_bufsize) = match profile {
-                QualityProfile::Balanced => ("veryfast", "24", 10_000, 16_000, 24_000),
-                QualityProfile::High => ("faster", "20", 18_000, 28_000, 40_000),
-                QualityProfile::Ultra => ("fast", "17", 30_000, 45_000, 64_000),
+            let (preset, global_q, base_maxrate, base_bufsize) = match profile {
+                QualityProfile::Balanced => ("veryfast", "26", 9_000, 18_000),
+                QualityProfile::High => ("faster", "23", 15_000, 30_000),
+                QualityProfile::Ultra => ("fast", "19", 24_000, 48_000),
             };
-            let bitrate = format_scaled_bitrate(base_bitrate, scale);
             let maxrate = format_scaled_bitrate(base_maxrate, scale);
             let bufsize = format_scaled_bitrate(base_bufsize, scale);
             args.extend(
@@ -398,8 +408,6 @@ pub fn build_encoder_args(
                     preset,
                     "-global_quality",
                     global_q,
-                    "-b:v",
-                    &bitrate,
                     "-maxrate",
                     &maxrate,
                     "-bufsize",
@@ -419,9 +427,9 @@ pub fn build_encoder_args(
         }
         EncoderKind::Libx264 => {
             let (preset, crf, base_maxrate, base_bufsize) = match profile {
-                QualityProfile::Balanced => ("ultrafast", "24", 12_000, 18_000),
-                QualityProfile::High => ("superfast", "20", 22_000, 32_000),
-                QualityProfile::Ultra => ("veryfast", "17", 35_000, 50_000),
+                QualityProfile::Balanced => ("ultrafast", "26", 9_000, 18_000),
+                QualityProfile::High => ("superfast", "23", 15_000, 30_000),
+                QualityProfile::Ultra => ("veryfast", "19", 24_000, 48_000),
             };
             let maxrate = format_scaled_bitrate(base_maxrate, scale);
             let bufsize = format_scaled_bitrate(base_bufsize, scale);
@@ -656,13 +664,13 @@ mod tests {
     }
 
     #[test]
-    fn scales_bitrates_for_1080p_1440p_4k_and_clamps_extremes() {
+    fn scales_bitrates_for_1080p_1440p_4k_and_30_60_120_fps() {
         fn arg_value<'a>(args: &'a [String], flag: &str) -> &'a str {
             let idx = args.iter().position(|a| a == flag).expect("missing flag");
             &args[idx + 1]
         }
 
-        // 1080p: scale = 0.5625
+        // 1080p @ 60 FPS High: scale = 0.5625 * 1.0 = 0.5625, pure CQ (-b:v 0)
         let args_1080 = build_encoder_args(
             EncoderKind::Nvenc,
             60,
@@ -670,23 +678,40 @@ mod tests {
             QualityProfile::High,
             Some((1920, 1080)),
         );
-        assert_eq!(arg_value(&args_1080, "-b:v"), "10100k");
-        assert_eq!(arg_value(&args_1080, "-maxrate"), "15800k");
-        assert_eq!(arg_value(&args_1080, "-bufsize"), "22500k");
+        assert_eq!(arg_value(&args_1080, "-b:v"), "0");
+        assert_eq!(arg_value(&args_1080, "-cq"), "23");
+        assert_eq!(arg_value(&args_1080, "-maxrate"), "8400k");
+        assert_eq!(arg_value(&args_1080, "-bufsize"), "16900k");
 
-        // 1440p: reference scale = 1.0
-        let args_1440 = build_encoder_args(
+        // 1440p @ 30 / 60 / 120 FPS High: monotonic cap scaling
+        let args_1440_30 = build_encoder_args(
+            EncoderKind::Nvenc,
+            30,
+            1,
+            QualityProfile::High,
+            Some((2560, 1440)),
+        );
+        let args_1440_60 = build_encoder_args(
             EncoderKind::Nvenc,
             60,
             1,
             QualityProfile::High,
             Some((2560, 1440)),
         );
-        assert_eq!(arg_value(&args_1440, "-b:v"), "18000k");
-        assert_eq!(arg_value(&args_1440, "-maxrate"), "28000k");
-        assert_eq!(arg_value(&args_1440, "-bufsize"), "40000k");
+        let args_1440_120 = build_encoder_args(
+            EncoderKind::Nvenc,
+            120,
+            1,
+            QualityProfile::High,
+            Some((2560, 1440)),
+        );
+        assert_eq!(arg_value(&args_1440_30, "-maxrate"), "9000k");
+        assert_eq!(arg_value(&args_1440_60, "-maxrate"), "15000k");
+        assert_eq!(arg_value(&args_1440_120, "-maxrate"), "21800k");
+        assert_eq!(arg_value(&args_1440_120, "-g"), "120");
+        assert_eq!(arg_value(&args_1440_120, "-keyint_min"), "120");
 
-        // 4K: scale = 2.25
+        // 4K @ 60 FPS Ultra: scale = 2.25 * 1.0 = 2.25
         let args_4k = build_encoder_args(
             EncoderKind::Nvenc,
             60,
@@ -694,25 +719,26 @@ mod tests {
             QualityProfile::Ultra,
             Some((3840, 2160)),
         );
-        assert_eq!(arg_value(&args_4k, "-b:v"), "67500k");
-        assert_eq!(arg_value(&args_4k, "-maxrate"), "101300k");
-        assert_eq!(arg_value(&args_4k, "-bufsize"), "144000k");
+        assert_eq!(arg_value(&args_4k, "-b:v"), "0");
+        assert_eq!(arg_value(&args_4k, "-preset"), "p4");
+        assert_eq!(arg_value(&args_4k, "-maxrate"), "54000k");
+        assert_eq!(arg_value(&args_4k, "-bufsize"), "108000k");
 
         // Clamping extremes: tiny -> 0.45, 8K -> 2.25
         assert!((resolution_bitrate_scale(Some((640, 360))) - 0.45).abs() < 1e-9);
         assert!((resolution_bitrate_scale(Some((7680, 4320))) - 2.25).abs() < 1e-9);
         assert!((resolution_bitrate_scale(None) - 1.0).abs() < 1e-9);
 
-        // Software fallback scales maxrate/bufsize identically
-        let x264_1080 = build_encoder_args(
+        // Software fallback scales maxrate/bufsize by both resolution and FPS
+        let x264_1080_30 = build_encoder_args(
             EncoderKind::Libx264,
             30,
             1,
             QualityProfile::Balanced,
             Some((1920, 1080)),
         );
-        assert_eq!(arg_value(&x264_1080, "-maxrate"), "6800k");
-        assert_eq!(arg_value(&x264_1080, "-bufsize"), "10100k");
+        assert_eq!(arg_value(&x264_1080_30, "-maxrate"), "3000k");
+        assert_eq!(arg_value(&x264_1080_30, "-bufsize"), "6100k");
     }
 
     #[test]

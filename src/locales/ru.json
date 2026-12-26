@@ -195,9 +195,9 @@
   "quality.balanced": "Баланс",
   "quality.high": "Высокое",
   "quality.ultra": "Ультра",
-  "quality.balancedDesc": "CQ 24 · 192 kbps AAC",
-  "quality.highDesc": "CQ 20 · 192 kbps AAC",
-  "quality.ultraDesc": "CQ 17 · 256 kbps AAC",
+  "quality.balancedDesc": "CQ 26 · 192 kbps AAC",
+  "quality.highDesc": "CQ 23 · 192 kbps AAC",
+  "quality.ultraDesc": "CQ 19 · 256 kbps AAC",
   "settings.sysAudioDesc": "Звук системы ({pct} без доп. фильтров).",
   "settings.micDesc": "Микрофон ({pct} без доп. фильтров).",
   "settings.gain": "Усиление",
@@ -369,5 +369,6 @@
   "settings.unassigned": "Не задано",
   "settings.privacyTitle": "Чёрный список приватности",
   "settings.privacyDesc": "Так как ddagrab захватывает весь экран, буфер ставится на паузу при фокусе на указанных приложениях.",
-  "settings.privacyAdd": "Добавить"
+  "settings.privacyAdd": "Добавить",
+  "settings.fpsExceedsHz": "{fps} FPS превышает частоту {hz} Гц этого монитора; запись будет безопасно ограничена."
 }

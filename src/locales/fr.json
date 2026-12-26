@@ -195,9 +195,9 @@
   "quality.balanced": "Équilibré",
   "quality.high": "Élevé",
   "quality.ultra": "Ultra",
-  "quality.balancedDesc": "CQ 24 · 192 kbps AAC",
-  "quality.highDesc": "CQ 20 · 192 kbps AAC",
-  "quality.ultraDesc": "CQ 17 · 256 kbps AAC",
+  "quality.balancedDesc": "CQ 26 · 192 kbps AAC",
+  "quality.highDesc": "CQ 23 · 192 kbps AAC",
+  "quality.ultraDesc": "CQ 19 · 256 kbps AAC",
   "settings.sysAudioDesc": "Enregistre le son système ({pct} sans filtre).",
   "settings.micDesc": "Ajoute le micro ({pct} sans filtre).",
   "settings.gain": "Gain",
@@ -369,5 +369,6 @@
   "settings.unassigned": "Non assigné",
   "settings.privacyTitle": "Liste noire confidentialité",
   "settings.privacyDesc": "ddagrab capturant tout l'écran, le tampon se met en pause lorsqu'une app listée est au premier plan et reprend ensuite.",
-  "settings.privacyAdd": "Ajouter"
+  "settings.privacyAdd": "Ajouter",
+  "settings.fpsExceedsHz": "{fps} FPS dépasse les {hz} Hz de ce moniteur ; l'enregistrement sera limité en toute sécurité."
 }

@@ -439,10 +439,29 @@ fn format_buffer_error(err: &std::io::Error) -> String {
     format!("Failed to create buffer directory: {err}")
 }
 
+/// Caps capture FPS safely against the target monitor's refresh rate (returning `(fps, capped_from)`).
+pub fn effective_fps_for_monitor(requested_fps: u32, refresh_hz: Option<u32>) -> (u32, Option<u32>) {
+    let req = crate::settings::sanitize_fps(requested_fps);
+    let Some(hz) = refresh_hz.filter(|&h| h > 0) else {
+        return (req, None);
+    };
+    if req > hz {
+        let safe = if hz >= 100 {
+            120.min(hz)
+        } else if hz >= 55 {
+            60.min(hz)
+        } else {
+            30.min(hz)
+        };
+        (safe.max(15), Some(req))
+    } else {
+        (req, None)
+    }
+}
+
 /// Builds audio filtergraph chains and `(map_spec, optional_title)` outputs.
-/// Omits `volume` filters completely at 100%. When `multi_track` is enabled and both
-/// System (`1:a`) and Microphone (`2:a`) are active, outputs 3 AAC tracks:
-/// `0:a:0` Mix (`amix` + `alimiter`), `0:a:1` System, and `0:a:2` Microphone.
+/// Adds `aresample=async=1:first_pts=0` on live multi-input streams so clock drift never
+/// stalls `ddagrab`. Omits `volume` at 100% and omits lookahead `alimiter` unless gain > 100%.
 fn build_audio_filter_and_map(
     volume_pcts: &[u32],
     multi_track: bool,
@@ -455,7 +474,7 @@ fn build_audio_filter_and_map(
             } else {
                 let gain = (*vol as f32) / 100.0;
                 (
-                    vec![format!("[1:a]volume={gain:.2}[aout]")],
+                    vec![format!("[1:a]aresample=async=1:first_pts=0,volume={gain:.2}[aout]")],
                     vec![("[aout]".to_string(), None)],
                 )
             }
@@ -463,21 +482,29 @@ fn build_audio_filter_and_map(
         [sys_vol, mic_vol] if multi_track => {
             let mut chains = Vec::with_capacity(3);
             if *sys_vol == 100 {
-                chains.push("[1:a]asplit=2[sys_m][sys_t]".to_string());
+                chains.push("[1:a]aresample=async=1:first_pts=0,asplit=2[sys_m][sys_t]".to_string());
             } else {
                 let gain = (*sys_vol as f32) / 100.0;
-                chains.push(format!("[1:a]volume={gain:.2},asplit=2[sys_m][sys_t]"));
+                chains.push(format!(
+                    "[1:a]aresample=async=1:first_pts=0,volume={gain:.2},asplit=2[sys_m][sys_t]"
+                ));
             }
             if *mic_vol == 100 {
-                chains.push("[2:a]asplit=2[mic_m][mic_t]".to_string());
+                chains.push("[2:a]aresample=async=1:first_pts=0,asplit=2[mic_m][mic_t]".to_string());
             } else {
                 let gain = (*mic_vol as f32) / 100.0;
-                chains.push(format!("[2:a]volume={gain:.2},asplit=2[mic_m][mic_t]"));
+                chains.push(format!(
+                    "[2:a]aresample=async=1:first_pts=0,volume={gain:.2},asplit=2[mic_m][mic_t]"
+                ));
             }
-            chains.push(
-                "[sys_m][mic_m]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0,alimiter=limit=0.95[a_mix]"
-                    .to_string(),
-            );
+            let limiter = if *sys_vol > 100 || *mic_vol > 100 {
+                ",alimiter=level=disabled:limit=0.95"
+            } else {
+                ""
+            };
+            chains.push(format!(
+                "[sys_m][mic_m]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0{limiter}[a_mix]"
+            ));
             (
                 chains,
                 vec![
@@ -493,11 +520,15 @@ fn build_audio_filter_and_map(
             for (i, vol) in vols.iter().enumerate() {
                 let input_idx = i + 1;
                 if *vol == 100 {
-                    mix_inputs.push_str(&format!("[{input_idx}:a]"));
+                    let label = format!("ar{input_idx}");
+                    chains.push(format!("[{input_idx}:a]aresample=async=1:first_pts=0[{label}]"));
+                    mix_inputs.push_str(&format!("[{label}]"));
                 } else {
                     let gain = (*vol as f32) / 100.0;
                     let label = format!("a{input_idx}");
-                    chains.push(format!("[{input_idx}:a]volume={gain:.2}[{label}]"));
+                    chains.push(format!(
+                        "[{input_idx}:a]aresample=async=1:first_pts=0,volume={gain:.2}[{label}]"
+                    ));
                     mix_inputs.push_str(&format!("[{label}]"));
                 }
             }
@@ -517,13 +548,14 @@ fn build_ffmpeg_args_impl(
     monitor_resolution: Option<(u32, u32)>,
     encoder_kind: EncoderKind,
     settings: &AppSettings,
+    capture_fps: u32,
     audio_bridges: &[AudioBridge],
     audio_volume_pcts: &[u32],
     output_pattern: &Path,
     segment_start_number: u64,
     manual_mp4_path: Option<&Path>,
 ) -> Vec<String> {
-    let fps = settings.fps.clamp(15, 60);
+    let fps = capture_fps.clamp(15, 120);
     let mut args = vec![
         "-hide_banner".to_string(),
         "-loglevel".to_string(),
@@ -609,9 +641,13 @@ fn build_ffmpeg_args_impl(
         args.extend(["-map".to_string(), a_map.clone()]);
     }
 
-    if !zero_copy_d3d11 {
-        args.extend(["-fps_mode".to_string(), "cfr".to_string()]);
-    }
+    // Lock strict constant frame rate across ALL capture backends (including zero-copy D3D11 NVENC).
+    args.extend([
+        "-fps_mode".to_string(),
+        "cfr".to_string(),
+        "-r".to_string(),
+        fps.to_string(),
+    ]);
 
     args.extend(encoder::build_encoder_args(
         encoder_kind,
@@ -651,6 +687,8 @@ fn build_ffmpeg_args_impl(
             manual_path.to_string_lossy().into_owned(),
         ]);
     } else {
+        // Keep continuous MPEG-TS timestamps (-reset_timestamps 0) so 1s segment seams stay
+        // smooth (~2–3 ms jitter instead of ~13.3 ms stutter & 59.6 FPS drift).
         args.extend([
             "-f".to_string(),
             "segment".to_string(),
@@ -661,7 +699,7 @@ fn build_ffmpeg_args_impl(
             "-segment_start_number".to_string(),
             segment_start_number.to_string(),
             "-reset_timestamps".to_string(),
-            "1".to_string(),
+            "0".to_string(),
             output_pattern.to_string_lossy().into_owned(),
         ]);
     }
@@ -677,6 +715,7 @@ fn spawn_session_target(
     monitor_resolution: Option<(u32, u32)>,
     encoder_kind: EncoderKind,
     settings: &AppSettings,
+    capture_fps: u32,
     temp_buffer_dir: &Path,
     clear_existing: bool,
     manual_mp4_path: Option<&Path>,
@@ -722,6 +761,7 @@ fn spawn_session_target(
         monitor_resolution,
         encoder_kind,
         settings,
+        capture_fps,
         &audio_bridges,
         &audio_volume_pcts,
         &output_pattern,
@@ -906,10 +946,10 @@ async fn start_recording_internal(
     // Resolve DXGI output_idx and its native (width, height) for bitrate scaling.
     let mode = settings.monitor_mode.clone();
     let lang = settings.language.clone();
-    let (target_output_idx, monitor_resolution, monitor_notice) =
+    let (target_output_idx, monitor_resolution, capture_fps, monitor_notice) =
         tokio::task::spawn_blocking(move || {
             let monitors = monitor::list_monitors();
-            let (idx, notice) = if let Some(explicit_idx) = explicit_output_idx {
+            let (idx, mut notice) = if let Some(explicit_idx) = explicit_output_idx {
                 (explicit_idx, explicit_notice)
             } else {
                 let fg_idx = if matches!(mode, monitor::MonitorMode::AutoFocus) {
@@ -919,14 +959,21 @@ async fn start_recording_internal(
                 };
                 monitor::resolve_target_output_idx_localized(&mode, &monitors, fg_idx, &lang)
             };
-            let dims = monitors
-                .iter()
-                .find(|m| m.output_idx == idx)
-                .map(|m| (m.width, m.height));
-            (idx, dims, notice)
+            let mon = monitors.iter().find(|m| m.output_idx == idx);
+            let dims = mon.map(|m| (m.width, m.height));
+            let refresh_hz = mon.map(|m| m.refresh_hz);
+            let (eff_fps, capped_from) = effective_fps_for_monitor(settings.fps, refresh_hz);
+            if let (Some(req_fps), Some(hz)) = (capped_from, refresh_hz) {
+                if notice.is_none() {
+                    notice = Some(format!(
+                        "{req_fps} FPS exceeds Display {idx} refresh rate ({hz} Hz); capturing at {eff_fps} FPS."
+                    ));
+                }
+            }
+            (idx, dims, eff_fps, notice)
         })
         .await
-        .unwrap_or((0, None, None));
+        .unwrap_or((0, None, crate::settings::sanitize_fps(settings.fps), None));
 
     state.set_monitor_notice(monitor_notice);
 
@@ -953,6 +1000,7 @@ async fn start_recording_internal(
                 monitor_resolution,
                 encoder_kind,
                 &settings,
+                capture_fps,
                 &buffer_dir,
                 !preserve_buffer,
                 None,
@@ -1167,22 +1215,23 @@ pub async fn start_manual_recording(app: &AppHandle) -> Result<(), String> {
 
     let mode = settings.monitor_mode.clone();
     let lang = settings.language.clone();
-    let (target_output_idx, monitor_resolution) = tokio::task::spawn_blocking(move || {
-        let monitors = monitor::list_monitors();
-        let fg_idx = if matches!(mode, monitor::MonitorMode::AutoFocus) {
-            monitor::foreground_monitor_output_idx(&monitors)
-        } else {
-            None
-        };
-        let (idx, _) = monitor::resolve_target_output_idx_localized(&mode, &monitors, fg_idx, &lang);
-        let dims = monitors
-            .iter()
-            .find(|m| m.output_idx == idx)
-            .map(|m| (m.width, m.height));
-        (idx, dims)
-    })
-    .await
-    .unwrap_or((0, None));
+    let (target_output_idx, monitor_resolution, capture_fps) =
+        tokio::task::spawn_blocking(move || {
+            let monitors = monitor::list_monitors();
+            let fg_idx = if matches!(mode, monitor::MonitorMode::AutoFocus) {
+                monitor::foreground_monitor_output_idx(&monitors)
+            } else {
+                None
+            };
+            let (idx, _) =
+                monitor::resolve_target_output_idx_localized(&mode, &monitors, fg_idx, &lang);
+            let mon = monitors.iter().find(|m| m.output_idx == idx);
+            let dims = mon.map(|m| (m.width, m.height));
+            let (eff_fps, _) = effective_fps_for_monitor(settings.fps, mon.map(|m| m.refresh_hz));
+            (idx, dims, eff_fps)
+        })
+        .await
+        .unwrap_or((0, None, crate::settings::sanitize_fps(settings.fps)));
 
     let part_clone = part_path.clone();
     let start_result = tokio::task::spawn_blocking(move || -> Result<RunningSession, String> {
@@ -1196,6 +1245,7 @@ pub async fn start_manual_recording(app: &AppHandle) -> Result<(), String> {
                 monitor_resolution,
                 encoder_kind,
                 &settings,
+                capture_fps,
                 &buffer_dir,
                 false,
                 Some(&part_clone),
@@ -1465,6 +1515,7 @@ fn build_ffmpeg_args(
         monitor_resolution,
         encoder_kind,
         settings,
+        settings.fps,
         audio_bridges,
         audio_volume_pcts,
         output_pattern,
@@ -1528,8 +1579,12 @@ mod tests {
         assert!(args.iter().any(|a| a.starts_with("ddagrab=") && a.contains("output_idx=1")));
         assert!(args.contains(&"h264_nvenc".to_string()));
         assert!(args.contains(&"p4".to_string()));
-        assert!(args.contains(&"20".to_string()));
-        assert!(args.contains(&"10100k".to_string()));
+        assert!(args.contains(&"23".to_string()));
+        assert!(args.contains(&"0".to_string()));
+        assert!(args.contains(&"-fps_mode".to_string()));
+        assert!(args.contains(&"cfr".to_string()));
+        assert!(args.contains(&"-r".to_string()));
+        assert!(args.windows(2).any(|w| w == ["-reset_timestamps", "0"]));
         assert!(args.contains(&"-spatial-aq".to_string()));
         assert!(args.contains(&"-forced-idr".to_string()));
         assert!(args.contains(&"-force_key_frames".to_string()));
@@ -1546,24 +1601,28 @@ mod tests {
         assert_eq!(map_single, vec![("1:a".to_string(), None)]);
 
         let (chains_dual_default, map_dual_single) = build_audio_filter_and_map(&[100, 100], false);
-        assert_eq!(chains_dual_default.len(), 1);
-        assert!(!chains_dual_default[0].contains("volume="));
+        assert_eq!(chains_dual_default.len(), 3);
+        assert_eq!(chains_dual_default[0], "[1:a]aresample=async=1:first_pts=0[ar1]");
+        assert_eq!(chains_dual_default[1], "[2:a]aresample=async=1:first_pts=0[ar2]");
+        assert!(!chains_dual_default.iter().any(|c| c.contains("volume=")));
+        assert!(chains_dual_default[2].contains("[ar1][ar2]amix=inputs=2"));
         assert_eq!(map_dual_single, vec![("[aout]".to_string(), None)]);
 
         let (chains_dual_boost, _) = build_audio_filter_and_map(&[100, 150], false);
-        assert_eq!(chains_dual_boost.len(), 2);
-        assert!(chains_dual_boost[0].contains("[2:a]volume=1.50[a2]"));
-        assert!(chains_dual_boost[1].contains("[1:a][a2]amix=inputs=2"));
+        assert_eq!(chains_dual_boost.len(), 3);
+        assert!(chains_dual_boost[0].contains("[1:a]aresample=async=1:first_pts=0[ar1]"));
+        assert!(chains_dual_boost[1].contains("[2:a]aresample=async=1:first_pts=0,volume=1.50[a2]"));
+        assert!(chains_dual_boost[2].contains("[ar1][a2]amix=inputs=2"));
     }
 
     #[test]
     fn builds_three_track_audio_graph_with_mix_system_and_mic_titles() {
         let (chains, maps) = build_audio_filter_and_map(&[100, 100], true);
         assert_eq!(chains.len(), 3);
-        assert_eq!(chains[0], "[1:a]asplit=2[sys_m][sys_t]");
-        assert_eq!(chains[1], "[2:a]asplit=2[mic_m][mic_t]");
+        assert_eq!(chains[0], "[1:a]aresample=async=1:first_pts=0,asplit=2[sys_m][sys_t]");
+        assert_eq!(chains[1], "[2:a]aresample=async=1:first_pts=0,asplit=2[mic_m][mic_t]");
         assert!(chains[2].contains("amix=inputs=2:duration=longest:dropout_transition=0:normalize=0"));
-        assert!(chains[2].contains("alimiter=limit=0.95[a_mix]"));
+        assert!(!chains[2].contains("alimiter"));
         assert_eq!(
             maps,
             vec![
@@ -1574,8 +1633,14 @@ mod tests {
         );
 
         let (chains_gain, _) = build_audio_filter_and_map(&[80, 140], true);
-        assert!(chains_gain[0].contains("[1:a]volume=0.80,asplit=2[sys_m][sys_t]"));
-        assert!(chains_gain[1].contains("[2:a]volume=1.40,asplit=2[mic_m][mic_t]"));
+        assert!(chains_gain[0].contains("[1:a]aresample=async=1:first_pts=0,volume=0.80,asplit=2[sys_m][sys_t]"));
+        assert!(chains_gain[1].contains("[2:a]aresample=async=1:first_pts=0,volume=1.40,asplit=2[mic_m][mic_t]"));
+        assert!(chains_gain[2].contains("alimiter=level=disabled:limit=0.95"));
+
+        // 120 FPS allowed on 180 Hz monitor, capped safely on 60 Hz monitor.
+        assert_eq!(effective_fps_for_monitor(120, Some(180)), (120, None));
+        assert_eq!(effective_fps_for_monitor(120, Some(60)), (60, Some(120)));
+        assert_eq!(effective_fps_for_monitor(60, Some(144)), (60, None));
     }
 
     #[test]

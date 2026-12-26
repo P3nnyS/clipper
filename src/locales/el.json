@@ -195,9 +195,9 @@
   "quality.balanced": "Ισορροπημένο",
   "quality.high": "Υψηλό",
   "quality.ultra": "Ultra",
-  "quality.balancedDesc": "CQ 24 · 192 kbps AAC",
-  "quality.highDesc": "CQ 20 · 192 kbps AAC",
-  "quality.ultraDesc": "CQ 17 · 256 kbps AAC",
+  "quality.balancedDesc": "CQ 26 · 192 kbps AAC",
+  "quality.highDesc": "CQ 23 · 192 kbps AAC",
+  "quality.ultraDesc": "CQ 19 · 256 kbps AAC",
   "settings.sysAudioDesc": "Ήχος συστήματος ({pct} χωρίς φίλτρο).",
   "settings.micDesc": "Μικρόφωνο ({pct} χωρίς φίλτρο).",
   "settings.gain": "Ενίσχυση",
@@ -369,5 +369,6 @@
   "settings.unassigned": "Χωρίς ανάθεση",
   "settings.privacyTitle": "Λίστα απορρήτου",
   "settings.privacyDesc": "Επειδή το ddagrab καταγράφει όλη την οθόνη, το buffer σταματά προσωρινά όσο είναι ενεργή εφαρμογή της λίστας.",
-  "settings.privacyAdd": "Προσθήκη"
+  "settings.privacyAdd": "Προσθήκη",
+  "settings.fpsExceedsHz": "Τα {fps} FPS υπερβαίνουν τα {hz} Hz αυτής της οθόνης· η εγγραφή θα περιοριστεί με ασφάλεια."
 }

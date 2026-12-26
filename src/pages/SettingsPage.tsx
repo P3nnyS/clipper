@@ -57,7 +57,7 @@ interface SettingsPageProps {
 }
 
 const CLIP_DURATIONS = [15, 30, 60, 120];
-const FPS_OPTIONS = [30, 60];
+const FPS_OPTIONS = [30, 60, 120];
 const STORAGE_LIMITS = [0, 10, 25, 50];
 
 export function SettingsPage({
@@ -558,6 +558,23 @@ export function SettingsPage({
             <div>
               <p className="text-sm font-medium text-ink">{t("capture.frameRate")}</p>
               <p className="mt-0.5 text-xs text-ink-muted">{t("settings.fpsDesc")}</p>
+              {(() => {
+                const activeMon = monitors.find(
+                  (m) => m.outputIdx === (recorder?.activeOutputIdx ?? 0),
+                );
+                const reqFps = settings?.fps ?? 30;
+                if (activeMon && reqFps > activeMon.refreshHz) {
+                  return (
+                    <p className="mt-1 text-[11px] text-[#ffd98a]">
+                      {t("settings.fpsExceedsHz", {
+                        fps: reqFps,
+                        hz: activeMon.refreshHz,
+                      })}
+                    </p>
+                  );
+                }
+                return null;
+              })()}
             </div>
             <div className="flex items-center gap-1.5 rounded-lg border border-line bg-canvas p-1">
               {FPS_OPTIONS.map((fps) => {

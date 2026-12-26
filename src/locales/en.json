@@ -195,9 +195,9 @@
   "quality.balanced": "Balanced",
   "quality.high": "High",
   "quality.ultra": "Ultra",
-  "quality.balancedDesc": "CQ 24 · 192 kbps AAC",
-  "quality.highDesc": "CQ 20 · 192 kbps AAC",
-  "quality.ultraDesc": "CQ 17 · 256 kbps AAC",
+  "quality.balancedDesc": "CQ 26 · 192 kbps AAC",
+  "quality.highDesc": "CQ 23 · 192 kbps AAC",
+  "quality.ultraDesc": "CQ 19 · 256 kbps AAC",
   "settings.sysAudioDesc": "Captures game & desktop audio ({pct} uses zero extra filter).",
   "settings.micDesc": "Adds default microphone audio ({pct} uses zero extra filter).",
   "settings.gain": "Gain",
@@ -369,5 +369,6 @@
   "settings.unassigned": "Unassigned",
   "settings.privacyTitle": "Privacy Blacklist",
   "settings.privacyDesc": "Because ddagrab captures the entire monitor, buffer recording automatically pauses while any listed process is foreground-focused and resumes when focus leaves.",
-  "settings.privacyAdd": "Add"
+  "settings.privacyAdd": "Add",
+  "settings.fpsExceedsHz": "Selected {fps} FPS exceeds this monitor's {hz} Hz refresh rate; recording will cap safely."
 }

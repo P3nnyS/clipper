@@ -195,9 +195,9 @@
   "quality.balanced": "Баланс",
   "quality.high": "Високо",
   "quality.ultra": "Ултра",
-  "quality.balancedDesc": "CQ 24 · 192 kbps AAC",
-  "quality.highDesc": "CQ 20 · 192 kbps AAC",
-  "quality.ultraDesc": "CQ 17 · 256 kbps AAC",
+  "quality.balancedDesc": "CQ 26 · 192 kbps AAC",
+  "quality.highDesc": "CQ 23 · 192 kbps AAC",
+  "quality.ultraDesc": "CQ 19 · 256 kbps AAC",
   "settings.sysAudioDesc": "Системен звук ({pct} без филтър).",
   "settings.micDesc": "Микрофон ({pct} без филтър).",
   "settings.gain": "Усилване",
@@ -369,5 +369,6 @@
   "settings.unassigned": "Неназначен",
   "settings.privacyTitle": "Списък за поверителност",
   "settings.privacyDesc": "Тъй като ddagrab заснема целия монитор, буферът спира докато приложение от списъка е на фокус.",
-  "settings.privacyAdd": "Добави"
+  "settings.privacyAdd": "Добави",
+  "settings.fpsExceedsHz": "{fps} FPS надвишава опресняването {hz} Hz на този монитор; записът ще бъде безопасно ограничен."
 }

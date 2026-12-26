@@ -195,9 +195,9 @@
   "quality.balanced": "均衡",
   "quality.high": "高质量",
   "quality.ultra": "极高",
-  "quality.balancedDesc": "CQ 24 · 192 kbps AAC",
-  "quality.highDesc": "CQ 20 · 192 kbps AAC",
-  "quality.ultraDesc": "CQ 17 · 256 kbps AAC",
+  "quality.balancedDesc": "CQ 26 · 192 kbps AAC",
+  "quality.highDesc": "CQ 23 · 192 kbps AAC",
+  "quality.ultraDesc": "CQ 19 · 256 kbps AAC",
   "settings.sysAudioDesc": "录制系统声音（{pct} 不附加滤镜）。",
   "settings.micDesc": "录制麦克风（{pct} 不附加滤镜）。",
   "settings.gain": "增益",
@@ -369,5 +369,6 @@
   "settings.unassigned": "未设置",
   "settings.privacyTitle": "隐私黑名单",
   "settings.privacyDesc": "由于 ddagrab 捕获整个屏幕，当列表中应用位于前台时会自动暂停缓冲录制，切回后自动恢复。",
-  "settings.privacyAdd": "添加"
+  "settings.privacyAdd": "添加",
+  "settings.fpsExceedsHz": "所选 {fps} FPS 超过此显示器 {hz} Hz 刷新率，录制将安全限制。"
 }
