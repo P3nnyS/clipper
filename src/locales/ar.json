@@ -283,5 +283,8 @@
   "viewer.showInFolder": "إظهار في المجلد",
   "editor.videoLoading": "جارٍ تحميل الفيديو…",
   "editor.videoError": "تعذّر تحميل معاينة الفيديو.",
-  "editor.reloadVideo": "إعادة التحميل"
+  "editor.reloadVideo": "إعادة التحميل",
+  "settings.clipsSubfolder": "مجلد المقاطع الفرعي",
+  "settings.screenshotsSubfolder": "مجلد اللقطات الفرعي",
+  "settings.legacyRootNote": "تُحفظ المقاطع الجديدة في clips/ واللقطات في screenshots/. تبقى الملفات السابقة في المجلد الرئيسي مرئية."
 }

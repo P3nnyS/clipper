@@ -283,5 +283,8 @@
   "viewer.showInFolder": "Klasörde göster",
   "editor.videoLoading": "Video yükleniyor…",
   "editor.videoError": "Video önizlemesi yüklenemedi.",
-  "editor.reloadVideo": "Yeniden Yükle"
+  "editor.reloadVideo": "Yeniden Yükle",
+  "settings.clipsSubfolder": "Klipler Alt Klasörü",
+  "settings.screenshotsSubfolder": "Ekran Görüntüleri Alt Klasörü",
+  "settings.legacyRootNote": "Yeni klipler clips/, ekran görüntüleri screenshots/ altına kaydedilir. Ana klasör kökündeki eski dosyalar görünür kalır."
 }

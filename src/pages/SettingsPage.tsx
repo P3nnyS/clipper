@@ -843,32 +843,76 @@ export function SettingsPage({
         </header>
 
         <div className="space-y-3 px-5 py-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-canvas/70 px-3.5 py-3">
-            <div className="min-w-0 flex-1">
-              <p className="text-xs font-medium text-ink">{t("settings.clipsDir")}</p>
-              <p className="mt-0.5 break-all font-mono text-[11px] text-ink-muted">
-                {settings?.clipsDir ?? t("sidebar.loading")}
-              </p>
+          <div className="space-y-2.5 rounded-lg border border-line bg-canvas/70 px-3.5 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-medium text-ink">{t("settings.clipsDir")}</p>
+                <p className="mt-0.5 break-all font-mono text-[11px] text-ink-muted">
+                  {settings?.clipsDir ?? t("sidebar.loading")}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => void handleChooseClipsDir()}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line-strong bg-elevated px-3 text-xs font-medium text-ink hover:bg-interactive disabled:opacity-50"
+                >
+                  <Folder className="h-3.5 w-3.5" />
+                  {t("settings.chooseFolder")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void openClipsFolder()}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line-strong bg-elevated px-3 text-xs font-medium text-ink hover:bg-interactive"
+                >
+                  <FolderOpen className="h-3.5 w-3.5" />
+                  {t("common.open")}
+                </button>
+              </div>
             </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                disabled={isBusy}
-                onClick={() => void handleChooseClipsDir()}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line-strong bg-elevated px-3 text-xs font-medium text-ink hover:bg-interactive disabled:opacity-50"
-              >
-                <Folder className="h-3.5 w-3.5" />
-                {t("settings.chooseFolder")}
-              </button>
-              <button
-                type="button"
-                onClick={() => void openClipsFolder()}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line-strong bg-elevated px-3 text-xs font-medium text-ink hover:bg-interactive"
-              >
-                <FolderOpen className="h-3.5 w-3.5" />
-                {t("common.open")}
-              </button>
+
+            <div className="grid grid-cols-1 gap-2 border-t border-line/70 pt-2.5 sm:grid-cols-2">
+              <div className="flex items-center justify-between gap-2 rounded-md border border-line/80 bg-surface/70 px-2.5 py-1.5">
+                <div className="min-w-0">
+                  <p className="text-[10px] font-medium uppercase tracking-wider text-ink-subtle">
+                    {t("settings.clipsSubfolder")}
+                  </p>
+                  <p className="truncate font-mono text-[11px] text-ink-muted">
+                    {settings?.clipsDir ? `${settings.clipsDir}\\clips` : "clips"}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void openClipsFolder("clips")}
+                  className="inline-flex h-6 shrink-0 items-center gap-1 rounded border border-line-strong bg-elevated px-2 text-[10px] font-medium text-ink hover:bg-interactive"
+                >
+                  <FolderOpen className="h-3 w-3" />
+                  {t("common.open")}
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 rounded-md border border-line/80 bg-surface/70 px-2.5 py-1.5">
+                <div className="min-w-0">
+                  <p className="text-[10px] font-medium uppercase tracking-wider text-ink-subtle">
+                    {t("settings.screenshotsSubfolder")}
+                  </p>
+                  <p className="truncate font-mono text-[11px] text-ink-muted">
+                    {settings?.clipsDir ? `${settings.clipsDir}\\screenshots` : "screenshots"}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void openClipsFolder("screenshots")}
+                  className="inline-flex h-6 shrink-0 items-center gap-1 rounded border border-line-strong bg-elevated px-2 text-[10px] font-medium text-ink hover:bg-interactive"
+                >
+                  <FolderOpen className="h-3 w-3" />
+                  {t("common.open")}
+                </button>
+              </div>
             </div>
+
+            <p className="text-[10px] text-ink-subtle">{t("settings.legacyRootNote")}</p>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-line bg-canvas/70 px-3.5 py-3">

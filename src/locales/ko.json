@@ -283,5 +283,8 @@
   "viewer.showInFolder": "폴더에서 보기",
   "editor.videoLoading": "동영상 불러오는 중…",
   "editor.videoError": "동영상 미리보기를 불러올 수 없습니다.",
-  "editor.reloadVideo": "다시 로드"
+  "editor.reloadVideo": "다시 로드",
+  "settings.clipsSubfolder": "클립 하위 폴더",
+  "settings.screenshotsSubfolder": "스크린샷 하위 폴더",
+  "settings.legacyRootNote": "새 클립은 clips/, 스크린샷은 screenshots/에 저장됩니다. 루트 폴더의 기존 파일도 계속 표시됩니다."
 }

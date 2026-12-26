@@ -283,5 +283,8 @@
   "viewer.showInFolder": "在文件夹中显示",
   "editor.videoLoading": "正在加载视频…",
   "editor.videoError": "无法加载视频预览。",
-  "editor.reloadVideo": "重新加载"
+  "editor.reloadVideo": "重新加载",
+  "settings.clipsSubfolder": "剪辑子文件夹",
+  "settings.screenshotsSubfolder": "截图子文件夹",
+  "settings.legacyRootNote": "新剪辑保存在 clips/，新截图保存在 screenshots/。根目录中的旧文件仍会显示。"
 }

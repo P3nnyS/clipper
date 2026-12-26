@@ -283,5 +283,8 @@
   "viewer.showInFolder": "Ipakita sa folder",
   "editor.videoLoading": "Nilo-load ang video…",
   "editor.videoError": "Hindi ma-load ang preview ng video.",
-  "editor.reloadVideo": "I-reload"
+  "editor.reloadVideo": "I-reload",
+  "settings.clipsSubfolder": "Subfolder ng Clips",
+  "settings.screenshotsSubfolder": "Subfolder ng Screenshots",
+  "settings.legacyRootNote": "Napupunta ang bagong clips sa clips/ at screenshots sa screenshots/. Nakikita pa rin ang lumang file sa root folder."
 }

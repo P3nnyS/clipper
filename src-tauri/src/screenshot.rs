@@ -318,6 +318,7 @@ pub async fn capture_screenshot(app: &AppHandle) -> Result<ClipSavePayload, Stri
     let state = app.state::<AppState>();
     let settings = state.current_settings();
     let clips_dir = PathBuf::from(&settings.clips_dir);
+    let clips_dir_task = clips_dir.clone();
     let copy_to_clipboard = settings.copy_screenshot_to_clipboard;
     let started = Instant::now();
     let app_prefix = clipper::foreground_app_prefix();
@@ -340,9 +341,10 @@ pub async fn capture_screenshot(app: &AppHandle) -> Result<ClipSavePayload, Stri
             }
             let png_bytes = encode_bgra_to_png(&bgra, w as u32, h as u32)?;
 
-            std::fs::create_dir_all(&clips_dir)
-                .map_err(|err| format!("Failed to create clips folder: {err}"))?;
-            let output_path = clipper::generate_unique_media_path(&clips_dir, &app_prefix, "png");
+            let shots_dir = library::screenshots_subdir(&clips_dir_task);
+            std::fs::create_dir_all(&shots_dir)
+                .map_err(|err| format!("Failed to create screenshots folder: {err}"))?;
+            let output_path = clipper::generate_unique_media_path(&shots_dir, &app_prefix, "png");
             write_png_atomic(&output_path, &png_bytes)?;
 
             Ok((mon.output_idx, w as u32, h as u32, output_path))
@@ -366,7 +368,7 @@ pub async fn capture_screenshot(app: &AppHandle) -> Result<ClipSavePayload, Stri
         );
     }
 
-    let item = library::build_screenshot_item(&output_path, width, height)?;
+    let item = library::build_screenshot_item_in_root(&clips_dir, &output_path, width, height)?;
     let elapsed_ms = started.elapsed().as_millis() as u64;
     let payload = clipper::build_clip_saved_payload(item, 0, elapsed_ms, 0);
 

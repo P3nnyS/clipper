@@ -283,5 +283,8 @@
   "viewer.showInFolder": "Pokaż w folderze",
   "editor.videoLoading": "Ładowanie wideo…",
   "editor.videoError": "Nie udało się załadować podglądu wideo.",
-  "editor.reloadVideo": "Przeładuj"
+  "editor.reloadVideo": "Przeładuj",
+  "settings.clipsSubfolder": "Podfolder klipów",
+  "settings.screenshotsSubfolder": "Podfolder zrzutów",
+  "settings.legacyRootNote": "Nowe klipy trafiają do clips/, a zrzuty do screenshots/. Istniejące pliki w folderze głównym pozostają widoczne."
 }

@@ -283,5 +283,8 @@
   "viewer.showInFolder": "Afficher dans le dossier",
   "editor.videoLoading": "Chargement de la vidéo…",
   "editor.videoError": "Impossible de charger l’aperçu vidéo.",
-  "editor.reloadVideo": "Recharger"
+  "editor.reloadVideo": "Recharger",
+  "settings.clipsSubfolder": "Sous-dossier clips",
+  "settings.screenshotsSubfolder": "Sous-dossier captures",
+  "settings.legacyRootNote": "Les nouveaux clips vont dans clips/ et les captures dans screenshots/. Les anciens fichiers à la racine restent visibles."
 }

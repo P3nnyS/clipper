@@ -283,5 +283,8 @@
   "viewer.showInFolder": "Tonen in map",
   "editor.videoLoading": "Video laden…",
   "editor.videoError": "Kan videovoorbeeld niet laden.",
-  "editor.reloadVideo": "Herladen"
+  "editor.reloadVideo": "Herladen",
+  "settings.clipsSubfolder": "Submap clips",
+  "settings.screenshotsSubfolder": "Submap screenshots",
+  "settings.legacyRootNote": "Nieuwe clips gaan naar clips/ en screenshots naar screenshots/. Bestaande bestanden in de hoofdmap blijven zichtbaar."
 }

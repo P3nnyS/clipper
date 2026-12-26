@@ -283,5 +283,8 @@
   "viewer.showInFolder": "Im Ordner anzeigen",
   "editor.videoLoading": "Video wird geladen…",
   "editor.videoError": "Videovorschau konnte nicht geladen werden.",
-  "editor.reloadVideo": "Neu laden"
+  "editor.reloadVideo": "Neu laden",
+  "settings.clipsSubfolder": "Clips-Unterordner",
+  "settings.screenshotsSubfolder": "Screenshots-Unterordner",
+  "settings.legacyRootNote": "Neue Clips werden in clips/ und Screenshots in screenshots/ gespeichert. Alte Dateien im Hauptordner bleiben sichtbar."
 }

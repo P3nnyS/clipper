@@ -1090,25 +1090,27 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
         }
     };
 
-    // Reserve unique output filename immediately so placeholder card and final card share the exact ID.
-    if let Err(err) = std::fs::create_dir_all(&clips_dir) {
+    // Reserve unique output filename inside `<root>/clips/` immediately so placeholder and final card match.
+    let clips_target_dir = library::clips_subdir(&clips_dir);
+    if let Err(err) = std::fs::create_dir_all(&clips_target_dir) {
         let _ = std::fs::remove_dir_all(&snap_dir);
         clear_saving_flag(app);
         return Err(format!("Failed to create clips folder: {err}"));
     }
-    let output_path = generate_unique_clip_path(&clips_dir, &app_prefix);
+    let output_path = generate_unique_clip_path(&clips_target_dir, &app_prefix);
     let file_name = output_path
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("Clip.mp4")
         .to_string();
+    let item_id = library::media_item_id(&clips_dir, &output_path);
     let now_unix_secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
 
     let placeholder_item = ClipItem {
-        id: file_name.clone(),
+        id: item_id.clone(),
         file_name: file_name.clone(),
         path: output_path.to_string_lossy().into_owned(),
         media_kind: library::MediaKind::Video,
@@ -1143,7 +1145,7 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
     // Step 3: Perform fast numeric duration-exact selection, lossless concat (or GPU mixed-res normalize),
     // and async thumbnail generation without slow full-clip tail re-encoding.
     let app_bg = app.clone();
-    let placeholder_id = file_name;
+    let placeholder_id = item_id;
     tauri::async_runtime::spawn(async move {
         let ffmpeg_for_concat = ffmpeg_path.clone();
         let clips_dir_for_concat = clips_dir.clone();

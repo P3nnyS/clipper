@@ -240,7 +240,7 @@ export function ScreenshotsPage({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => void openClipsFolder()}
+            onClick={() => void openClipsFolder("screenshots")}
             title={t("common.revealInFolder")}
             className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line-strong bg-elevated px-3 text-xs font-medium text-ink transition-colors hover:bg-interactive"
           >

@@ -283,5 +283,8 @@
   "viewer.showInFolder": "Показать в папке",
   "editor.videoLoading": "Загрузка видео…",
   "editor.videoError": "Не удалось загрузить предпросмотр видео.",
-  "editor.reloadVideo": "Перезагрузить"
+  "editor.reloadVideo": "Перезагрузить",
+  "settings.clipsSubfolder": "Подпапка клипов",
+  "settings.screenshotsSubfolder": "Подпапка скриншотов",
+  "settings.legacyRootNote": "Новые клипы сохраняются в clips/, скриншоты — в screenshots/. Старые файлы в корневой папке остаются видимыми."
 }

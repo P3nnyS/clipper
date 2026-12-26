@@ -283,5 +283,8 @@
   "viewer.showInFolder": "Show in folder",
   "editor.videoLoading": "Loading video…",
   "editor.videoError": "Could not load video preview.",
-  "editor.reloadVideo": "Reload"
+  "editor.reloadVideo": "Reload",
+  "settings.clipsSubfolder": "Clips Subfolder",
+  "settings.screenshotsSubfolder": "Screenshots Subfolder",
+  "settings.legacyRootNote": "New clips go into clips/ and screenshots into screenshots/. Existing files in the root folder stay visible."
 }

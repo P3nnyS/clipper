@@ -283,5 +283,8 @@
   "viewer.showInFolder": "Εμφάνιση σε φάκελο",
   "editor.videoLoading": "Φόρτωση βίντεο…",
   "editor.videoError": "Δεν ήταν δυνατή η φόρτωση της προεπισκόπησης βίντεο.",
-  "editor.reloadVideo": "Επαναφόρτωση"
+  "editor.reloadVideo": "Επαναφόρτωση",
+  "settings.clipsSubfolder": "Υποφάκελος κλιπ",
+  "settings.screenshotsSubfolder": "Υποφάκελος στιγμιότυπων",
+  "settings.legacyRootNote": "Τα νέα κλιπ αποθηκεύονται στο clips/ και τα στιγμιότυπα στο screenshots/. Τα παλαιά αρχεία στον ριζικό φάκελο παραμένουν ορατά."
 }

@@ -283,5 +283,8 @@
   "viewer.showInFolder": "Mostrar na pasta",
   "editor.videoLoading": "Carregando vídeo…",
   "editor.videoError": "Não foi possível carregar a prévia do vídeo.",
-  "editor.reloadVideo": "Recarregar"
+  "editor.reloadVideo": "Recarregar",
+  "settings.clipsSubfolder": "Subpasta de clipes",
+  "settings.screenshotsSubfolder": "Subpasta de capturas",
+  "settings.legacyRootNote": "Novos clipes vão para clips/ e capturas para screenshots/. Arquivos antigos na pasta raiz permanecem visíveis."
 }

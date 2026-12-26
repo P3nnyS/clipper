@@ -106,7 +106,7 @@ pub fn run() {
             }
 
             let clips_dir = PathBuf::from(&initial_settings.clips_dir);
-            let _ = std::fs::create_dir_all(&clips_dir);
+            let _ = library::ensure_media_subdirs(&clips_dir);
             settings::grant_clips_dir_asset_scope(app.handle(), &clips_dir);
 
             // Reconcile OS autostart registry entry with persisted settings.json.

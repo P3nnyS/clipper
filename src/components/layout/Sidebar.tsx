@@ -234,7 +234,11 @@ export function Sidebar({
             </p>
             <p
               className="truncate font-mono text-[11px] text-ink-muted"
-              title={snapshot?.settings.clipsDir ?? ""}
+              title={
+                snapshot?.settings.clipsDir
+                  ? `${snapshot.settings.clipsDir} (clips / screenshots)`
+                  : ""
+              }
             >
               {snapshot ? getShortPath(snapshot.settings.clipsDir) : t("sidebar.loading")}
             </p>

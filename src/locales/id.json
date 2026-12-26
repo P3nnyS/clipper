@@ -283,5 +283,8 @@
   "viewer.showInFolder": "Tampilkan di folder",
   "editor.videoLoading": "Memuat video…",
   "editor.videoError": "Tidak dapat memuat pratinjau video.",
-  "editor.reloadVideo": "Muat Ulang"
+  "editor.reloadVideo": "Muat Ulang",
+  "settings.clipsSubfolder": "Subfolder Klip",
+  "settings.screenshotsSubfolder": "Subfolder Screenshot",
+  "settings.legacyRootNote": "Klip baru disimpan di clips/ dan screenshot di screenshots/. Berkas lama di folder utama tetap terlihat."
 }

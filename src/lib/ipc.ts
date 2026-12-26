@@ -211,11 +211,11 @@ export async function copyImageToClipboard(path: string): Promise<void> {
   await invoke("copy_image_to_clipboard", { path });
 }
 
-export async function openClipsFolder(): Promise<void> {
+export async function openClipsFolder(subfolder?: "clips" | "screenshots"): Promise<void> {
   if (!isTauriRuntime()) {
     return;
   }
-  await invoke("open_clips_folder");
+  await invoke("open_clips_folder", { subfolder: subfolder ?? null });
 }
 
 export async function pickClipsDirectory(): Promise<string | null> {

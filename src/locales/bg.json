@@ -283,5 +283,8 @@
   "viewer.showInFolder": "Покажи в папката",
   "editor.videoLoading": "Зареждане на видео…",
   "editor.videoError": "Неуспешно зареждане на видео прегледа.",
-  "editor.reloadVideo": "Презареди"
+  "editor.reloadVideo": "Презареди",
+  "settings.clipsSubfolder": "Подпапка за клипове",
+  "settings.screenshotsSubfolder": "Подпапка за снимки",
+  "settings.legacyRootNote": "Новите клипове отиват в clips/, а снимките в screenshots/. Старите файлове в основната папка остават видими."
 }

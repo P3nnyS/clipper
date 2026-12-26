@@ -283,5 +283,8 @@
   "viewer.showInFolder": "Mostra nella cartella",
   "editor.videoLoading": "Caricamento video…",
   "editor.videoError": "Impossibile caricare l’anteprima video.",
-  "editor.reloadVideo": "Ricarica"
+  "editor.reloadVideo": "Ricarica",
+  "settings.clipsSubfolder": "Sottocartella clip",
+  "settings.screenshotsSubfolder": "Sottocartella screenshot",
+  "settings.legacyRootNote": "Le nuove clip vanno in clips/ e gli screenshot in screenshots/. I file precedenti nella cartella principale restano visibili."
 }

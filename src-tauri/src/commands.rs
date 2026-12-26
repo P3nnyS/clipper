@@ -100,7 +100,7 @@ pub async fn update_settings(
 
     if new_clips_dir.is_some() {
         let path = PathBuf::from(&updated.clips_dir);
-        let _ = std::fs::create_dir_all(&path);
+        let _ = library::ensure_media_subdirs(&path);
         settings::grant_clips_dir_asset_scope(&app, &path);
         let _ = app.emit(CLIPS_CHANGED_EVENT, ());
     }
@@ -219,11 +219,17 @@ pub async fn copy_image_to_clipboard(app: AppHandle, path: String) -> Result<(),
 }
 
 #[tauri::command]
-pub fn open_clips_folder(app: AppHandle) -> Result<(), AppError> {
-    let clips_dir = PathBuf::from(app.state::<AppState>().current_settings().clips_dir);
-    std::fs::create_dir_all(&clips_dir)
-        .map_err(|err| AppError::Clip(format!("Failed to create clips folder: {err}")))?;
-    library::reveal_in_explorer(&clips_dir).map_err(AppError::Clip)
+pub fn open_clips_folder(app: AppHandle, subfolder: Option<String>) -> Result<(), AppError> {
+    let root_dir = PathBuf::from(app.state::<AppState>().current_settings().clips_dir);
+    let target = match subfolder.as_deref() {
+        Some(library::CLIPS_SUBDIR) => library::clips_subdir(&root_dir),
+        Some(library::SCREENSHOTS_SUBDIR) => library::screenshots_subdir(&root_dir),
+        None | Some("") => root_dir,
+        Some(_) => return Err(AppError::Clip("Invalid subfolder.".to_string())),
+    };
+    std::fs::create_dir_all(&target)
+        .map_err(|err| AppError::Clip(format!("Failed to create folder: {err}")))?;
+    library::reveal_in_explorer(&target).map_err(AppError::Clip)
 }
 
 #[tauri::command]

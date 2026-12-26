@@ -283,5 +283,8 @@
   "viewer.showInFolder": "Hiển thị trong thư mục",
   "editor.videoLoading": "Đang tải video…",
   "editor.videoError": "Không thể tải bản xem trước video.",
-  "editor.reloadVideo": "Tải lại"
+  "editor.reloadVideo": "Tải lại",
+  "settings.clipsSubfolder": "Thư mục con clip",
+  "settings.screenshotsSubfolder": "Thư mục con ảnh chụp",
+  "settings.legacyRootNote": "Clip mới lưu vào clips/ và ảnh chụp vào screenshots/. Tệp cũ ở thư mục gốc vẫn hiển thị."
 }

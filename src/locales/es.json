@@ -283,5 +283,8 @@
   "viewer.showInFolder": "Mostrar en carpeta",
   "editor.videoLoading": "Cargando vídeo…",
   "editor.videoError": "No se pudo cargar la vista previa del vídeo.",
-  "editor.reloadVideo": "Recargar"
+  "editor.reloadVideo": "Recargar",
+  "settings.clipsSubfolder": "Subcarpeta de clips",
+  "settings.screenshotsSubfolder": "Subcarpeta de capturas",
+  "settings.legacyRootNote": "Los nuevos clips van a clips/ y las capturas a screenshots/. Los archivos antiguos en la raíz siguen visibles."
 }

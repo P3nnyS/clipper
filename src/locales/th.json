@@ -283,5 +283,8 @@
   "viewer.showInFolder": "แสดงในโฟลเดอร์",
   "editor.videoLoading": "กำลังโหลดวิดีโอ…",
   "editor.videoError": "ไม่สามารถโหลดตัวอย่างวิดีโอได้",
-  "editor.reloadVideo": "โหลดใหม่"
+  "editor.reloadVideo": "โหลดใหม่",
+  "settings.clipsSubfolder": "โฟลเดอร์ย่อยคลิป",
+  "settings.screenshotsSubfolder": "โฟลเดอร์ย่อยภาพหน้าจอ",
+  "settings.legacyRootNote": "คลิปใหม่จะถูกบันทึกใน clips/ และภาพหน้าจอใน screenshots/ ไฟล์เดิมในโฟลเดอร์หลักจะยังแสดงอยู่"
 }
