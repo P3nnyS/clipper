@@ -382,5 +382,8 @@
   "recordings.searchPlaceholder": "搜索录制…",
   "settings.recordingsSubfolder": "录制子文件夹",
   "settings.exportsSubfolder": "导出子文件夹",
-  "settings.fpsNonDivisorHint": "对于 {hz} Hz，最流畅的整除选项为：{options} FPS。"
+  "settings.fpsNonDivisorHint": "对于 {hz} Hz，最流畅的整除选项为：{options} FPS。",
+  "capture.manualLockedDisplay": "已锁定到显示器 {index}",
+  "capture.manualLockedDisplayTooltip": "手动录制期间自动聚焦会锁定到当前显示器，避免单个 MP4 中途分辨率变化。",
+  "settings.overlayFullscreenNote": "注意：在独占全屏游戏（如 Valorant）中，Windows/DirectX 可能会隐藏 Win32 角标（不使用任何反作弊注入钩子）。切换为无边框窗口即可显示角标；提示音在所有模式下均有效。"
 }

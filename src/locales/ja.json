@@ -382,5 +382,8 @@
   "recordings.searchPlaceholder": "録画を検索…",
   "settings.recordingsSubfolder": "録画サブフォルダー",
   "settings.exportsSubfolder": "エクスポートサブフォルダー",
-  "settings.fpsNonDivisorHint": "{hz} Hz で最も滑らかな選択肢は {options} FPS です。"
+  "settings.fpsNonDivisorHint": "{hz} Hz で最も滑らかな選択肢は {options} FPS です。",
+  "capture.manualLockedDisplay": "ディスプレイ {index} に固定中",
+  "capture.manualLockedDisplayTooltip": "手動録画中は解像度変更による破損を防ぐため、自動フォーカスを現在のモニターに固定します。",
+  "settings.overlayFullscreenNote": "注意：排他フルスクリーン（Valorant など）では Windows/DirectX により Win32 バッジが非表示になる場合があります（アンチチート干渉なし）。表示にはボーダーレスウィンドウをご使用ください。通知音は常に動作します。"
 }

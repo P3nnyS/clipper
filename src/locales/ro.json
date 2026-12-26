@@ -382,5 +382,8 @@
   "recordings.searchPlaceholder": "Caută înregistrări…",
   "settings.recordingsSubfolder": "Subfolder înregistrări",
   "settings.exportsSubfolder": "Subfolder exporturi",
-  "settings.fpsNonDivisorHint": "Pentru {hz} Hz, cele mai fluide opțiuni sunt: {options} FPS."
+  "settings.fpsNonDivisorHint": "Pentru {hz} Hz, cele mai fluide opțiuni sunt: {options} FPS.",
+  "capture.manualLockedDisplay": "Blocat pe Ecranul {index}",
+  "capture.manualLockedDisplayTooltip": "Auto Focus este blocat în timpul înregistrării manuale pentru ca fișierul MP4 să rămână continuu.",
+  "settings.overlayFullscreenNote": "Notă: În ecran complet exclusiv (ex. Valorant), Windows/DirectX poate ascunde insigna Win32 (fără hook-uri anti-cheat). Folosește Fereastră fără margini pentru insignă; sunetul funcționează în orice mod."
 }

@@ -382,5 +382,8 @@
   "recordings.searchPlaceholder": "Tìm bản quay…",
   "settings.recordingsSubfolder": "Thư mục con bản quay",
   "settings.exportsSubfolder": "Thư mục con xuất",
-  "settings.fpsNonDivisorHint": "Với {hz} Hz, các tùy chọn mượt nhất là: {options} FPS."
+  "settings.fpsNonDivisorHint": "Với {hz} Hz, các tùy chọn mượt nhất là: {options} FPS.",
+  "capture.manualLockedDisplay": "Đã khóa vào Màn hình {index}",
+  "capture.manualLockedDisplayTooltip": "Auto Focus được khóa trong lúc quay thủ công để tệp MP4 không bị đổi độ phân giải giữa chừng.",
+  "settings.overlayFullscreenNote": "Lưu ý: Ở chế độ toàn màn hình độc quyền (như Valorant), Windows/DirectX có thể ẩn huy hiệu Win32 (không tiêm hook anti-cheat). Hãy dùng Borderless Windowed để hiện huy hiệu; âm thanh hoạt động ở mọi chế độ."
 }

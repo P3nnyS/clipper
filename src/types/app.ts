@@ -258,6 +258,7 @@ export interface AppSnapshot {
   manualRecording: boolean;
   manualRecordingStartedAtSecs: number | null;
   manualRecordingMarkersCount: number;
+  manualRecordingOutputIdx: number | null;
   isSavingClip: boolean;
   efficiencyModeActive: boolean;
   clipsDirExists: boolean;

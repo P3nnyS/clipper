@@ -382,5 +382,8 @@
   "recordings.searchPlaceholder": "Search recordings…",
   "settings.recordingsSubfolder": "Recordings Subfolder",
   "settings.exportsSubfolder": "Exports Subfolder",
-  "settings.fpsNonDivisorHint": "For {hz} Hz, smoothest integer-divisor options are: {options} FPS."
+  "settings.fpsNonDivisorHint": "For {hz} Hz, smoothest integer-divisor options are: {options} FPS.",
+  "capture.manualLockedDisplay": "Locked to Display {index}",
+  "capture.manualLockedDisplayTooltip": "Auto Focus is paused during manual recording so the single MP4 file stays continuous without mid-file resolution changes.",
+  "settings.overlayFullscreenNote": "Note: In Exclusive Fullscreen games (e.g. Valorant), Windows/DirectX may hide Win32 overlay badges (no anti-cheat hooks are used). Switch to Borderless Windowed for the corner badge; the confirmation sound works in every mode."
 }

@@ -382,5 +382,8 @@
   "recordings.searchPlaceholder": "Kayıtlarda ara…",
   "settings.recordingsSubfolder": "Kayıtlar Alt Klasörü",
   "settings.exportsSubfolder": "Dışa Aktarmalar Alt Klasörü",
-  "settings.fpsNonDivisorHint": "{hz} Hz için en akıcı seçenekler: {options} FPS."
+  "settings.fpsNonDivisorHint": "{hz} Hz için en akıcı seçenekler: {options} FPS.",
+  "capture.manualLockedDisplay": "Ekran {index} kilitli",
+  "capture.manualLockedDisplayTooltip": "Tek MP4 dosyasının çözünürlük değişimiyle bozulmaması için manuel kayıt boyunca Otomatik Odaklama kilitlenir.",
+  "settings.overlayFullscreenNote": "Not: Exclusive Fullscreen oyunlarda (örn. Valorant) Windows/DirectX, Win32 köşe rozetini gizleyebilir (anti-cheat güvenliği için hook enjeksiyonu yapılmaz). Köşe rozeti için Çerçevesiz Pencere modunu kullanın; onay sesi her modda çalışır."
 }

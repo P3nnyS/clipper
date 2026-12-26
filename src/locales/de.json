@@ -382,5 +382,8 @@
   "recordings.searchPlaceholder": "Aufnahmen suchen…",
   "settings.recordingsSubfolder": "Aufnahmen-Unterordner",
   "settings.exportsSubfolder": "Export-Unterordner",
-  "settings.fpsNonDivisorHint": "Für {hz} Hz sind die flüssigsten Optionen: {options} FPS."
+  "settings.fpsNonDivisorHint": "Für {hz} Hz sind die flüssigsten Optionen: {options} FPS.",
+  "capture.manualLockedDisplay": "Auf Bildschirm {index} fixiert",
+  "capture.manualLockedDisplayTooltip": "Auto-Fokus pausiert während manueller Aufnahmen, damit die MP4-Datei ohne Auflösungswechsel stabil bleibt.",
+  "settings.overlayFullscreenNote": "Hinweis: Im exklusiven Vollbild (z. B. Valorant) kann Windows/DirectX das Win32-Overlay ausblenden (keine Anti-Cheat-Hooks). Nutze rahmenloses Fenster für das Badge; der Bestätigungston funktioniert immer."
 }

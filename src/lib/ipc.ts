@@ -84,6 +84,7 @@ const BROWSER_PREVIEW_SNAPSHOT: AppSnapshot = {
   manualRecording: false,
   manualRecordingStartedAtSecs: null,
   manualRecordingMarkersCount: 0,
+  manualRecordingOutputIdx: null,
   isSavingClip: false,
   efficiencyModeActive: false,
   clipsDirExists: false,

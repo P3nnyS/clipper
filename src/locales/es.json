@@ -382,5 +382,8 @@
   "recordings.searchPlaceholder": "Buscar grabaciones…",
   "settings.recordingsSubfolder": "Subcarpeta de grabaciones",
   "settings.exportsSubfolder": "Subcarpeta de exportaciones",
-  "settings.fpsNonDivisorHint": "Para {hz} Hz, las opciones más fluidas son: {options} FPS."
+  "settings.fpsNonDivisorHint": "Para {hz} Hz, las opciones más fluidas son: {options} FPS.",
+  "capture.manualLockedDisplay": "Bloqueado en Pantalla {index}",
+  "capture.manualLockedDisplayTooltip": "El enfoque automático se pausa durante la grabación manual para mantener el archivo MP4 continuo sin cambios de resolución.",
+  "settings.overlayFullscreenNote": "Nota: En pantalla completa exclusiva (p. ej., Valorant), Windows/DirectX puede ocultar la insignia Win32 (sin inyección anti-cheat). Usa Ventana sin bordes para verla; el sonido funciona en todos los modos."
 }

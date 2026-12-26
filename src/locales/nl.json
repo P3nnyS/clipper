@@ -382,5 +382,8 @@
   "recordings.searchPlaceholder": "Opnames zoeken…",
   "settings.recordingsSubfolder": "Submap opnames",
   "settings.exportsSubfolder": "Submap exports",
-  "settings.fpsNonDivisorHint": "Voor {hz} Hz zijn de vloeiendste opties: {options} FPS."
+  "settings.fpsNonDivisorHint": "Voor {hz} Hz zijn de vloeiendste opties: {options} FPS.",
+  "capture.manualLockedDisplay": "Vergrendeld op Scherm {index}",
+  "capture.manualLockedDisplayTooltip": "Auto Focus wordt tijdens handmatig opnemen vergrendeld zodat het MP4-bestand zonder resolutiewissel doorloopt.",
+  "settings.overlayFullscreenNote": "Let op: In exclusief volledig scherm (bijv. Valorant) kan Windows/DirectX de Win32-badge verbergen (geen anti-cheat hooks). Gebruik Randloos venster voor de badge; het bevestigingsgeluid werkt in elke modus."
 }

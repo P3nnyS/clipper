@@ -382,5 +382,8 @@
   "recordings.searchPlaceholder": "ค้นหาการบันทึก…",
   "settings.recordingsSubfolder": "โฟลเดอร์ย่อยการบันทึก",
   "settings.exportsSubfolder": "โฟลเดอร์ย่อยส่งออก",
-  "settings.fpsNonDivisorHint": "สำหรับ {hz} Hz ตัวเลือกที่ลื่นไหลที่สุดคือ: {options} FPS"
+  "settings.fpsNonDivisorHint": "สำหรับ {hz} Hz ตัวเลือกที่ลื่นไหลที่สุดคือ: {options} FPS",
+  "capture.manualLockedDisplay": "ล็อกไว้ที่จอภาพ {index}",
+  "capture.manualLockedDisplayTooltip": "หยุด Auto Focus ชั่วคราวระหว่างบันทึกด้วยตนเองเพื่อไม่ให้ความละเอียดเปลี่ยนกลางไฟล์ MP4",
+  "settings.overlayFullscreenNote": "หมายเหตุ: ในโหมด Exclusive Fullscreen (เช่น Valorant) Windows/DirectX อาจซ่อนป้าย Win32 (ไม่ใช้ hook ใดๆ) ให้ใช้โหมด Borderless Windowed เพื่อดูป้าย ส่วนเสียงยืนยันทำงานได้ทุกโหมด"
 }

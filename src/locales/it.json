@@ -382,5 +382,8 @@
   "recordings.searchPlaceholder": "Cerca registrazioni…",
   "settings.recordingsSubfolder": "Sottocartella registrazioni",
   "settings.exportsSubfolder": "Sottocartella esportazioni",
-  "settings.fpsNonDivisorHint": "Per {hz} Hz, le opzioni più fluide sono: {options} FPS."
+  "settings.fpsNonDivisorHint": "Per {hz} Hz, le opzioni più fluide sono: {options} FPS.",
+  "capture.manualLockedDisplay": "Bloccato su Schermo {index}",
+  "capture.manualLockedDisplayTooltip": "Auto Focus è in pausa durante la registrazione manuale per mantenere il file MP4 continuo senza cambi di risoluzione.",
+  "settings.overlayFullscreenNote": "Nota: Nei giochi a schermo intero esclusivo (es. Valorant), Windows/DirectX può nascondere il badge Win32 (nessun hook anti-cheat). Usa Finestra senza bordi per il badge; il suono funziona in ogni modalità."
 }

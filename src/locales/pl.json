@@ -382,5 +382,8 @@
   "recordings.searchPlaceholder": "Szukaj nagrań…",
   "settings.recordingsSubfolder": "Podfolder nagrań",
   "settings.exportsSubfolder": "Podfolder eksportów",
-  "settings.fpsNonDivisorHint": "Dla {hz} Hz najpłynniejsze opcje to: {options} FPS."
+  "settings.fpsNonDivisorHint": "Dla {hz} Hz najpłynniejsze opcje to: {options} FPS.",
+  "capture.manualLockedDisplay": "Zablokowano na Ekranie {index}",
+  "capture.manualLockedDisplayTooltip": "Auto Focus jest wstrzymany podczas ręcznego nagrywania, aby pojedynczy plik MP4 pozostał spójny.",
+  "settings.overlayFullscreenNote": "Uwaga: W trybie pełnoekranowym (np. Valorant) Windows/DirectX może ukrywać plakietkę Win32 (bez wstrzykiwania anti-cheat). Użyj okna bez ramek, aby ją widzieć; dźwięk działa w każdym trybie."
 }

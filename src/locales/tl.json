@@ -382,5 +382,8 @@
   "recordings.searchPlaceholder": "Maghanap ng recording…",
   "settings.recordingsSubfolder": "Subfolder ng Recordings",
   "settings.exportsSubfolder": "Subfolder ng Exports",
-  "settings.fpsNonDivisorHint": "Para sa {hz} Hz, ang pinakamakinis na opsyon ay: {options} FPS."
+  "settings.fpsNonDivisorHint": "Para sa {hz} Hz, ang pinakamakinis na opsyon ay: {options} FPS.",
+  "capture.manualLockedDisplay": "Naka-lock sa Display {index}",
+  "capture.manualLockedDisplayTooltip": "Naka-pause ang Auto Focus habang nagre-record nang manual para hindi masira ang MP4 kapag nagbago ng monitor.",
+  "settings.overlayFullscreenNote": "Paalala: Sa Exclusive Fullscreen (hal. Valorant), maaaring itago ng Windows/DirectX ang Win32 badge (walang anti-cheat hook). Gumamit ng Borderless Windowed para makita ito; gumagana ang tunog sa lahat ng mode."
 }

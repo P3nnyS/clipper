@@ -990,6 +990,10 @@ export function SettingsPage({
                 {t("settings.testOverlay")}
               </button>
             </div>
+
+            <p className="text-[11px] leading-relaxed text-ink-subtle">
+              {t("settings.overlayFullscreenNote")}
+            </p>
           </div>
         </div>
       </section>

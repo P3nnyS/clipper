@@ -64,6 +64,7 @@ pub struct AppSnapshot {
     pub manual_recording: bool,
     pub manual_recording_started_at_secs: Option<u64>,
     pub manual_recording_markers_count: usize,
+    pub manual_recording_output_idx: Option<u32>,
     pub is_saving_clip: bool,
     pub efficiency_mode_active: bool,
     pub clips_dir_exists: bool,
@@ -96,6 +97,7 @@ struct RecorderRuntimeState {
     manual_recording: bool,
     manual_recording_started_at_secs: Option<u64>,
     manual_recording_markers_count: usize,
+    manual_recording_output_idx: Option<u32>,
 }
 
 impl Default for RecorderRuntimeState {
@@ -119,6 +121,7 @@ impl Default for RecorderRuntimeState {
             manual_recording: false,
             manual_recording_started_at_secs: None,
             manual_recording_markers_count: 0,
+            manual_recording_output_idx: None,
         }
     }
 }
@@ -224,11 +227,13 @@ impl AppState {
         active: bool,
         started_at_secs: Option<u64>,
         markers_count: usize,
+        output_idx: Option<u32>,
     ) {
         if let Ok(mut guard) = self.inner.lock() {
             guard.recorder.manual_recording = active;
             guard.recorder.manual_recording_started_at_secs = started_at_secs;
             guard.recorder.manual_recording_markers_count = markers_count;
+            guard.recorder.manual_recording_output_idx = output_idx;
         }
     }
 
@@ -527,6 +532,7 @@ impl AppState {
             manual_recording: guard.recorder.manual_recording,
             manual_recording_started_at_secs: guard.recorder.manual_recording_started_at_secs,
             manual_recording_markers_count: guard.recorder.manual_recording_markers_count,
+            manual_recording_output_idx: guard.recorder.manual_recording_output_idx,
             is_saving_clip: self.is_saving_clip.load(Ordering::SeqCst),
             efficiency_mode_active: self.efficiency_mode_active.load(Ordering::SeqCst),
             clips_dir_exists,

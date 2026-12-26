@@ -382,5 +382,8 @@
   "recordings.searchPlaceholder": "ابحث في التسجيلات…",
   "settings.recordingsSubfolder": "مجلد التسجيلات الفرعي",
   "settings.exportsSubfolder": "مجلد التصدير الفرعي",
-  "settings.fpsNonDivisorHint": "لشاشة {hz} Hz، الخيارات الأكثر سلاسة هي: {options} FPS."
+  "settings.fpsNonDivisorHint": "لشاشة {hz} Hz، الخيارات الأكثر سلاسة هي: {options} FPS.",
+  "capture.manualLockedDisplay": "مقفل على الشاشة {index}",
+  "capture.manualLockedDisplayTooltip": "يتوقف التركيز التلقائي أثناء التسجيل اليدوي للحفاظ على استمرار ملف MP4 دون تغيير الدقة.",
+  "settings.overlayFullscreenNote": "ملاحظة: في وضع ملء الشاشة الحصري (مثل Valorant)، قد يُخفي Windows/DirectX شارة Win32 (لا نستخدم أي حقن Anti-Cheat). استخدم نافذة بلا حدود للشارة؛ يعمل صوت التأكيد في كل الأوضاع."
 }

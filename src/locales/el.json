@@ -382,5 +382,8 @@
   "recordings.searchPlaceholder": "Αναζήτηση εγγραφών…",
   "settings.recordingsSubfolder": "Υποφάκελος εγγραφών",
   "settings.exportsSubfolder": "Υποφάκελος εξαγωγών",
-  "settings.fpsNonDivisorHint": "Για {hz} Hz, οι πιο ομαλές επιλογές είναι: {options} FPS."
+  "settings.fpsNonDivisorHint": "Για {hz} Hz, οι πιο ομαλές επιλογές είναι: {options} FPS.",
+  "capture.manualLockedDisplay": "Κλειδωμένο στην Οθόνη {index}",
+  "capture.manualLockedDisplayTooltip": "Το Auto Focus κλειδώνει κατά τη χειροκίνητη εγγραφή ώστε το αρχείο MP4 να παραμένει συνεχές.",
+  "settings.overlayFullscreenNote": "Σημείωση: Σε αποκλειστική πλήρη οθόνη (π.χ. Valorant), τα Windows/DirectX ενδέχεται να κρύψουν το σήμα Win32 (χωρίς anti-cheat hooks). Χρησιμοποιήστε Borderless Windowed για το σήμα· ο ήχος λειτουργεί παντού."
 }

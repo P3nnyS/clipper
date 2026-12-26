@@ -382,5 +382,8 @@
   "recordings.searchPlaceholder": "Buscar gravações…",
   "settings.recordingsSubfolder": "Subpasta de gravações",
   "settings.exportsSubfolder": "Subpasta de exportações",
-  "settings.fpsNonDivisorHint": "Para {hz} Hz, as opções mais fluidas são: {options} FPS."
+  "settings.fpsNonDivisorHint": "Para {hz} Hz, as opções mais fluidas são: {options} FPS.",
+  "capture.manualLockedDisplay": "Bloqueado na Tela {index}",
+  "capture.manualLockedDisplayTooltip": "O foco automático fica pausado na gravação manual para manter o MP4 contínuo sem trocas de resolução.",
+  "settings.overlayFullscreenNote": "Nota: Em Tela Cheia Exclusiva (ex.: Valorant), o Windows/DirectX pode ocultar o aviso Win32 (sem hooks anti-cheat). Use Janela sem Bordas para exibir o aviso; o som de confirmação funciona em todos os modos."
 }

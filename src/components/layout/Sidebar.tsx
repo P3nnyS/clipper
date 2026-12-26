@@ -68,6 +68,10 @@ export function Sidebar({
 
   const status = snapshot?.recordingStatus ?? "paused";
   const isManual = Boolean(snapshot?.manualRecording);
+  const isManualAutoFocusLocked =
+    isManual && snapshot?.settings.monitorMode.kind === "auto_focus";
+  const manualDisplayNum =
+    (snapshot?.manualRecordingOutputIdx ?? snapshot?.recorder.activeOutputIdx ?? 0) + 1;
   const isPrivacyPaused = Boolean(snapshot?.privacyPaused);
   const isActive = status === "active" && !isManual;
   const isStarting = status === "starting";
@@ -147,6 +151,15 @@ export function Sidebar({
                   ? t("sidebar.seeError")
                   : t("sidebar.readyZero", { count: completedCount, max: maxSegs })}
         </p>
+
+        {isManualAutoFocusLocked && (
+          <p
+            title={t("capture.manualLockedDisplayTooltip")}
+            className="inline-flex w-fit items-center gap-1 rounded-md border border-sky-400/35 bg-sky-500/10 px-2 py-0.5 text-[10px] font-medium text-sky-300"
+          >
+            {t("capture.manualLockedDisplay", { index: manualDisplayNum })}
+          </p>
+        )}
 
         {/* Manual Start/Stop Recording + Optional Bookmark */}
         <div className="flex items-center gap-1.5">

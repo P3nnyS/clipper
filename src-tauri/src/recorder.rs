@@ -1723,7 +1723,7 @@ pub async fn start_manual_recording(app: &AppHandle) -> Result<(), String> {
                     markers: Vec::new(),
                 });
             }
-            state.set_manual_recording_state(true, Some(started_unix), 0);
+            state.set_manual_recording_state(true, Some(started_unix), 0, Some(active_idx));
             crate::logger::info("Manual recording started.");
             let s_settings = state.current_settings();
             let loc = crate::i18n::strings(&s_settings.language);
@@ -1799,7 +1799,7 @@ pub async fn stop_manual_recording(app: &AppHandle) -> Result<Option<crate::clip
     .await
     .map_err(|err| format!("Failed to finalize manual recording: {err}"))??;
 
-    state.set_manual_recording_state(false, None, 0);
+    state.set_manual_recording_state(false, None, 0, None);
     crate::logger::info(&format!("Manual recording stopped (elapsed_ms={elapsed_ms})."));
     if let Ok((st, s)) = state.set_recording_status(RecordingStatus::Paused) {
         tray::sync_tray(app, st, s.show_tray_status_badge);

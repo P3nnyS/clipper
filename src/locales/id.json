@@ -382,5 +382,8 @@
   "recordings.searchPlaceholder": "Cari rekaman…",
   "settings.recordingsSubfolder": "Subfolder Rekaman",
   "settings.exportsSubfolder": "Subfolder Ekspor",
-  "settings.fpsNonDivisorHint": "Untuk {hz} Hz, opsi paling mulus adalah: {options} FPS."
+  "settings.fpsNonDivisorHint": "Untuk {hz} Hz, opsi paling mulus adalah: {options} FPS.",
+  "capture.manualLockedDisplay": "Terkunci ke Layar {index}",
+  "capture.manualLockedDisplayTooltip": "Auto Focus dijeda saat rekaman manual agar file MP4 tetap mulus tanpa perubahan resolusi di tengah jalan.",
+  "settings.overlayFullscreenNote": "Catatan: Pada game Exclusive Fullscreen (mis. Valorant), Windows/DirectX dapat menyembunyikan lencana Win32 (tanpa hook anti-cheat). Gunakan Borderless Windowed untuk lencana; suara konfirmasi aktif di semua mode."
 }

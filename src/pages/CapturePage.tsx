@@ -65,6 +65,10 @@ export function CapturePage({
   const { t } = useI18n();
   const status = snapshot?.recordingStatus ?? "paused";
   const isManual = Boolean(snapshot?.manualRecording);
+  const isManualAutoFocusLocked =
+    isManual && snapshot?.settings.monitorMode.kind === "auto_focus";
+  const manualDisplayNum =
+    (snapshot?.manualRecordingOutputIdx ?? snapshot?.recorder.activeOutputIdx ?? 0) + 1;
   const isPrivacyPaused = Boolean(snapshot?.privacyPaused);
   const isActive = status === "active" && !isManual;
   const isStarting = status === "starting";
@@ -103,6 +107,15 @@ export function CapturePage({
               }
               pulse={isActive || isManual}
             />
+            {isManualAutoFocusLocked && (
+              <span
+                title={t("capture.manualLockedDisplayTooltip")}
+                className="inline-flex items-center gap-1 rounded-full border border-sky-400/40 bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-medium text-sky-300"
+              >
+                <Monitor className="h-3 w-3" />
+                {t("capture.manualLockedDisplay", { index: manualDisplayNum })}
+              </span>
+            )}
           </div>
           <p className="mt-1 text-xs text-ink-muted">{t("capture.subtitle", { hotkey })}</p>
         </div>

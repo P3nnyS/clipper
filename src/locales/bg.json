@@ -382,5 +382,8 @@
   "recordings.searchPlaceholder": "Търсене на записи…",
   "settings.recordingsSubfolder": "Подпапка за записи",
   "settings.exportsSubfolder": "Подпапка за експорт",
-  "settings.fpsNonDivisorHint": "За {hz} Hz най-плавните опции са: {options} FPS."
+  "settings.fpsNonDivisorHint": "За {hz} Hz най-плавните опции са: {options} FPS.",
+  "capture.manualLockedDisplay": "Заключено на Екран {index}",
+  "capture.manualLockedDisplayTooltip": "Автофокусът се заключва по време на ръчен запис, за да не се променя резолюцията в MP4 файла.",
+  "settings.overlayFullscreenNote": "Бележка: В режим Цял екран (напр. Valorant) Windows/DirectX може да скрие Win32 значката (без anti-cheat куки). Използвайте Безрамков прозорец за значката; звукът работи във всички режими."
 }
