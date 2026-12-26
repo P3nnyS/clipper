@@ -69,6 +69,23 @@ mod imp {
             let _ = core3.Resume();
         });
     }
+
+    #[link(name = "winmm")]
+    extern "system" {
+        fn timeBeginPeriod(uPeriod: u32) -> u32;
+        fn timeEndPeriod(uPeriod: u32) -> u32;
+    }
+
+    pub fn begin_high_res_timer() -> bool {
+        // TIMERR_NOERROR == 0
+        unsafe { timeBeginPeriod(1) == 0 }
+    }
+
+    pub fn end_high_res_timer() {
+        unsafe {
+            let _ = timeEndPeriod(1);
+        }
+    }
 }
 
 #[cfg(not(windows))]
@@ -78,6 +95,33 @@ mod imp {
     pub fn set_efficiency_mode(_enabled: bool) {}
     pub fn suspend_webview(_window: &WebviewWindow) {}
     pub fn resume_webview(_window: &WebviewWindow) {}
+    pub fn begin_high_res_timer() -> bool {
+        false
+    }
+    pub fn end_high_res_timer() {}
+}
+
+/// RAII guard requesting Windows 1 ms system timer resolution (`timeBeginPeriod(1)`)
+/// strictly while live capture is running, releasing via `timeEndPeriod(1)` on drop.
+pub struct HighResTimerGuard {
+    active: bool,
+}
+
+impl HighResTimerGuard {
+    pub fn acquire() -> Self {
+        Self {
+            active: imp::begin_high_res_timer(),
+        }
+    }
+}
+
+impl Drop for HighResTimerGuard {
+    fn drop(&mut self) {
+        if self.active {
+            imp::end_high_res_timer();
+            self.active = false;
+        }
+    }
 }
 
 /// Activates Windows Efficiency Mode (`EcoQoS`) on `clipper.exe` and suspends WebView2

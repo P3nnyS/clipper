@@ -13,8 +13,9 @@ use tokio::sync::watch;
 
 use crate::audio::{self, AudioAvailability, AudioBridge};
 use crate::encoder::{self, EncoderKind};
-use crate::ffmpeg::configure_recorder_command;
+use crate::ffmpeg::configure_live_capture_command;
 use crate::monitor;
+use crate::power::HighResTimerGuard;
 use crate::settings::{AppSettings, SEGMENT_DURATION_SECS};
 use crate::state::{AppState, RecordingStatus, APP_STATE_CHANGED_EVENT};
 use crate::tray;
@@ -246,6 +247,7 @@ struct RunningSession {
     fatal_stderr_hit: Arc<AtomicBool>,
     stderr_thread: Option<thread::JoinHandle<()>>,
     started_instant: Instant,
+    _timer_guard: HighResTimerGuard,
     pid: u32,
 }
 
@@ -927,8 +929,9 @@ fn spawn_session_target(
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
-    configure_recorder_command(&mut cmd);
+    configure_live_capture_command(&mut cmd);
 
+    let timer_guard = HighResTimerGuard::acquire();
     let mut child = match cmd.spawn() {
         Ok(child) => child,
         Err(err) => {
@@ -991,6 +994,7 @@ fn spawn_session_target(
         fatal_stderr_hit,
         stderr_thread,
         started_instant: Instant::now(),
+        _timer_guard: timer_guard,
         pid,
     })
 }

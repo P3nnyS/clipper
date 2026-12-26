@@ -324,6 +324,10 @@ pub fn build_encoder_args(
             let bufsize = format_scaled_bitrate(base_bufsize, scale);
             args.extend(
                 [
+                    "-profile:v",
+                    "high",
+                    "-level:v",
+                    "5.2",
                     "-preset",
                     preset,
                     "-tune",
@@ -367,6 +371,10 @@ pub fn build_encoder_args(
             let bufsize = format_scaled_bitrate(base_bufsize, scale);
             args.extend(
                 [
+                    "-profile:v",
+                    "high",
+                    "-level:v",
+                    "5.2",
                     "-usage",
                     "ultralowlatency",
                     "-quality",
@@ -404,6 +412,8 @@ pub fn build_encoder_args(
             let bufsize = format_scaled_bitrate(base_bufsize, scale);
             args.extend(
                 [
+                    "-profile:v",
+                    "high",
                     "-preset",
                     preset,
                     "-global_quality",
@@ -435,6 +445,10 @@ pub fn build_encoder_args(
             let bufsize = format_scaled_bitrate(base_bufsize, scale);
             args.extend(
                 [
+                    "-profile:v",
+                    "high",
+                    "-level:v",
+                    "5.2",
                     "-preset",
                     preset,
                     "-tune",
@@ -571,6 +585,8 @@ pub fn build_export_encoder_args(
             let bufsize = format_scaled_bitrate(base_bufsize, scale);
             args.extend(
                 [
+                    "-profile:v",
+                    "high",
                     "-preset",
                     preset,
                     "-global_quality",

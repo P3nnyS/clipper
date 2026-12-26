@@ -1374,7 +1374,7 @@ pub fn export_gif(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
-    crate::ffmpeg::configure_recorder_command(&mut cmd);
+    crate::ffmpeg::configure_offline_export_command(&mut cmd);
 
     let output = cmd.output().map_err(|err| {
         let _ = std::fs::remove_file(&part_path);
@@ -1617,7 +1617,7 @@ pub fn trim_clip_with_mode(
                 .stdout(Stdio::null())
                 .stderr(Stdio::piped());
             // Keep exports at BELOW_NORMAL_PRIORITY_CLASS so desktop/UI stay responsive.
-            crate::ffmpeg::configure_recorder_command(&mut cmd);
+            crate::ffmpeg::configure_offline_export_command(&mut cmd);
 
             match cmd.output() {
                 Ok(output) if output.status.success() => {
