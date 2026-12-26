@@ -7,11 +7,13 @@ import type {
   ClipItem,
   ClipSavePayload,
   ClipThumbnailReadyEvent,
+  CropRegion,
   EditorTimelineAssets,
   MonitorInfo,
   RecorderMetricsEvent,
   RecordingStatus,
   SettingsPatch,
+  TimeRange,
   TrimMode,
 } from "../types/app";
 
@@ -202,6 +204,13 @@ export async function revealClipInFolder(path: string): Promise<void> {
   await invoke("reveal_clip_in_folder", { path });
 }
 
+export async function copyImageToClipboard(path: string): Promise<void> {
+  if (!isTauriRuntime()) {
+    throw new Error("Copying images only works in the desktop app.");
+  }
+  await invoke("copy_image_to_clipboard", { path });
+}
+
 export async function openClipsFolder(): Promise<void> {
   if (!isTauriRuntime()) {
     return;
@@ -265,6 +274,9 @@ export async function trimClip(params: {
   endSecs: number;
   overwrite: boolean;
   trimMode?: TrimMode;
+  segments?: TimeRange[];
+  muteAudio?: boolean;
+  cropRegion?: CropRegion;
 }): Promise<ClipItem> {
   if (!isTauriRuntime()) {
     throw new Error("Trimming only works in the desktop app.");

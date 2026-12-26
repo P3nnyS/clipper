@@ -1,18 +1,30 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Camera,
   Check,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
   FolderOpen,
   Image as ImageIcon,
   Loader2,
   Maximize2,
+  Minimize2,
   RefreshCw,
   Search,
   Trash2,
   X,
+  ZoomIn,
 } from "lucide-react";
 import { useI18n } from "../i18n";
-import { deleteClip, openClipsFolder, revealClipInFolder, toAssetUrl } from "../lib/ipc";
+import {
+  copyImageToClipboard,
+  deleteClip,
+  openClipsFolder,
+  revealClipInFolder,
+  toAssetUrl,
+} from "../lib/ipc";
 import { cn, formatBytes, formatClipDate } from "../lib/utils";
 import type { AppSnapshot, ClipItem } from "../types/app";
 
@@ -48,18 +60,17 @@ export function ScreenshotsPage({
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  const screenshotHotkey = snapshot?.settings.screenshotHotkey ?? "Ctrl+Shift+F11";
+  // Lightbox viewer state
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [confirmModalDelete, setConfirmModalDelete] = useState(false);
+  const [copyToast, setCopyToast] = useState<{ ok: boolean; text: string } | null>(null);
+  const [copying, setCopying] = useState(false);
+  const panDragRef = useRef<{ startX: number; startY: number; ox: number; oy: number } | null>(
+    null,
+  );
 
-  useEffect(() => {
-    if (!previewScreenshot) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        onSetPreviewScreenshot(null);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [previewScreenshot, onSetPreviewScreenshot]);
+  const screenshotHotkey = snapshot?.settings.screenshotHotkey ?? "Ctrl+Shift+F11";
 
   const filtered = useMemo(() => {
     const q = query.trim().toLocaleLowerCase(lang);
@@ -78,6 +89,64 @@ export function ScreenshotsPage({
     return list;
   }, [screenshots, query, sortMode, lang]);
 
+  const currentIdx = previewScreenshot
+    ? filtered.findIndex((item) => item.id === previewScreenshot.id)
+    : -1;
+  const prevShot = currentIdx > 0 ? filtered[currentIdx - 1] : null;
+  const nextShot =
+    currentIdx >= 0 && currentIdx < filtered.length - 1 ? filtered[currentIdx + 1] : null;
+
+  // Reset zoom/pan/confirm whenever preview changes
+  useEffect(() => {
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+    setConfirmModalDelete(false);
+  }, [previewScreenshot?.id]);
+
+  useEffect(() => {
+    if (!copyToast) return;
+    const timer = window.setTimeout(() => setCopyToast(null), 2600);
+    return () => window.clearTimeout(timer);
+  }, [copyToast]);
+
+  const handleClosePreview = useCallback(() => {
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+    setConfirmModalDelete(false);
+    onSetPreviewScreenshot(null);
+  }, [onSetPreviewScreenshot]);
+
+  // Lightbox keyboard shortcuts: ←/→ & PageUp/PageDown nav, Esc resets zoom first then closes
+  useEffect(() => {
+    if (!previewScreenshot) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      const tag = (event.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+
+      if (event.key === "Escape") {
+        event.preventDefault();
+        if (zoom > 1) {
+          setZoom(1);
+          setPan({ x: 0, y: 0 });
+        } else {
+          handleClosePreview();
+        }
+      } else if (event.code === "ArrowLeft" || event.code === "PageUp") {
+        if (prevShot) {
+          event.preventDefault();
+          onSetPreviewScreenshot(prevShot);
+        }
+      } else if (event.code === "ArrowRight" || event.code === "PageDown") {
+        if (nextShot) {
+          event.preventDefault();
+          onSetPreviewScreenshot(nextShot);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [handleClosePreview, nextShot, onSetPreviewScreenshot, prevShot, previewScreenshot, zoom]);
+
   const totalSizeBytes = useMemo(
     () => screenshots.reduce((sum, item) => sum + item.sizeBytes, 0),
     [screenshots],
@@ -89,8 +158,9 @@ export function ScreenshotsPage({
     try {
       await deleteClip(item.path);
       setConfirmDeleteId(null);
+      setConfirmModalDelete(false);
       if (previewScreenshot?.id === item.id) {
-        onSetPreviewScreenshot(null);
+        onSetPreviewScreenshot(nextShot ?? prevShot ?? null);
       }
       onDeleted(item.id);
     } catch (err) {
@@ -107,6 +177,48 @@ export function ScreenshotsPage({
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err));
     }
+  };
+
+  const handleCopyImage = async (item: ClipItem) => {
+    setCopying(true);
+    try {
+      await copyImageToClipboard(item.path);
+      setCopyToast({ ok: true, text: t("screenshots.copiedToast") });
+    } catch (err) {
+      setCopyToast({
+        ok: false,
+        text: err instanceof Error ? err.message : t("screenshots.copyFailed"),
+      });
+    } finally {
+      setCopying(false);
+    }
+  };
+
+  const handleWheelZoom = (e: React.WheelEvent) => {
+    if (!previewScreenshot) return;
+    e.preventDefault();
+    setZoom((prev) => {
+      const next = e.deltaY < 0 ? Math.min(4, prev + 0.25) : Math.max(1, prev - 0.25);
+      if (next <= 1) setPan({ x: 0, y: 0 });
+      return Number(next.toFixed(2));
+    });
+  };
+
+  const handlePanStart = (e: React.PointerEvent) => {
+    if (zoom <= 1) return;
+    e.preventDefault();
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    panDragRef.current = { startX: e.clientX, startY: e.clientY, ox: pan.x, oy: pan.y };
+  };
+
+  const handlePanMove = (e: React.PointerEvent) => {
+    const d = panDragRef.current;
+    if (!d) return;
+    setPan({ x: d.ox + (e.clientX - d.startX), y: d.oy + (e.clientY - d.startY) });
+  };
+
+  const handlePanEnd = () => {
+    panDragRef.current = null;
   };
 
   return (
@@ -355,63 +467,200 @@ export function ScreenshotsPage({
         <div
           role="dialog"
           aria-modal="true"
-          onClick={() => onSetPreviewScreenshot(null)}
-          className="fixed inset-0 z-50 flex flex-col bg-black/90 p-5"
+          onClick={handleClosePreview}
+          className="fixed inset-0 z-50 flex flex-col bg-[#050608]/95 p-4"
         >
+          {/* Top Bar */}
           <div
             onClick={(e) => e.stopPropagation()}
-            className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface/95 px-4 py-2.5"
+            className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#12161e]/95 px-4 py-2.5 shadow-xl"
           >
-            <div className="min-w-0">
-              <p className="truncate text-sm font-semibold text-ink">
-                {previewScreenshot.fileName}
-              </p>
-              <p className="text-[11px] tabular-nums text-ink-subtle">
-                {previewScreenshot.width && previewScreenshot.height
-                  ? `${previewScreenshot.width}×${previewScreenshot.height} · `
-                  : ""}
-                {formatBytes(previewScreenshot.sizeBytes)} ·{" "}
-                {formatClipDate(previewScreenshot.createdAtUnixSecs, lang)}
-              </p>
+            <div className="flex min-w-0 items-center gap-3">
+              {currentIdx >= 0 && (
+                <span className="shrink-0 rounded-md border border-white/15 bg-black/55 px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-accent-bright">
+                  {currentIdx + 1} / {filtered.length}
+                </span>
+              )}
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold text-white">
+                  {previewScreenshot.fileName}
+                </p>
+                <p className="text-[11px] tabular-nums text-white/65">
+                  {previewScreenshot.width && previewScreenshot.height
+                    ? `${previewScreenshot.width}×${previewScreenshot.height} · `
+                    : ""}
+                  {formatBytes(previewScreenshot.sizeBytes)} ·{" "}
+                  {formatClipDate(previewScreenshot.createdAtUnixSecs, lang)}
+                </p>
+              </div>
             </div>
-            <div className="flex items-center gap-2">
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  if (zoom > 1) {
+                    setZoom(1);
+                    setPan({ x: 0, y: 0 });
+                  } else {
+                    setZoom(2);
+                  }
+                }}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/15 bg-black/45 px-2.5 text-xs font-medium text-white hover:bg-white/15"
+              >
+                {zoom > 1 ? (
+                  <>
+                    <Minimize2 className="h-3.5 w-3.5" />
+                    {t("screenshots.zoomFit")} ({Math.round(zoom * 100)}%)
+                  </>
+                ) : (
+                  <>
+                    <ZoomIn className="h-3.5 w-3.5" />
+                    {t("screenshots.zoomActual")}
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                disabled={copying}
+                onClick={() => void handleCopyImage(previewScreenshot)}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-accent/40 bg-accent-soft px-3 text-xs font-semibold text-accent-bright hover:bg-accent/25 disabled:opacity-50"
+              >
+                {copying ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" />
+                )}
+                {t("screenshots.copyImage")}
+              </button>
+
               <button
                 type="button"
                 onClick={() => void handleReveal(previewScreenshot)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line-strong bg-elevated px-3 text-xs font-medium text-ink hover:bg-interactive"
+                title={t("common.revealInFolder")}
+                aria-label={t("common.revealInFolder")}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-black/45 text-white hover:bg-white/15"
               >
                 <FolderOpen className="h-3.5 w-3.5" />
-                {t("common.revealInFolder")}
               </button>
+
+              {/* Separated Delete control with inline confirmation */}
+              <span className="mx-1 h-5 w-px bg-white/15" />
+
+              {confirmModalDelete ? (
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={deletingId === previewScreenshot.id}
+                    onClick={() => void handleDelete(previewScreenshot)}
+                    className="inline-flex h-8 items-center gap-1 rounded-lg bg-rec px-2.5 text-xs font-semibold text-white hover:bg-[#ff5e6e] disabled:opacity-50"
+                  >
+                    <Check className="h-3.5 w-3.5" />
+                    {t("common.confirmDelete")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmModalDelete(false)}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-black/45 text-white/80 hover:text-white"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmModalDelete(true)}
+                  title={t("common.delete")}
+                  aria-label={t("common.delete")}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#ff4557]/35 bg-rec-soft text-[#ff9aa4] hover:bg-[#ff4557]/25"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              )}
+
               <button
                 type="button"
-                disabled={deletingId === previewScreenshot.id}
-                onClick={() => void handleDelete(previewScreenshot)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#ff4557]/35 bg-rec-soft px-3 text-xs font-medium text-[#ff8a96] hover:bg-[#ff4557]/25 disabled:opacity-50"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                {t("common.delete")}
-              </button>
-              <button
-                type="button"
-                onClick={() => onSetPreviewScreenshot(null)}
+                onClick={handleClosePreview}
+                title={`${t("common.close")} (Esc)`}
                 aria-label={t("common.close")}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line-strong bg-elevated text-ink-muted hover:text-ink"
+                className="ms-2 inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-black/55 text-white hover:bg-white/15"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
           </div>
 
+          {/* Image Stage with Prev/Next + Wheel Zoom + Pan */}
           <div
             onClick={(e) => e.stopPropagation()}
-            className="flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-xl border border-line bg-[#080a0d] p-2"
+            onWheel={handleWheelZoom}
+            onPointerDown={handlePanStart}
+            onPointerMove={handlePanMove}
+            onPointerUp={handlePanEnd}
+            onPointerCancel={handlePanEnd}
+            className={cn(
+              "relative flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-xl border border-white/10 bg-[#080a0d]",
+              zoom > 1 ? "cursor-grab active:cursor-grabbing" : "cursor-default",
+            )}
           >
             <img
               src={toAssetUrl(previewScreenshot.path)}
               alt={previewScreenshot.fileName}
-              className="max-h-full max-w-full rounded object-contain"
+              draggable={false}
+              style={{
+                transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+                transformOrigin: "center center",
+              }}
+              onDoubleClick={() => {
+                if (zoom > 1) {
+                  setZoom(1);
+                  setPan({ x: 0, y: 0 });
+                } else {
+                  setZoom(2);
+                }
+              }}
+              className="max-h-full max-w-full select-none rounded object-contain transition-transform duration-75"
             />
+
+            {filtered.length > 1 && (
+              <>
+                <button
+                  type="button"
+                  disabled={!prevShot}
+                  onClick={() => prevShot && onSetPreviewScreenshot(prevShot)}
+                  title={`${t("viewer.prevClip")} (← / PageUp)`}
+                  aria-label={t("viewer.prevClip")}
+                  className="absolute start-4 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-white/15 bg-black/65 text-white transition-colors hover:bg-black/90 disabled:cursor-not-allowed disabled:opacity-25"
+                >
+                  <ChevronLeft className="h-5 w-5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={!nextShot}
+                  onClick={() => nextShot && onSetPreviewScreenshot(nextShot)}
+                  title={`${t("viewer.nextClip")} (→ / PageDown)`}
+                  aria-label={t("viewer.nextClip")}
+                  className="absolute end-4 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-white/15 bg-black/65 text-white transition-colors hover:bg-black/90 disabled:cursor-not-allowed disabled:opacity-25"
+                >
+                  <ChevronRight className="h-5 w-5" />
+                </button>
+              </>
+            )}
+
+            {copyToast && (
+              <div
+                className={cn(
+                  "absolute bottom-5 start-1/2 flex -translate-x-1/2 items-center gap-2 rounded-lg border px-3 py-1.5 text-xs shadow-xl",
+                  copyToast.ok
+                    ? "border-ok/40 bg-[#102418] text-[#6ee7a0]"
+                    : "border-[#ff4557]/45 bg-[#2a1216] text-[#ff9aa4]",
+                )}
+              >
+                {copyToast.ok && <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />}
+                <span>{copyToast.text}</span>
+              </div>
+            )}
           </div>
         </div>
       )}

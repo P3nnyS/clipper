@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertTriangle,
   Camera,
   CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Crop,
   Film,
   HelpCircle,
   Loader2,
@@ -15,9 +17,17 @@ import {
   Repeat,
   RotateCcw,
   Scissors,
+  Trash2,
+  Undo2,
   Volume2,
   VolumeX,
 } from "lucide-react";
+import { CropOverlay } from "../components/editor/CropOverlay";
+import {
+  type PlaybackRangeConstraint,
+  releaseVideoElement,
+  useVideoPlayback,
+} from "../hooks/useVideoPlayback";
 import { useI18n } from "../i18n";
 import {
   getEditorTimelineAssets,
@@ -26,7 +36,15 @@ import {
   trimClip,
 } from "../lib/ipc";
 import { cn, formatBytes, formatDuration, formatTimePrecise } from "../lib/utils";
-import type { ClipItem, EditorTimelineAssets, NavPage, TrimMode } from "../types/app";
+import type {
+  ClipItem,
+  CropEffect,
+  CropRegion,
+  EditorTimelineAssets,
+  NavPage,
+  TimeRange,
+  TrimMode,
+} from "../types/app";
 
 interface EditorPageProps {
   clips: ClipItem[];
@@ -37,18 +55,39 @@ interface EditorPageProps {
   onNavigate: (page: NavPage) => void;
 }
 
-const MIN_TRIM_GAP_SECS = 0.3;
-const SPEED_OPTIONS = [0.25, 0.5, 1, 1.5, 2] as const;
+interface EditorSegment {
+  id: number;
+  start: number;
+  end: number;
+  removed: boolean;
+}
 
-function formatShortClipLabel(fileName: string): string {
+const MIN_TRIM_GAP_SECS = 0.3;
+const MIN_SPLIT_PIECE_SECS = 0.25;
+const SPEED_OPTIONS = [0.25, 0.5, 1, 1.5, 2] as const;
+const DEFAULT_CROP_REGION: CropRegion = {
+  x: 0.15,
+  y: 0.15,
+  width: 0.7,
+  height: 0.7,
+  effect: "crop",
+};
+const CROP_RATIOS: ReadonlyArray<{ id: string; ratio: number | null }> = [
+  { id: "free", ratio: null },
+  { id: "16:9", ratio: 16 / 9 },
+  { id: "9:16", ratio: 9 / 16 },
+  { id: "1:1", ratio: 1 },
+  { id: "4:3", ratio: 4 / 3 },
+];
+
+function splitShortClipLabel(fileName: string): { prefix: string; time: string | null } {
   const stem = fileName.replace(/\.mp4$/i, "");
-  // Format `{Prefix}_YYYY-MM-DD_HH-MM-SS[_trim...]` into compact `{Prefix} · HH:MM:SS`
   const m = /^(.+?)_\d{4}-\d{2}-\d{2}_(\d{2})-(\d{2})-(\d{2})(.*)$/.exec(stem);
   if (m) {
-    const suffix = m[5] ? m[5].replace(/^_/, " ") : "";
-    return `${m[1]} · ${m[2]}:${m[3]}:${m[4]}${suffix ? ` ${suffix}` : ""}`;
+    const suffix = m[5] ? ` ${m[5].replace(/^_/, "")}` : "";
+    return { prefix: m[1], time: `${m[2]}:${m[3]}:${m[4]}${suffix}` };
   }
-  return stem;
+  return { prefix: stem, time: null };
 }
 
 export function EditorPage({
@@ -66,10 +105,9 @@ export function EditorPage({
   const stripScrollRef = useRef<HTMLDivElement | null>(null);
   const shortcutsRef = useRef<HTMLDivElement | null>(null);
   const activeDragRef = useRef<"start" | "end" | "playhead" | null>(null);
+  const nextSegIdRef = useRef(2);
 
   const [duration, setDuration] = useState(0);
-  const [currentTime, setCurrentTime] = useState(0);
-  const [isPlaying, setIsPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
   const [volume, setVolume] = useState(1);
   const [playbackRate, setPlaybackRate] = useState<number>(1);
@@ -79,6 +117,15 @@ export function EditorPage({
   const [trimStart, setTrimStart] = useState(0);
   const [trimEnd, setTrimEnd] = useState(0);
   const [trimMode, setTrimMode] = useState<TrimMode>("lossless_copy");
+  const [autoModeWarning, setAutoModeWarning] = useState(false);
+  const [cropEnabled, setCropEnabled] = useState(false);
+  const [cropRegion, setCropRegion] = useState<CropRegion>(DEFAULT_CROP_REGION);
+  const [cropAspect, setCropAspect] = useState<number | null>(null);
+  const [videoNaturalSize, setVideoNaturalSize] = useState<{ w: number; h: number }>({
+    w: 0,
+    h: 0,
+  });
+  const [muteExportAudio, setMuteExportAudio] = useState(false);
   const [overwrite, setOverwrite] = useState(false);
   const [previewingRange, setPreviewingRange] = useState(false);
   const [isTrimming, setIsTrimming] = useState(false);
@@ -89,6 +136,10 @@ export function EditorPage({
   const [releaseVideoForOverwrite, setReleaseVideoForOverwrite] = useState(false);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
+
+  const [segments, setSegments] = useState<EditorSegment[]>([]);
+  const [selectedSegmentId, setSelectedSegmentId] = useState<number | null>(null);
+  const [undoStack, setUndoStack] = useState<EditorSegment[][]>([]);
 
   const [timelineAssets, setTimelineAssets] = useState<EditorTimelineAssets | null>(null);
   const [assetsLoading, setAssetsLoading] = useState(false);
@@ -104,17 +155,101 @@ export function EditorPage({
     videoClips[0] ??
     null;
 
-  // Reset timeline state when switching clips
+  // Compute kept/removed ranges clipped against the outer `[trimStart, trimEnd]` window.
+  const { keptRanges, skippedRanges, netKeptDuration } = useMemo(() => {
+    const kept: TimeRange[] = [];
+    const skipped: Array<{ start: number; end: number }> = [];
+    const sourceSegs =
+      segments.length > 0
+        ? segments
+        : duration > 0
+          ? [{ id: 1, start: 0, end: duration, removed: false }]
+          : [];
+
+    for (const seg of sourceSegs) {
+      const s = Math.max(trimStart, seg.start);
+      const e = Math.min(trimEnd, seg.end);
+      if (e - s < 0.05) continue;
+      if (seg.removed) {
+        skipped.push({ start: s, end: e });
+      } else {
+        // Merge contiguous kept segments so lossless copy works when nothing between them is removed.
+        const last = kept[kept.length - 1];
+        if (last && Math.abs(last.endSecs - s) < 0.02) {
+          last.endSecs = e;
+        } else {
+          kept.push({ startSecs: s, endSecs: e });
+        }
+      }
+    }
+
+    const total = kept.reduce((sum, r) => sum + (r.endSecs - r.startSecs), 0);
+    return { keptRanges: kept, skippedRanges: skipped, netKeptDuration: total };
+  }, [duration, segments, trimEnd, trimStart]);
+
+  const isMultiSegmentCut = keptRanges.length > 1;
+  const requiresFrameAccurate = isMultiSegmentCut || cropEnabled;
+
+  // Auto-switch to Frame-Accurate when cutting out middle segments or enabling Crop/Spotlight.
   useEffect(() => {
-    setDuration(clip?.durationSecs ?? 0);
+    if (requiresFrameAccurate && trimMode === "lossless_copy") {
+      setTrimMode("frame_accurate");
+      setAutoModeWarning(true);
+    } else if (!requiresFrameAccurate) {
+      setAutoModeWarning(false);
+    }
+  }, [requiresFrameAccurate, trimMode]);
+
+  const constraintRef = useRef<PlaybackRangeConstraint | null>(null);
+  constraintRef.current = {
+    start: trimStart,
+    end: trimEnd,
+    loopRange,
+    previewingRange,
+    onStopPreview: () => setPreviewingRange(false),
+    skippedRanges,
+  };
+
+  const {
+    currentTime,
+    setCurrentTime,
+    isPlaying,
+    setIsPlaying,
+    seekTo,
+    bindSeekListeners,
+    resetSeekState,
+  } = useVideoPlayback(videoRef, duration, constraintRef);
+
+  // Reset editor state & bind seek coalescing listeners when switching clips.
+  useEffect(() => {
+    const el = videoRef.current;
+    const unbind = bindSeekListeners(el);
+    resetSeekState();
+
+    const initDur = clip?.durationSecs ?? 0;
+    setDuration(initDur);
     setCurrentTime(0);
     setTrimStart(0);
-    setTrimEnd(clip?.durationSecs ?? 0);
+    setTrimEnd(initDur);
+    setSegments(initDur > 0 ? [{ id: 1, start: 0, end: initDur, removed: false }] : []);
+    nextSegIdRef.current = 2;
+    setSelectedSegmentId(null);
+    setUndoStack([]);
+    setAutoModeWarning(false);
+    setCropEnabled(false);
+    setCropRegion(DEFAULT_CROP_REGION);
+    setCropAspect(null);
+    setVideoNaturalSize({ w: clip?.width ?? 0, h: clip?.height ?? 0 });
     setIsPlaying(false);
     setPreviewingRange(false);
     setStatusMessage(null);
     setErrorMessage(null);
-  }, [clip?.path, clip?.durationSecs]);
+
+    return () => {
+      unbind();
+      releaseVideoElement(el);
+    };
+  }, [bindSeekListeners, clip?.path, clip?.durationSecs, resetSeekState, setCurrentTime, setIsPlaying]);
 
   // Fetch cached or newly built 10-frame filmstrip + 120-point audio waveform
   useEffect(() => {
@@ -216,16 +351,52 @@ export function EditorPage({
     el.scrollBy({ left: direction * 240, behavior: "smooth" });
   };
 
-  const seekTo = useCallback(
-    (time: number) => {
-      const clamped = Math.max(0, Math.min(duration, time));
-      setCurrentTime(clamped);
-      if (videoRef.current) {
-        videoRef.current.currentTime = clamped;
+  const handleSplitAtPlayhead = useCallback(() => {
+    if (duration <= 0) return;
+    setSegments((prev) => {
+      const idx = prev.findIndex(
+        (s) =>
+          currentTime > s.start + MIN_SPLIT_PIECE_SECS &&
+          currentTime < s.end - MIN_SPLIT_PIECE_SECS,
+      );
+      if (idx === -1) return prev;
+      setUndoStack((stack) => [...stack.slice(-24), prev]);
+      const target = prev[idx];
+      const leftId = target.id;
+      const rightId = nextSegIdRef.current++;
+      const next = [
+        ...prev.slice(0, idx),
+        { id: leftId, start: target.start, end: currentTime, removed: target.removed },
+        { id: rightId, start: currentTime, end: target.end, removed: target.removed },
+        ...prev.slice(idx + 1),
+      ];
+      setSelectedSegmentId(rightId);
+      return next;
+    });
+  }, [currentTime, duration]);
+
+  const handleToggleSelectedSegmentRemoved = useCallback(() => {
+    if (selectedSegmentId === null) return;
+    setSegments((prev) => {
+      const target = prev.find((s) => s.id === selectedSegmentId);
+      if (!target) return prev;
+      const keptCount = prev.filter((s) => !s.removed).length;
+      if (!target.removed && keptCount <= 1) {
+        return prev;
       }
-    },
-    [duration],
-  );
+      setUndoStack((stack) => [...stack.slice(-24), prev]);
+      return prev.map((s) => (s.id === selectedSegmentId ? { ...s, removed: !s.removed } : s));
+    });
+  }, [selectedSegmentId]);
+
+  const handleUndo = useCallback(() => {
+    setUndoStack((stack) => {
+      if (stack.length === 0) return stack;
+      const previous = stack[stack.length - 1];
+      setSegments(previous);
+      return stack.slice(0, -1);
+    });
+  }, []);
 
   const togglePlay = useCallback(() => {
     const el = videoRef.current;
@@ -243,10 +414,9 @@ export function EditorPage({
     }
   }, [duration, loopRange, trimEnd, trimStart]);
 
-  // Keyboard shortcuts: Space, I, O, ArrowLeft/Right (±0.1s, Shift ±1.0s), M
+  // Keyboard shortcuts: Space, I, O, S, Del/Backspace, Ctrl+Z, ArrowLeft/Right, M
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.ctrlKey || event.altKey || event.metaKey) return;
       const target = event.target as HTMLElement | null;
       const tag = target?.tagName;
       if (
@@ -259,6 +429,13 @@ export function EditorPage({
       }
       if (!clip) return;
 
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z" && !event.shiftKey) {
+        event.preventDefault();
+        handleUndo();
+        return;
+      }
+      if (event.ctrlKey || event.altKey || event.metaKey) return;
+
       if (event.code === "Space") {
         if (tag === "BUTTON") return;
         event.preventDefault();
@@ -269,20 +446,24 @@ export function EditorPage({
       const key = event.key.toLowerCase();
       if (key === "i") {
         event.preventDefault();
-        const next = Math.max(0, Math.min(currentTime, trimEnd - MIN_TRIM_GAP_SECS));
-        setTrimStart(next);
+        setTrimStart(Math.max(0, Math.min(currentTime, trimEnd - MIN_TRIM_GAP_SECS)));
       } else if (key === "o") {
         event.preventDefault();
-        const next = Math.min(duration, Math.max(currentTime, trimStart + MIN_TRIM_GAP_SECS));
-        setTrimEnd(next);
+        setTrimEnd(Math.min(duration, Math.max(currentTime, trimStart + MIN_TRIM_GAP_SECS)));
+      } else if (key === "s") {
+        event.preventDefault();
+        handleSplitAtPlayhead();
+      } else if (event.key === "Delete" || event.key === "Backspace") {
+        if (selectedSegmentId !== null) {
+          event.preventDefault();
+          handleToggleSelectedSegmentRemoved();
+        }
       } else if (event.code === "ArrowLeft") {
         event.preventDefault();
-        const step = event.shiftKey ? 1.0 : 0.1;
-        seekTo(currentTime - step);
+        seekTo(currentTime - (event.shiftKey ? 1.0 : 0.1));
       } else if (event.code === "ArrowRight") {
         event.preventDefault();
-        const step = event.shiftKey ? 1.0 : 0.1;
-        seekTo(currentTime + step);
+        seekTo(currentTime + (event.shiftKey ? 1.0 : 0.1));
       } else if (key === "m") {
         event.preventDefault();
         setMuted((prev) => !prev);
@@ -291,7 +472,19 @@ export function EditorPage({
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [clip, currentTime, duration, seekTo, togglePlay, trimEnd, trimStart]);
+  }, [
+    clip,
+    currentTime,
+    duration,
+    handleSplitAtPlayhead,
+    handleToggleSelectedSegmentRemoved,
+    handleUndo,
+    seekTo,
+    selectedSegmentId,
+    togglePlay,
+    trimEnd,
+    trimStart,
+  ]);
 
   const handleToggleFullscreen = async () => {
     const container = playerContainerRef.current;
@@ -310,7 +503,7 @@ export function EditorPage({
   const handlePreviewSelection = () => {
     const el = videoRef.current;
     if (!el) return;
-    el.currentTime = trimStart;
+    el.currentTime = keptRanges[0]?.startSecs ?? trimStart;
     setPreviewingRange(true);
     void el.play();
   };
@@ -359,6 +552,10 @@ export function EditorPage({
       seekTo(next);
     } else {
       seekTo(pointTime);
+      if (segments.length > 1) {
+        const hit = segments.find((s) => pointTime >= s.start && pointTime <= s.end);
+        if (hit) setSelectedSegmentId(hit.id);
+      }
     }
   };
 
@@ -384,7 +581,7 @@ export function EditorPage({
   };
 
   const handleTrimSave = async () => {
-    if (!clip || duration <= 0) return;
+    if (!clip || duration <= 0 || keptRanges.length === 0) return;
     setIsTrimming(true);
     setErrorMessage(null);
     setStatusMessage(null);
@@ -393,24 +590,28 @@ export function EditorPage({
       const el = videoRef.current;
       el?.pause();
       if (overwrite && el) {
-        // Release WebView2's open file handle on Windows before atomic overwrite.
         setReleaseVideoForOverwrite(true);
-        el.removeAttribute("src");
-        el.load();
+        releaseVideoElement(el);
         await new Promise((resolve) => window.setTimeout(resolve, 120));
       }
+      const effectiveMode: TrimMode = requiresFrameAccurate ? "frame_accurate" : trimMode;
+      const exportStart = keptRanges[0]?.startSecs ?? trimStart;
+      const exportEnd = keptRanges[keptRanges.length - 1]?.endSecs ?? trimEnd;
       const result = await trimClip({
         sourcePath: clip.path,
-        startSecs: trimStart,
-        endSecs: trimEnd,
+        startSecs: exportStart,
+        endSecs: exportEnd,
         overwrite,
-        trimMode,
+        trimMode: effectiveMode,
+        segments: segments.length > 1 || skippedRanges.length > 0 ? keptRanges : undefined,
+        muteAudio: muteExportAudio,
+        cropRegion: cropEnabled ? cropRegion : undefined,
       });
       setCacheBust(Date.now());
       onClipUpdated(result);
       if (overwrite) {
         setStatusMessage(t("editor.savedOverwrite", { name: result.fileName }));
-      } else if (trimMode === "frame_accurate") {
+      } else if (effectiveMode === "frame_accurate") {
         setStatusMessage(t("editor.savedAccurate", { name: result.fileName }));
       } else {
         setStatusMessage(t("editor.savedNew", { name: result.fileName }));
@@ -426,6 +627,11 @@ export function EditorPage({
   const hasAudioWaveform = useMemo(
     () => (timelineAssets?.waveformPeaks ?? []).some((p) => p > 0.005),
     [timelineAssets?.waveformPeaks],
+  );
+
+  const selectedSegment = useMemo(
+    () => segments.find((s) => s.id === selectedSegmentId) ?? null,
+    [segments, selectedSegmentId],
   );
 
   if (!clip) {
@@ -464,10 +670,18 @@ export function EditorPage({
   const startPct = duration > 0 ? (trimStart / duration) * 100 : 0;
   const endPct = duration > 0 ? (trimEnd / duration) * 100 : 100;
   const playheadPct = duration > 0 ? (currentTime / duration) * 100 : 0;
-  const selectedLen = Math.max(0, trimEnd - trimStart);
   const effectiveVolume = muted ? 0 : volume;
   const waveformPeaks = timelineAssets?.waveformPeaks ?? [];
   const encoderLabel = activeEncoderName || "libx264";
+  const canSplitNow = segments.some(
+    (s) =>
+      currentTime > s.start + MIN_SPLIT_PIECE_SECS &&
+      currentTime < s.end - MIN_SPLIT_PIECE_SECS,
+  );
+  const canToggleRemove =
+    selectedSegment !== null &&
+    segments.length > 1 &&
+    (selectedSegment.removed || segments.filter((s) => !s.removed).length > 1);
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-2.5 overflow-y-auto px-4 py-3">
@@ -481,7 +695,7 @@ export function EditorPage({
             {clip.width && clip.height ? `${clip.width}×${clip.height} · ` : ""}
             {clip.fps ? `${Math.round(clip.fps)} FPS · ` : ""}
             {formatBytes(clip.sizeBytes)} ·{" "}
-            {trimMode === "frame_accurate"
+            {trimMode === "frame_accurate" || requiresFrameAccurate
               ? t("editor.frameAccurateTag", { encoder: encoderLabel })
               : t("editor.losslessTag")}
           </p>
@@ -521,19 +735,16 @@ export function EditorPage({
                 setDuration(dur);
                 setTrimStart(0);
                 setTrimEnd(dur);
+                setSegments([{ id: 1, start: 0, end: dur, removed: false }]);
+                nextSegIdRef.current = 2;
+                setSelectedSegmentId(null);
+                setUndoStack([]);
               }
-            }}
-            onTimeUpdate={(e) => {
-              const now = e.currentTarget.currentTime;
-              setCurrentTime(now);
-              if (loopRange && !e.currentTarget.paused && now >= trimEnd - 0.02) {
-                e.currentTarget.currentTime = trimStart;
-                void e.currentTarget.play();
-                return;
-              }
-              if (previewingRange && !loopRange && now >= trimEnd) {
-                e.currentTarget.pause();
-                setPreviewingRange(false);
+              if (e.currentTarget.videoWidth > 0 && e.currentTarget.videoHeight > 0) {
+                setVideoNaturalSize({
+                  w: e.currentTarget.videoWidth,
+                  h: e.currentTarget.videoHeight,
+                });
               }
             }}
             onPlay={() => setIsPlaying(true)}
@@ -549,6 +760,17 @@ export function EditorPage({
             }}
             className="h-full w-full cursor-pointer object-contain"
           />
+
+          {cropEnabled && (
+            <CropOverlay
+              videoRef={videoRef}
+              sourceWidth={videoNaturalSize.w || clip.width || 1920}
+              sourceHeight={videoNaturalSize.h || clip.height || 1080}
+              region={cropRegion}
+              aspectRatio={cropAspect}
+              onChange={setCropRegion}
+            />
+          )}
         </div>
 
         {/* Tight Custom Dark Player Controls & Filmstrip/Waveform Timeline */}
@@ -646,28 +868,81 @@ export function EditorPage({
               <button
                 type="button"
                 title={`${t("editor.setStart")} (I)`}
-                onClick={() => {
-                  const next = Math.max(0, Math.min(currentTime, trimEnd - MIN_TRIM_GAP_SECS));
-                  setTrimStart(next);
-                }}
-                className="h-8 rounded-lg border border-line-strong bg-elevated px-2.5 text-[11px] font-medium text-ink hover:bg-interactive"
+                onClick={() =>
+                  setTrimStart(Math.max(0, Math.min(currentTime, trimEnd - MIN_TRIM_GAP_SECS)))
+                }
+                className="h-8 rounded-lg border border-line-strong bg-elevated px-2 text-[11px] font-medium text-ink hover:bg-interactive"
               >
                 {t("editor.setStart")}
               </button>
               <button
                 type="button"
                 title={`${t("editor.setEnd")} (O)`}
-                onClick={() => {
-                  const next = Math.min(
-                    duration,
-                    Math.max(currentTime, trimStart + MIN_TRIM_GAP_SECS),
-                  );
-                  setTrimEnd(next);
-                }}
-                className="h-8 rounded-lg border border-line-strong bg-elevated px-2.5 text-[11px] font-medium text-ink hover:bg-interactive"
+                onClick={() =>
+                  setTrimEnd(Math.min(duration, Math.max(currentTime, trimStart + MIN_TRIM_GAP_SECS)))
+                }
+                className="h-8 rounded-lg border border-line-strong bg-elevated px-2 text-[11px] font-medium text-ink hover:bg-interactive"
               >
                 {t("editor.setEnd")}
               </button>
+
+              <button
+                type="button"
+                disabled={!canSplitNow}
+                title={`${t("editor.split")} (S)`}
+                onClick={handleSplitAtPlayhead}
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-line-strong bg-elevated px-2 text-[11px] font-medium text-ink hover:bg-interactive disabled:opacity-40"
+              >
+                <Scissors className="h-3.5 w-3.5 text-accent-bright" />
+                {t("editor.split")}
+              </button>
+
+              {segments.length > 1 && (
+                <button
+                  type="button"
+                  disabled={!canToggleRemove}
+                  title={`${selectedSegment?.removed ? t("editor.restoreSegment") : t("editor.cutOut")} (Del)`}
+                  onClick={handleToggleSelectedSegmentRemoved}
+                  className={cn(
+                    "inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition-colors disabled:opacity-40",
+                    selectedSegment?.removed
+                      ? "border-ok/40 bg-ok-soft text-[#6ee7a0]"
+                      : "border-[#ff4557]/35 bg-rec-soft text-[#ff9aa4] hover:bg-[#ff4557]/25",
+                  )}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  {selectedSegment?.removed ? t("editor.restoreSegment") : t("editor.cutOut")}
+                </button>
+              )}
+
+              {undoStack.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleUndo}
+                  title={`${t("editor.undo")} (Ctrl+Z)`}
+                  aria-label={t("editor.undo")}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line-strong bg-elevated text-ink-muted hover:text-ink"
+                >
+                  <Undo2 className="h-3.5 w-3.5" />
+                </button>
+              )}
+
+              <button
+                type="button"
+                aria-pressed={cropEnabled}
+                onClick={() => setCropEnabled((prev) => !prev)}
+                title={t("editor.cropFocus")}
+                className={cn(
+                  "inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition-colors",
+                  cropEnabled
+                    ? "border-accent/60 bg-accent-soft text-accent-bright"
+                    : "border-line-strong bg-elevated text-ink hover:bg-interactive",
+                )}
+              >
+                <Crop className="h-3.5 w-3.5" />
+                <span className="hidden xl:inline">{t("editor.cropFocus")}</span>
+              </button>
+
               <button
                 type="button"
                 onClick={handlePreviewSelection}
@@ -679,27 +954,31 @@ export function EditorPage({
                 type="button"
                 disabled={isSavingFrame}
                 onClick={() => void handleSaveCurrentFrame()}
-                title={t("editor.saveFrame")}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line-strong bg-elevated px-2.5 text-[11px] font-medium text-ink hover:bg-interactive disabled:opacity-50"
+                title={t("editor.saveRawFrameTooltip")}
+                aria-label={t("editor.saveFrame")}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line-strong bg-elevated text-ink hover:bg-interactive disabled:opacity-50"
               >
                 {isSavingFrame ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
                   <Camera className="h-3.5 w-3.5 text-accent-bright" />
                 )}
-                <span className="hidden md:inline">
-                  {isSavingFrame ? t("editor.savingFrame") : t("editor.saveFrame")}
-                </span>
               </button>
               <button
                 type="button"
                 onClick={() => {
                   setTrimStart(0);
                   setTrimEnd(duration);
+                  if (segments.length > 1 || segments.some((s) => s.removed)) {
+                    setUndoStack((stack) => [...stack.slice(-24), segments]);
+                    setSegments(duration > 0 ? [{ id: 1, start: 0, end: duration, removed: false }] : []);
+                    nextSegIdRef.current = 2;
+                    setSelectedSegmentId(null);
+                  }
                 }}
                 title={t("editor.resetSelection")}
                 aria-label={t("editor.resetSelection")}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line-strong bg-elevated text-ink-muted hover:text-ink"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/20 bg-elevated text-ink transition-colors hover:bg-interactive"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
               </button>
@@ -715,14 +994,14 @@ export function EditorPage({
                   className={cn(
                     "inline-flex h-8 w-8 items-center justify-center rounded-lg border transition-colors",
                     shortcutsOpen
-                      ? "border-accent/60 bg-accent-soft text-accent-bright"
-                      : "border-line-strong bg-elevated text-ink-muted hover:text-ink",
+                      ? "border-accent/65 bg-accent-soft text-accent-bright"
+                      : "border-white/20 bg-elevated text-ink hover:bg-interactive",
                   )}
                 >
                   <HelpCircle className="h-3.5 w-3.5" />
                 </button>
                 {shortcutsOpen && (
-                  <div className="absolute bottom-10 end-0 z-40 w-72 rounded-xl border border-line-strong bg-[#151921] p-3 text-start shadow-2xl">
+                  <div className="absolute bottom-10 end-0 z-40 w-80 rounded-xl border border-line-strong bg-[#151921] p-3 text-start shadow-2xl">
                     <p className="text-[11px] font-semibold text-ink">
                       {t("editor.shortcutsTitle")}
                     </p>
@@ -738,7 +1017,7 @@ export function EditorPage({
                 onClick={() => void handleToggleFullscreen()}
                 title={isFullscreen ? t("editor.exitFullscreen") : t("editor.fullscreen")}
                 aria-label={isFullscreen ? t("editor.exitFullscreen") : t("editor.fullscreen")}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line-strong bg-elevated text-ink-muted hover:text-ink"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/20 bg-elevated text-ink transition-colors hover:bg-interactive"
               >
                 {isFullscreen ? (
                   <Minimize2 className="h-3.5 w-3.5" />
@@ -749,7 +1028,7 @@ export function EditorPage({
             </div>
           </div>
 
-          {/* Dual-Handle Filmstrip + 120-Point Waveform Timeline (always LTR chronologically) */}
+          {/* Dual-Handle Filmstrip + 120-Point Waveform + Split/Cut Segments Timeline (always LTR) */}
           <div className="select-none space-y-1">
             <div
               ref={timelineRef}
@@ -800,7 +1079,11 @@ export function EditorPage({
                         width={0.68}
                         height={barHeight}
                         rx={0.25}
-                        fill={inside ? "rgba(245, 166, 35, 0.88)" : "rgba(148, 163, 184, 0.45)"}
+                        fill={
+                          inside && !muteExportAudio
+                            ? "rgba(245, 166, 35, 0.88)"
+                            : "rgba(148, 163, 184, 0.35)"
+                        }
                       />
                     );
                   })}
@@ -819,6 +1102,32 @@ export function EditorPage({
                   ) : null}
                 </div>
               )}
+
+              {/* Split / Removed segment overlays */}
+              {segments.length > 1 &&
+                duration > 0 &&
+                segments.map((seg) => {
+                  const leftPct = (seg.start / duration) * 100;
+                  const widthPct = ((seg.end - seg.start) / duration) * 100;
+                  const isSelected = seg.id === selectedSegmentId;
+                  return (
+                    <div
+                      key={seg.id}
+                      style={{
+                        left: `${leftPct}%`,
+                        width: `${widthPct}%`,
+                        backgroundImage: seg.removed
+                          ? "repeating-linear-gradient(-45deg, rgba(255,69,87,0.32) 0px, rgba(255,69,87,0.32) 4px, rgba(0,0,0,0.72) 4px, rgba(0,0,0,0.72) 8px)"
+                          : undefined,
+                      }}
+                      className={cn(
+                        "pointer-events-none absolute inset-y-0 border-r border-white/45",
+                        isSelected && "ring-2 ring-inset ring-sky-400",
+                        seg.removed && "opacity-95",
+                      )}
+                    />
+                  );
+                })}
 
               {/* Dimmed outside areas */}
               <div
@@ -881,11 +1190,101 @@ export function EditorPage({
             <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] tabular-nums text-ink-muted">
               <span>{t("editor.startLabel", { time: formatTimePrecise(trimStart) })}</span>
               <span className="font-semibold text-accent-bright">
-                {t("editor.selectedLen", { time: formatTimePrecise(selectedLen) })}
+                {t("editor.selectedLen", { time: formatTimePrecise(netKeptDuration) })}
               </span>
               <span>{t("editor.endLabel", { time: formatTimePrecise(trimEnd) })}</span>
             </div>
           </div>
+
+          {cropEnabled && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-accent/30 bg-canvas/85 px-2.5 py-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <div className="flex items-center gap-0.5 rounded-md border border-line bg-surface p-0.5">
+                  {(["crop", "spotlight"] as CropEffect[]).map((fx) => (
+                    <button
+                      key={fx}
+                      type="button"
+                      onClick={() => setCropRegion((prev) => ({ ...prev, effect: fx }))}
+                      className={cn(
+                        "rounded px-2 py-0.5 text-[10px] font-semibold transition-colors",
+                        cropRegion.effect === fx
+                          ? "bg-accent text-[#141008]"
+                          : "text-ink-muted hover:text-ink",
+                      )}
+                    >
+                      {fx === "crop"
+                        ? t("editor.cropEffectCrop")
+                        : t("editor.cropEffectSpotlight")}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex items-center gap-0.5 rounded-md border border-line bg-surface p-0.5">
+                  {CROP_RATIOS.map((opt) => {
+                    const active = cropAspect === opt.ratio;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          setCropAspect(opt.ratio);
+                          if (opt.ratio) {
+                            const sw = videoNaturalSize.w || clip.width || 1920;
+                            const sh = videoNaturalSize.h || clip.height || 1080;
+                            const normRatio = opt.ratio * (sh / sw);
+                            let w = 0.72;
+                            let h = w / normRatio;
+                            if (h > 0.8) {
+                              h = 0.8;
+                              w = h * normRatio;
+                            }
+                            setCropRegion((prev) => ({
+                              ...prev,
+                              x: (1 - w) / 2,
+                              y: (1 - h) / 2,
+                              width: w,
+                              height: h,
+                            }));
+                          }
+                        }}
+                        className={cn(
+                          "rounded px-2 py-0.5 font-mono text-[10px] font-medium transition-colors",
+                          active
+                            ? "bg-interactive text-accent-bright"
+                            : "text-ink-muted hover:text-ink",
+                        )}
+                      >
+                        {opt.id === "free" ? t("editor.cropFree") : opt.id}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setCropAspect(null);
+                  setCropRegion({ ...DEFAULT_CROP_REGION, effect: cropRegion.effect });
+                }}
+                className="inline-flex h-6 items-center gap-1 rounded border border-line-strong bg-elevated px-2 text-[10px] font-medium text-ink hover:bg-interactive"
+              >
+                <RotateCcw className="h-3 w-3" />
+                {t("common.reset")}
+              </button>
+            </div>
+          )}
+
+          {autoModeWarning && (
+            <div className="flex items-center gap-2 rounded-lg border border-accent/40 bg-accent-soft px-3 py-1.5 text-[11px] text-[#ffd98a]">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-accent-bright" />
+              <span>
+                {cropEnabled
+                  ? t("editor.autoSwitchedAccurateCrop")
+                  : t("editor.autoSwitchedAccurate")}
+              </span>
+            </div>
+          )}
 
           {/* Two-Mode Trim Footer */}
           <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-line pt-2.5">
@@ -894,10 +1293,16 @@ export function EditorPage({
                 <button
                   type="button"
                   title={t("editor.modeLosslessDesc")}
-                  onClick={() => setTrimMode("lossless_copy")}
+                  onClick={() => {
+                    if (requiresFrameAccurate) {
+                      setAutoModeWarning(true);
+                      return;
+                    }
+                    setTrimMode("lossless_copy");
+                  }}
                   className={cn(
                     "rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors",
-                    trimMode === "lossless_copy"
+                    trimMode === "lossless_copy" && !requiresFrameAccurate
                       ? "bg-accent text-[#141008]"
                       : "text-ink-muted hover:bg-elevated hover:text-ink",
                   )}
@@ -910,7 +1315,7 @@ export function EditorPage({
                   onClick={() => setTrimMode("frame_accurate")}
                   className={cn(
                     "rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors",
-                    trimMode === "frame_accurate"
+                    trimMode === "frame_accurate" || requiresFrameAccurate
                       ? "bg-accent text-[#141008]"
                       : "text-ink-muted hover:bg-elevated hover:text-ink",
                   )}
@@ -920,8 +1325,21 @@ export function EditorPage({
               </div>
 
               <label
+                title={t("editor.muteAudioTooltip")}
+                className="inline-flex cursor-pointer select-none items-center gap-1.5 text-xs text-ink-muted"
+              >
+                <input
+                  type="checkbox"
+                  checked={muteExportAudio}
+                  onChange={(e) => setMuteExportAudio(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-amber-500"
+                />
+                <span>{t("editor.muteAudio")}</span>
+              </label>
+
+              <label
                 title={t("editor.overwriteTooltip")}
-                className="inline-flex cursor-pointer select-none items-center gap-2 text-xs text-ink-muted"
+                className="inline-flex cursor-pointer select-none items-center gap-1.5 text-xs text-ink-muted"
               >
                 <input
                   type="checkbox"
@@ -937,7 +1355,7 @@ export function EditorPage({
 
             <button
               type="button"
-              disabled={isTrimming || selectedLen < MIN_TRIM_GAP_SECS}
+              disabled={isTrimming || netKeptDuration < MIN_TRIM_GAP_SECS}
               onClick={() => void handleTrimSave()}
               className={cn(
                 "inline-flex h-8 items-center gap-2 rounded-lg px-4 text-xs font-semibold transition-colors disabled:opacity-50",
@@ -1039,9 +1457,23 @@ export function EditorPage({
                         {formatDuration(item.durationSecs)}
                       </span>
                     </div>
-                    <p className="min-w-0 flex-1 truncate text-[11px] font-semibold text-ink">
-                      {formatShortClipLabel(item.fileName)}
-                    </p>
+                    <div className="flex min-w-0 flex-1 items-baseline gap-1">
+                      {(() => {
+                        const { prefix, time } = splitShortClipLabel(item.fileName);
+                        return (
+                          <>
+                            <span className="min-w-0 truncate text-[11px] font-semibold text-ink">
+                              {prefix}
+                            </span>
+                            {time && (
+                              <span className="shrink-0 font-mono text-[10px] tabular-nums text-ink-muted">
+                                · {time}
+                              </span>
+                            )}
+                          </>
+                        );
+                      })()}
+                    </div>
                   </button>
                 );
               })}

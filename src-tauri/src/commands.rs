@@ -5,7 +5,7 @@ use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_dialog::DialogExt;
 
 use crate::audio;
-use crate::clipper::{self, ClipSavePayload, TrimMode, CLIP_SAVED_EVENT};
+use crate::clipper::{self, ClipSavePayload, CropRegion, TimeRange, TrimMode, CLIP_SAVED_EVENT};
 use crate::encoder::{self, EncoderKind, EncoderReport};
 use crate::error::AppError;
 use crate::ffmpeg;
@@ -208,6 +208,17 @@ pub fn reveal_clip_in_folder(app: AppHandle, path: String) -> Result<(), AppErro
 }
 
 #[tauri::command]
+pub async fn copy_image_to_clipboard(app: AppHandle, path: String) -> Result<(), AppError> {
+    let clips_dir = PathBuf::from(app.state::<AppState>().current_settings().clips_dir);
+    let canonical =
+        library::ensure_path_within_dir(&clips_dir, &PathBuf::from(path)).map_err(AppError::Clip)?;
+    tokio::task::spawn_blocking(move || screenshot::copy_png_file_to_clipboard(&canonical))
+        .await
+        .map_err(|err| AppError::Clip(err.to_string()))?
+        .map_err(AppError::Clip)
+}
+
+#[tauri::command]
 pub fn open_clips_folder(app: AppHandle) -> Result<(), AppError> {
     let clips_dir = PathBuf::from(app.state::<AppState>().current_settings().clips_dir);
     std::fs::create_dir_all(&clips_dir)
@@ -282,6 +293,7 @@ pub async fn save_video_frame_png(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn trim_clip(
     app: AppHandle,
     source_path: String,
@@ -289,6 +301,9 @@ pub async fn trim_clip(
     end_secs: f64,
     overwrite: bool,
     trim_mode: Option<TrimMode>,
+    segments: Option<Vec<TimeRange>>,
+    mute_audio: Option<bool>,
+    crop_region: Option<CropRegion>,
 ) -> Result<ClipItem, AppError> {
     let state = app.state::<AppState>();
     let ffmpeg_path = state
@@ -301,6 +316,7 @@ pub async fn trim_clip(
         .map(|(_, kind, _)| kind)
         .unwrap_or(EncoderKind::Libx264);
     let mode = trim_mode.unwrap_or_default();
+    let muted = mute_audio.unwrap_or(false);
     let source = PathBuf::from(source_path);
 
     let trimmed = tokio::task::spawn_blocking(move || {
@@ -315,6 +331,9 @@ pub async fn trim_clip(
             encoder_kind,
             settings.fps,
             settings.quality_profile,
+            segments,
+            muted,
+            crop_region,
         )
     })
     .await

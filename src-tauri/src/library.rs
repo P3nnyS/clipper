@@ -7,7 +7,7 @@ use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
 
-use crate::clipper::{self, TrimMode};
+use crate::clipper::{self, CropRegion, TimeRange, TrimMode};
 use crate::encoder::EncoderKind;
 use crate::ffmpeg::configure_background_command;
 use crate::settings::QualityProfile;
@@ -941,10 +941,45 @@ pub fn trim_clip_with_mode(
     encoder_kind: EncoderKind,
     fps: u32,
     profile: QualityProfile,
+    segments: Option<Vec<TimeRange>>,
+    mute_audio: bool,
+    crop_region: Option<CropRegion>,
 ) -> Result<ClipItem, String> {
-    if !start_secs.is_finite() || !end_secs.is_finite() || start_secs < 0.0 || end_secs - start_secs < 0.2 {
+    let valid_segments: Option<Vec<TimeRange>> = segments.map(|list| {
+        list.into_iter()
+            .filter(|s| {
+                s.start_secs.is_finite()
+                    && s.end_secs.is_finite()
+                    && s.start_secs >= 0.0
+                    && s.end_secs - s.start_secs >= 0.15
+            })
+            .collect()
+    });
+
+    if let Some(ref segs) = valid_segments {
+        if segs.is_empty() {
+            return Err("No remaining segments to export.".to_string());
+        }
+    } else if !start_secs.is_finite()
+        || !end_secs.is_finite()
+        || start_secs < 0.0
+        || end_secs - start_secs < 0.2
+    {
         return Err("Invalid trim range (select at least 0.2 seconds).".to_string());
     }
+
+    let is_multi_segment = valid_segments
+        .as_ref()
+        .is_some_and(|segs| segs.len() > 1);
+    let effective_mode = if is_multi_segment || crop_region.is_some() {
+        TrimMode::FrameAccurate
+    } else {
+        trim_mode
+    };
+    let (single_start, single_end) = match valid_segments.as_deref() {
+        Some([only]) => (only.start_secs, only.end_secs),
+        _ => (start_secs, end_secs),
+    };
 
     let canonical_source = ensure_path_within_dir(clips_dir, source_path)?;
     let dest_path = if overwrite {
@@ -961,36 +996,77 @@ pub fn trim_clip_with_mode(
             .unwrap_or("clip")
     ));
 
-    let resolution = if matches!(trim_mode, TrimMode::FrameAccurate) {
-        std::fs::metadata(&canonical_source).ok().and_then(|meta| {
-            let info = probe_media_metadata_cached(
-                ffmpeg_path,
-                &canonical_source,
-                meta.len(),
-                file_modified_nanos(&meta),
-            );
-            info.width.zip(info.height)
-        })
+    let (resolution, has_audio) = if matches!(effective_mode, TrimMode::FrameAccurate) {
+        std::fs::metadata(&canonical_source)
+            .ok()
+            .map(|meta| {
+                let info = probe_media_metadata_cached(
+                    ffmpeg_path,
+                    &canonical_source,
+                    meta.len(),
+                    file_modified_nanos(&meta),
+                );
+                (info.width.zip(info.height), info.has_audio)
+            })
+            .unwrap_or((None, true))
     } else {
-        None
+        (None, true)
     };
 
-    let candidates = clipper::trim_encoder_candidates(trim_mode, encoder_kind);
+    if let (Some(region), Some((sw, sh))) = (crop_region, resolution) {
+        // Validate crop dimensions early before launching FFmpeg.
+        let _ = clipper::resolve_even_crop_pixels(region, sw, sh)?;
+    }
+
+    let candidates = clipper::trim_encoder_candidates(effective_mode, encoder_kind);
     let mut last_err: Option<String> = None;
     let mut succeeded = false;
 
     for candidate in candidates {
-        let args = clipper::build_trim_ffmpeg_args(
-            &canonical_source,
-            &tmp_output,
-            start_secs,
-            end_secs,
-            trim_mode,
-            candidate,
-            fps,
-            profile,
-            resolution,
-        );
+        let args = if let Some(ref segs) = valid_segments {
+            if segs.len() > 1 {
+                clipper::build_multi_segment_trim_ffmpeg_args(
+                    &canonical_source,
+                    &tmp_output,
+                    segs,
+                    has_audio,
+                    mute_audio,
+                    candidate,
+                    fps,
+                    profile,
+                    resolution,
+                    crop_region,
+                )
+            } else {
+                clipper::build_trim_ffmpeg_args(
+                    &canonical_source,
+                    &tmp_output,
+                    single_start,
+                    single_end,
+                    effective_mode,
+                    mute_audio || !has_audio,
+                    candidate,
+                    fps,
+                    profile,
+                    resolution,
+                    crop_region,
+                )
+            }
+        } else {
+            clipper::build_trim_ffmpeg_args(
+                &canonical_source,
+                &tmp_output,
+                single_start,
+                single_end,
+                effective_mode,
+                mute_audio || !has_audio,
+                candidate,
+                fps,
+                profile,
+                resolution,
+                crop_region,
+            )
+        };
 
         let mut cmd = Command::new(ffmpeg_path);
         cmd.args(&args)
@@ -1073,6 +1149,9 @@ pub fn trim_clip(
         EncoderKind::Libx264,
         30,
         QualityProfile::High,
+        None,
+        false,
+        None,
     )
 }
 
@@ -1255,6 +1334,167 @@ mod tests {
         assert_eq!(audio_assets.waveform_peaks.len(), WAVEFORM_POINTS);
         assert!(audio_assets.waveform_peaks.iter().any(|&v| v > 0.9));
         assert!(audio_assets.filmstrip_path.is_some());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn exports_cut_out_middle_segment_on_real_audio_and_silent_mp4() {
+        let Some(ffmpeg_path) = crate::ffmpeg::verify_ffmpeg().binary_path() else {
+            return;
+        };
+        let nonce = std::time::SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("clipper_multiseg_test_{nonce}"));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let audio_mp4 = dir.join("SourceAudio.mp4");
+        assert!(Command::new(&ffmpeg_path)
+            .args([
+                "-hide_banner", "-loglevel", "error", "-y",
+                "-f", "lavfi", "-i", "color=c=red:s=320x180:r=15:d=3",
+                "-f", "lavfi", "-i", "sine=frequency=440:duration=3",
+                "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-ar", "48000", "-ac", "2", "-shortest",
+            ])
+            .arg(&audio_mp4)
+            .status()
+            .unwrap()
+            .success());
+
+        let silent_mp4 = dir.join("SourceSilent.mp4");
+        assert!(Command::new(&ffmpeg_path)
+            .args([
+                "-hide_banner", "-loglevel", "error", "-y",
+                "-f", "lavfi", "-i", "color=c=black:s=320x180:r=15:d=3",
+                "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+            ])
+            .arg(&silent_mp4)
+            .status()
+            .unwrap()
+            .success());
+
+        let keep = vec![
+            TimeRange { start_secs: 0.0, end_secs: 1.0 },
+            TimeRange { start_secs: 2.0, end_secs: 3.0 },
+        ];
+
+        // Audio clip cut middle -> ~2.0s output with audio intact.
+        let out_audio = trim_clip_with_mode(
+            &ffmpeg_path,
+            &dir,
+            &audio_mp4,
+            0.0,
+            3.0,
+            false,
+            TrimMode::FrameAccurate,
+            EncoderKind::Libx264,
+            15,
+            QualityProfile::Balanced,
+            Some(keep.clone()),
+            false,
+            None,
+        )
+        .unwrap();
+        assert!(out_audio.duration_secs >= 1.7 && out_audio.duration_secs <= 2.4);
+        assert!(probe_media_metadata(&ffmpeg_path, Path::new(&out_audio.path)).has_audio);
+
+        // Silent clip cut middle -> ~2.0s output without crashing on missing audio.
+        let out_silent = trim_clip_with_mode(
+            &ffmpeg_path,
+            &dir,
+            &silent_mp4,
+            0.0,
+            3.0,
+            false,
+            TrimMode::FrameAccurate,
+            EncoderKind::Libx264,
+            15,
+            QualityProfile::Balanced,
+            Some(keep.clone()),
+            false,
+            None,
+        )
+        .unwrap();
+        assert!(out_silent.duration_secs >= 1.7 && out_silent.duration_secs <= 2.4);
+        assert!(!probe_media_metadata(&ffmpeg_path, Path::new(&out_silent.path)).has_audio);
+
+        // Mute audio option strips audio track cleanly.
+        let out_muted = trim_clip_with_mode(
+            &ffmpeg_path,
+            &dir,
+            &audio_mp4,
+            0.0,
+            3.0,
+            false,
+            TrimMode::FrameAccurate,
+            EncoderKind::Libx264,
+            15,
+            QualityProfile::Balanced,
+            Some(keep),
+            true,
+            None,
+        )
+        .unwrap();
+        assert!(out_muted.duration_secs >= 1.7 && out_muted.duration_secs <= 2.4);
+        assert!(!probe_media_metadata(&ffmpeg_path, Path::new(&out_muted.path)).has_audio);
+
+        // Crop 320×180 center 50% -> exact 160×90 output with audio preserved.
+        let cropped = trim_clip_with_mode(
+            &ffmpeg_path,
+            &dir,
+            &audio_mp4,
+            0.0,
+            2.0,
+            false,
+            TrimMode::FrameAccurate,
+            EncoderKind::Libx264,
+            15,
+            QualityProfile::Balanced,
+            None,
+            false,
+            Some(CropRegion {
+                x: 0.25,
+                y: 0.25,
+                width: 0.5,
+                height: 0.5,
+                effect: crate::clipper::CropEffect::Crop,
+            }),
+        )
+        .unwrap();
+        assert_eq!(cropped.width, Some(160));
+        assert_eq!(cropped.height, Some(90));
+        assert!(cropped.duration_secs >= 1.7 && cropped.duration_secs <= 2.3);
+        assert!(probe_media_metadata(&ffmpeg_path, Path::new(&cropped.path)).has_audio);
+
+        // Spotlight keeps original 320×180 resolution.
+        let focused = trim_clip_with_mode(
+            &ffmpeg_path,
+            &dir,
+            &audio_mp4,
+            0.0,
+            2.0,
+            false,
+            TrimMode::FrameAccurate,
+            EncoderKind::Libx264,
+            15,
+            QualityProfile::Balanced,
+            None,
+            false,
+            Some(CropRegion {
+                x: 0.25,
+                y: 0.25,
+                width: 0.5,
+                height: 0.5,
+                effect: crate::clipper::CropEffect::Spotlight,
+            }),
+        )
+        .unwrap();
+        assert_eq!(focused.width, Some(320));
+        assert_eq!(focused.height, Some(180));
+        assert!(probe_media_metadata(&ffmpeg_path, Path::new(&focused.path)).has_audio);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
