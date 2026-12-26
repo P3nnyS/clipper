@@ -353,5 +353,21 @@
   "library.bulkFavorite": "Paborito",
   "library.bulkUnfavorite": "Alisin Fav.",
   "library.bulkAddTag": "Magdagdag Tag",
-  "library.bulkDelete": "Tanggalin"
+  "library.bulkDelete": "Tanggalin",
+  "capture.manualRecordingActive": "Nagre-record",
+  "capture.startManualRec": "Simulan ang Record",
+  "capture.stopManualRec": "Ihinto ang Record",
+  "capture.addBookmark": "Bookmark",
+  "capture.manualMarkersCount": "Manual recording · {count} bookmarks",
+  "capture.privacyPauseBadge": "Privacy Pause",
+  "capture.privacyPausedApp": "Naka-pause habang bukas ang {app}",
+  "settings.buffer120Note": "Mas malaki ang gamit na disk ng 120 s buffer (~200–450 MB).",
+  "settings.manualHotkey": "Manual Recording Hotkey",
+  "settings.manualHotkeyDesc": "Opsyonal na shortcut para simulan/ihinto ang manual recording sa clips/.",
+  "settings.bookmarkHotkey": "Bookmark Hotkey",
+  "settings.bookmarkHotkeyDesc": "Opsyonal na shortcut para maglagay ng marker habang nagre-record.",
+  "settings.unassigned": "Walang nakatakda",
+  "settings.privacyTitle": "Privacy Blacklist",
+  "settings.privacyDesc": "Dahil buong monitor ang kinukunan ng ddagrab, awtomatikong naka-pause ang buffer habang naka-focus ang nakalistang app.",
+  "settings.privacyAdd": "Idagdag"
 }

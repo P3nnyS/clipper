@@ -353,5 +353,21 @@
   "library.bulkFavorite": "Favorisieren",
   "library.bulkUnfavorite": "Entfernen",
   "library.bulkAddTag": "Tag setzen",
-  "library.bulkDelete": "Löschen"
+  "library.bulkDelete": "Löschen",
+  "capture.manualRecordingActive": "Aufnahme",
+  "capture.startManualRec": "Aufnahme starten",
+  "capture.stopManualRec": "Aufnahme stoppen",
+  "capture.addBookmark": "Lesezeichen",
+  "capture.manualMarkersCount": "Manuelle Aufnahme · {count} Marken",
+  "capture.privacyPauseBadge": "Datenschutz-Pause",
+  "capture.privacyPausedApp": "Pausiert solange {app} aktiv ist",
+  "settings.buffer120Note": "120-s-Puffer benötigt mehr Speicherplatz (~200–450 MB).",
+  "settings.manualHotkey": "Manuelle Aufnahme-Taste",
+  "settings.manualHotkeyDesc": "Optionales Kürzel zum Starten/Stoppen direkter Aufnahmen nach clips/.",
+  "settings.bookmarkHotkey": "Lesezeichen-Taste",
+  "settings.bookmarkHotkeyDesc": "Optionales Kürzel für Zeitmarken während manueller Aufnahmen.",
+  "settings.unassigned": "Nicht belegt",
+  "settings.privacyTitle": "Datenschutz-Sperrliste",
+  "settings.privacyDesc": "Da ddagrab den ganzen Monitor aufnimmt, pausiert der Puffer bei fokussierten Apps dieser Liste und läuft danach weiter.",
+  "settings.privacyAdd": "Hinzufügen"
 }

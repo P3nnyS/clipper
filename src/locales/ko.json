@@ -353,5 +353,21 @@
   "library.bulkFavorite": "즐겨찾기",
   "library.bulkUnfavorite": "해제",
   "library.bulkAddTag": "태그 추가",
-  "library.bulkDelete": "선택 삭제"
+  "library.bulkDelete": "선택 삭제",
+  "capture.manualRecordingActive": "녹화 중",
+  "capture.startManualRec": "녹화 시작",
+  "capture.stopManualRec": "녹화 중지",
+  "capture.addBookmark": "북마크",
+  "capture.manualMarkersCount": "수동 녹화 · 북마크 {count}개",
+  "capture.privacyPauseBadge": "개인정보 일시중지",
+  "capture.privacyPausedApp": "{app} 활성 중 일시중지됨",
+  "settings.buffer120Note": "120초 버퍼는 디스크 공간을 더 사용합니다(~200–450 MB).",
+  "settings.manualHotkey": "수동 녹화 단축키",
+  "settings.manualHotkeyDesc": "clips/로 직접 녹화를 시작/중지하는 선택 단축키입니다.",
+  "settings.bookmarkHotkey": "북마크 단축키",
+  "settings.bookmarkHotkeyDesc": "수동 녹화 중 타임라인 마커를 남기는 선택 단축키입니다.",
+  "settings.unassigned": "미지정",
+  "settings.privacyTitle": "개인정보 보호 앱 목록",
+  "settings.privacyDesc": "ddagrab은 모니터 전체를 캡처하므로 목록의 앱이 활성화된 동안 버퍼 녹화를 자동으로 일시중지합니다.",
+  "settings.privacyAdd": "추가"
 }

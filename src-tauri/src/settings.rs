@@ -56,6 +56,12 @@ pub struct AppSettings {
     pub hotkey: String,
     /// Global shortcut string for active-monitor PNG screenshots (default: "Ctrl+Shift+F11").
     pub screenshot_hotkey: String,
+    /// Optional global shortcut for manual full-session recording (default: "" = unassigned).
+    pub manual_record_hotkey: String,
+    /// Optional global shortcut to drop a bookmark marker during manual recording (default: "").
+    pub bookmark_hotkey: String,
+    /// Process executable names that automatically trigger Privacy Pause while foreground-focused.
+    pub privacy_blacklist: Vec<String>,
     /// Automatically copies newly taken screenshots to the Windows clipboard (`CF_DIB`).
     pub copy_screenshot_to_clipboard: bool,
     pub mic_enabled: bool,
@@ -97,6 +103,9 @@ impl Default for AppSettings {
             fps: 30,
             hotkey: DEFAULT_HOTKEY.to_string(),
             screenshot_hotkey: DEFAULT_SCREENSHOT_HOTKEY.to_string(),
+            manual_record_hotkey: String::new(),
+            bookmark_hotkey: String::new(),
+            privacy_blacklist: Vec::new(),
             copy_screenshot_to_clipboard: true,
             mic_enabled: true,
             system_audio_enabled: true,
@@ -129,6 +138,9 @@ pub struct SettingsPatch {
     pub fps: Option<u32>,
     pub hotkey: Option<String>,
     pub screenshot_hotkey: Option<String>,
+    pub manual_record_hotkey: Option<String>,
+    pub bookmark_hotkey: Option<String>,
+    pub privacy_blacklist: Option<Vec<String>>,
     pub copy_screenshot_to_clipboard: Option<bool>,
     pub mic_enabled: Option<bool>,
     pub system_audio_enabled: Option<bool>,
@@ -219,6 +231,37 @@ pub fn sanitize_volume_pct(pct: u32) -> u32 {
     pct.min(200)
 }
 
+pub fn sanitize_privacy_blacklist(list: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for raw in list {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let lower_norm = trimmed.to_ascii_lowercase();
+        let norm = lower_norm.strip_suffix(".exe").unwrap_or(&lower_norm);
+        if norm.is_empty() {
+            continue;
+        }
+        let display = if lower_norm.ends_with(".exe") {
+            trimmed.to_string()
+        } else {
+            format!("{trimmed}.exe")
+        };
+        if out.iter().any(|existing| {
+            let ex = existing.to_ascii_lowercase();
+            ex.strip_suffix(".exe").unwrap_or(&ex) == norm
+        }) {
+            continue;
+        }
+        out.push(display);
+        if out.len() >= 64 {
+            break;
+        }
+    }
+    out
+}
+
 pub fn normalize_settings(mut settings: AppSettings, fallback_clips_dir: &Path) -> AppSettings {
     settings.language = i18n::normalize_language(&settings.language).to_string();
     settings.clip_duration_secs = sanitize_clip_duration(settings.clip_duration_secs);
@@ -240,6 +283,9 @@ pub fn normalize_settings(mut settings: AppSettings, fallback_clips_dir: &Path) 
     } else {
         settings.screenshot_hotkey = settings.screenshot_hotkey.trim().to_string();
     }
+    settings.manual_record_hotkey = settings.manual_record_hotkey.trim().to_string();
+    settings.bookmark_hotkey = settings.bookmark_hotkey.trim().to_string();
+    settings.privacy_blacklist = sanitize_privacy_blacklist(settings.privacy_blacklist);
     if settings.clips_dir.trim().is_empty() {
         settings.clips_dir = fallback_clips_dir.to_string_lossy().into_owned();
     } else {
@@ -303,6 +349,9 @@ mod tests {
             fps: 60,
             hotkey: "Ctrl+Shift+F9".to_string(),
             screenshot_hotkey: "Ctrl+Shift+F12".to_string(),
+            manual_record_hotkey: "Ctrl+Shift+F8".to_string(),
+            bookmark_hotkey: "Ctrl+Shift+B".to_string(),
+            privacy_blacklist: vec!["KeePass.exe".to_string(), "bitwarden".to_string()],
             copy_screenshot_to_clipboard: false,
             mic_enabled: false,
             system_audio_enabled: true,

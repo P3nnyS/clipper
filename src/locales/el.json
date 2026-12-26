@@ -353,5 +353,21 @@
   "library.bulkFavorite": "Αγαπημένο",
   "library.bulkUnfavorite": "Αφαίρεση",
   "library.bulkAddTag": "Ετικέτα",
-  "library.bulkDelete": "Διαγραφή"
+  "library.bulkDelete": "Διαγραφή",
+  "capture.manualRecordingActive": "Εγγραφή",
+  "capture.startManualRec": "Έναρξη εγγραφής",
+  "capture.stopManualRec": "Διακοπή εγγραφής",
+  "capture.addBookmark": "Σελιδοδείκτης",
+  "capture.manualMarkersCount": "Χειροκίνητη εγγραφή · {count} δείκτες",
+  "capture.privacyPauseBadge": "Παύση απορρήτου",
+  "capture.privacyPausedApp": "Σε παύση όσο είναι ενεργό το {app}",
+  "settings.buffer120Note": "Το buffer 120 δευτ. χρησιμοποιεί περισσότερο χώρο (~200–450 MB).",
+  "settings.manualHotkey": "Πλήκτρο χειροκίνητης εγγραφής",
+  "settings.manualHotkeyDesc": "Προαιρετική συντόμευση για εγγραφή απευθείας στο clips/.",
+  "settings.bookmarkHotkey": "Πλήκτρο σελιδοδείκτη",
+  "settings.bookmarkHotkeyDesc": "Προαιρετική συντόμευση για δείκτες κατά τη χειροκίνητη εγγραφή.",
+  "settings.unassigned": "Χωρίς ανάθεση",
+  "settings.privacyTitle": "Λίστα απορρήτου",
+  "settings.privacyDesc": "Επειδή το ddagrab καταγράφει όλη την οθόνη, το buffer σταματά προσωρινά όσο είναι ενεργή εφαρμογή της λίστας.",
+  "settings.privacyAdd": "Προσθήκη"
 }

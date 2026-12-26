@@ -89,6 +89,20 @@ pub fn run() {
                                     let _ = screenshot::capture_screenshot(&handle).await;
                                 });
                             }
+                            Some(hotkey::HotkeyAction::ToggleManualRecord) => {
+                                tauri::async_runtime::spawn(async move {
+                                    let is_manual =
+                                        handle.state::<RecorderManager>().is_manual_recording();
+                                    if is_manual {
+                                        let _ = recorder::stop_manual_recording(&handle).await;
+                                    } else {
+                                        let _ = recorder::start_manual_recording(&handle).await;
+                                    }
+                                });
+                            }
+                            Some(hotkey::HotkeyAction::AddBookmark) => {
+                                let _ = recorder::add_manual_bookmark(&handle);
+                            }
                             None => {}
                         }
                     }
@@ -122,6 +136,8 @@ pub fn run() {
 
             let initial_hotkey = initial_settings.hotkey.clone();
             let initial_screenshot_hotkey = initial_settings.screenshot_hotkey.clone();
+            let initial_manual_hotkey = initial_settings.manual_record_hotkey.clone();
+            let initial_bookmark_hotkey = initial_settings.bookmark_hotkey.clone();
             let app_state = AppState::initialize(settings_file, initial_settings);
             app.manage(app_state);
 
@@ -138,6 +154,14 @@ pub fn run() {
             let shot_registered =
                 hotkey::apply_screenshot_hotkey(app.handle(), &initial_screenshot_hotkey).is_ok();
             app.state::<AppState>().set_screenshot_hotkey_registered(shot_registered);
+            let manual_registered =
+                hotkey::apply_manual_record_hotkey(app.handle(), &initial_manual_hotkey)
+                    .unwrap_or(false);
+            app.state::<AppState>().set_manual_record_hotkey_registered(manual_registered);
+            let bm_registered =
+                hotkey::apply_bookmark_hotkey(app.handle(), &initial_bookmark_hotkey)
+                    .unwrap_or(false);
+            app.state::<AppState>().set_bookmark_hotkey_registered(bm_registered);
 
             // Start silently in the system tray (WebView2 suspended + Efficiency Mode) when launched via autostart.
             let launched_minimized = std::env::args().any(|arg| arg == "--minimized");
@@ -148,6 +172,7 @@ pub fn run() {
             }
 
             monitor::spawn_monitor_watcher(app.handle().clone());
+            recorder::spawn_privacy_watcher(app.handle().clone());
             bootstrap_capture_engine(app.handle().clone());
             Ok(())
         })
@@ -168,6 +193,8 @@ pub fn run() {
             commands::get_app_snapshot,
             commands::set_recording_status,
             commands::toggle_recording_status,
+            commands::toggle_manual_recording,
+            commands::add_manual_bookmark,
             commands::update_settings,
             commands::list_monitors,
             commands::reprobe_encoders,

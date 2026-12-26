@@ -353,5 +353,21 @@
   "library.bulkFavorite": "Favoritar",
   "library.bulkUnfavorite": "Desfavoritar",
   "library.bulkAddTag": "Adicionar Tag",
-  "library.bulkDelete": "Excluir"
+  "library.bulkDelete": "Excluir",
+  "capture.manualRecordingActive": "Gravando",
+  "capture.startManualRec": "Iniciar gravação",
+  "capture.stopManualRec": "Parar gravação",
+  "capture.addBookmark": "Marcador",
+  "capture.manualMarkersCount": "Gravação manual · {count} marcadores",
+  "capture.privacyPauseBadge": "Pausa de Privacidade",
+  "capture.privacyPausedApp": "Pausado com {app} em foco",
+  "settings.buffer120Note": "O buffer de 120 s usa mais espaço em temp_buffer (~200–450 MB).",
+  "settings.manualHotkey": "Atalho de gravação manual",
+  "settings.manualHotkeyDesc": "Atalho opcional para iniciar/parar gravação manual em clips/.",
+  "settings.bookmarkHotkey": "Atalho de marcador",
+  "settings.bookmarkHotkeyDesc": "Atalho opcional para adicionar marcadores na gravação manual.",
+  "settings.unassigned": "Não definido",
+  "settings.privacyTitle": "Lista de privacidade",
+  "settings.privacyDesc": "Como ddagrab captura o monitor inteiro, o buffer pausa quando um app listado está em foco e retoma ao sair.",
+  "settings.privacyAdd": "Adicionar"
 }

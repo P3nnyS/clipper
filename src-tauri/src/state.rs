@@ -57,6 +57,13 @@ pub struct AppSnapshot {
     pub settings_file: String,
     pub hotkey_registered: bool,
     pub screenshot_hotkey_registered: bool,
+    pub manual_record_hotkey_registered: bool,
+    pub bookmark_hotkey_registered: bool,
+    pub privacy_paused: bool,
+    pub privacy_paused_app: Option<String>,
+    pub manual_recording: bool,
+    pub manual_recording_started_at_secs: Option<u64>,
+    pub manual_recording_markers_count: usize,
     pub is_saving_clip: bool,
     pub efficiency_mode_active: bool,
     pub clips_dir_exists: bool,
@@ -82,6 +89,10 @@ struct RecorderRuntimeState {
     ffmpeg_pid: Option<u32>,
     last_error: Option<String>,
     audio_availability: AudioAvailability,
+    privacy_paused_app: Option<String>,
+    manual_recording: bool,
+    manual_recording_started_at_secs: Option<u64>,
+    manual_recording_markers_count: usize,
 }
 
 impl Default for RecorderRuntimeState {
@@ -98,6 +109,10 @@ impl Default for RecorderRuntimeState {
             ffmpeg_pid: None,
             last_error: None,
             audio_availability: AudioAvailability::default(),
+            privacy_paused_app: None,
+            manual_recording: false,
+            manual_recording_started_at_secs: None,
+            manual_recording_markers_count: 0,
         }
     }
 }
@@ -117,6 +132,9 @@ pub struct AppState {
     tray_active: AtomicBool,
     hotkey_registered: AtomicBool,
     screenshot_hotkey_registered: AtomicBool,
+    manual_record_hotkey_registered: AtomicBool,
+    bookmark_hotkey_registered: AtomicBool,
+    privacy_paused: AtomicBool,
     efficiency_mode_active: AtomicBool,
     pub is_saving_clip: AtomicBool,
     started_at_unix_secs: u64,
@@ -144,6 +162,9 @@ impl AppState {
             tray_active: AtomicBool::new(false),
             hotkey_registered: AtomicBool::new(false),
             screenshot_hotkey_registered: AtomicBool::new(false),
+            manual_record_hotkey_registered: AtomicBool::new(false),
+            bookmark_hotkey_registered: AtomicBool::new(false),
+            privacy_paused: AtomicBool::new(false),
             efficiency_mode_active: AtomicBool::new(false),
             is_saving_clip: AtomicBool::new(false),
             started_at_unix_secs,
@@ -169,6 +190,46 @@ impl AppState {
     pub fn set_screenshot_hotkey_registered(&self, registered: bool) {
         self.screenshot_hotkey_registered
             .store(registered, Ordering::SeqCst);
+    }
+
+    pub fn set_manual_record_hotkey_registered(&self, registered: bool) {
+        self.manual_record_hotkey_registered
+            .store(registered, Ordering::SeqCst);
+    }
+
+    pub fn set_bookmark_hotkey_registered(&self, registered: bool) {
+        self.bookmark_hotkey_registered
+            .store(registered, Ordering::SeqCst);
+    }
+
+    pub fn is_privacy_paused(&self) -> bool {
+        self.privacy_paused.load(Ordering::SeqCst)
+    }
+
+    pub fn set_privacy_paused(&self, paused: bool, app_name: Option<String>) {
+        self.privacy_paused.store(paused, Ordering::SeqCst);
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.recorder.privacy_paused_app = app_name;
+        }
+    }
+
+    pub fn set_manual_recording_state(
+        &self,
+        active: bool,
+        started_at_secs: Option<u64>,
+        markers_count: usize,
+    ) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.recorder.manual_recording = active;
+            guard.recorder.manual_recording_started_at_secs = started_at_secs;
+            guard.recorder.manual_recording_markers_count = markers_count;
+        }
+    }
+
+    pub fn set_manual_recording_markers_count(&self, markers_count: usize) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.recorder.manual_recording_markers_count = markers_count;
+        }
     }
 
     pub fn set_efficiency_mode(&self, active: bool) {
@@ -328,6 +389,15 @@ impl AppState {
         if let Some(screenshot_hotkey) = patch.screenshot_hotkey {
             next.screenshot_hotkey = screenshot_hotkey;
         }
+        if let Some(manual_hotkey) = patch.manual_record_hotkey {
+            next.manual_record_hotkey = manual_hotkey;
+        }
+        if let Some(bm_hotkey) = patch.bookmark_hotkey {
+            next.bookmark_hotkey = bm_hotkey;
+        }
+        if let Some(blacklist) = patch.privacy_blacklist {
+            next.privacy_blacklist = blacklist;
+        }
         if let Some(copy_cb) = patch.copy_screenshot_to_clipboard {
             next.copy_screenshot_to_clipboard = copy_cb;
         }
@@ -426,6 +496,15 @@ impl AppState {
             settings_file: guard.settings_file.to_string_lossy().into_owned(),
             hotkey_registered: self.hotkey_registered.load(Ordering::SeqCst),
             screenshot_hotkey_registered: self.screenshot_hotkey_registered.load(Ordering::SeqCst),
+            manual_record_hotkey_registered: self
+                .manual_record_hotkey_registered
+                .load(Ordering::SeqCst),
+            bookmark_hotkey_registered: self.bookmark_hotkey_registered.load(Ordering::SeqCst),
+            privacy_paused: self.privacy_paused.load(Ordering::SeqCst),
+            privacy_paused_app: guard.recorder.privacy_paused_app.clone(),
+            manual_recording: guard.recorder.manual_recording,
+            manual_recording_started_at_secs: guard.recorder.manual_recording_started_at_secs,
+            manual_recording_markers_count: guard.recorder.manual_recording_markers_count,
             is_saving_clip: self.is_saving_clip.load(Ordering::SeqCst),
             efficiency_mode_active: self.efficiency_mode_active.load(Ordering::SeqCst),
             clips_dir_exists,

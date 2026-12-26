@@ -353,5 +353,21 @@
   "library.bulkFavorite": "Favori",
   "library.bulkUnfavorite": "Retirer fav.",
   "library.bulkAddTag": "Tagger",
-  "library.bulkDelete": "Supprimer"
+  "library.bulkDelete": "Supprimer",
+  "capture.manualRecordingActive": "Enregistrement",
+  "capture.startManualRec": "Démarrer",
+  "capture.stopManualRec": "Arrêter",
+  "capture.addBookmark": "Marqueur",
+  "capture.manualMarkersCount": "Enregistrement manuel · {count} repères",
+  "capture.privacyPauseBadge": "Pause confidentialité",
+  "capture.privacyPausedApp": "En pause tant que {app} est actif",
+  "settings.buffer120Note": "Le tampon 120 s utilise plus d'espace disque (~200–450 Mo).",
+  "settings.manualHotkey": "Raccourci d'enregistrement manuel",
+  "settings.manualHotkeyDesc": "Raccourci optionnel pour démarrer/arrêter un enregistrement direct dans clips/.",
+  "settings.bookmarkHotkey": "Raccourci marqueur",
+  "settings.bookmarkHotkeyDesc": "Raccourci optionnel pour placer un repère pendant l'enregistrement manuel.",
+  "settings.unassigned": "Non assigné",
+  "settings.privacyTitle": "Liste noire confidentialité",
+  "settings.privacyDesc": "ddagrab capturant tout l'écran, le tampon se met en pause lorsqu'une app listée est au premier plan et reprend ensuite.",
+  "settings.privacyAdd": "Ajouter"
 }

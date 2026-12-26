@@ -353,5 +353,21 @@
   "library.bulkFavorite": "Yêu thích",
   "library.bulkUnfavorite": "Bỏ yêu thích",
   "library.bulkAddTag": "Thêm thẻ",
-  "library.bulkDelete": "Xóa mục chọn"
+  "library.bulkDelete": "Xóa mục chọn",
+  "capture.manualRecordingActive": "Đang quay",
+  "capture.startManualRec": "Bắt đầu quay",
+  "capture.stopManualRec": "Dừng quay",
+  "capture.addBookmark": "Đánh dấu",
+  "capture.manualMarkersCount": "Quay thủ công · {count} dấu",
+  "capture.privacyPauseBadge": "Tạm dừng riêng tư",
+  "capture.privacyPausedApp": "Đã tạm dừng khi mở {app}",
+  "settings.buffer120Note": "Bộ đệm 120 giây tốn nhiều dung lượng đĩa hơn (~200–450 MB).",
+  "settings.manualHotkey": "Phím tắt quay thủ công",
+  "settings.manualHotkeyDesc": "Phím tắt tùy chọn để bắt đầu/dừng quay trực tiếp vào clips/.",
+  "settings.bookmarkHotkey": "Phím tắt đánh dấu",
+  "settings.bookmarkHotkeyDesc": "Phím tắt tùy chọn để thêm mốc thời gian khi quay thủ công.",
+  "settings.unassigned": "Chưa gán",
+  "settings.privacyTitle": "Danh sách riêng tư",
+  "settings.privacyDesc": "Do ddagrab quay toàn màn hình, bộ đệm sẽ tự tạm dừng khi ứng dụng trong danh sách đang hoạt động.",
+  "settings.privacyAdd": "Thêm"
 }

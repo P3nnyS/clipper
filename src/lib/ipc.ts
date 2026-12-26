@@ -48,6 +48,9 @@ const BROWSER_PREVIEW_SNAPSHOT: AppSnapshot = {
     fps: 30,
     hotkey: "Ctrl+Shift+F10",
     screenshotHotkey: "Ctrl+Shift+F11",
+    manualRecordHotkey: "",
+    bookmarkHotkey: "",
+    privacyBlacklist: [],
     copyScreenshotToClipboard: true,
     micEnabled: true,
     systemAudioEnabled: true,
@@ -72,6 +75,13 @@ const BROWSER_PREVIEW_SNAPSHOT: AppSnapshot = {
   settingsFile: "AppData\\Roaming\\com.clipper.desktop\\settings.json",
   hotkeyRegistered: false,
   screenshotHotkeyRegistered: false,
+  manualRecordHotkeyRegistered: false,
+  bookmarkHotkeyRegistered: false,
+  privacyPaused: false,
+  privacyPausedApp: null,
+  manualRecording: false,
+  manualRecordingStartedAtSecs: null,
+  manualRecordingMarkersCount: 0,
   isSavingClip: false,
   efficiencyModeActive: false,
   clipsDirExists: false,
@@ -144,6 +154,20 @@ export async function toggleRecordingStatus(): Promise<AppSnapshot> {
     return previewState;
   }
   return invoke<AppSnapshot>("toggle_recording_status");
+}
+
+export async function toggleManualRecording(): Promise<AppSnapshot> {
+  if (!isTauriRuntime()) {
+    return previewState;
+  }
+  return invoke<AppSnapshot>("toggle_manual_recording");
+}
+
+export async function addManualBookmark(): Promise<number> {
+  if (!isTauriRuntime()) {
+    return 0;
+  }
+  return invoke<number>("add_manual_bookmark");
 }
 
 export async function updateSettings(patch: SettingsPatch): Promise<AppSnapshot> {

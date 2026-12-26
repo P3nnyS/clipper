@@ -353,5 +353,21 @@
   "library.bulkFavorite": "Favorit",
   "library.bulkUnfavorite": "Elimină fav.",
   "library.bulkAddTag": "Etichetează",
-  "library.bulkDelete": "Șterge"
+  "library.bulkDelete": "Șterge",
+  "capture.manualRecordingActive": "Înregistrare",
+  "capture.startManualRec": "Începe înregistrarea",
+  "capture.stopManualRec": "Oprește înregistrarea",
+  "capture.addBookmark": "Marcaj",
+  "capture.manualMarkersCount": "Înregistrare manuală · {count} marcaje",
+  "capture.privacyPauseBadge": "Pauză confidențialitate",
+  "capture.privacyPausedApp": "Pauză cât timp {app} este activ",
+  "settings.buffer120Note": "Buffer-ul de 120 s ocupă mai mult spațiu (~200–450 MB).",
+  "settings.manualHotkey": "Scurtătură înregistrare manuală",
+  "settings.manualHotkeyDesc": "Scurtătură opțională pentru pornirea/oprirea înregistrării în clips/.",
+  "settings.bookmarkHotkey": "Scurtătură marcaj",
+  "settings.bookmarkHotkeyDesc": "Scurtătură opțională pentru marcaje în timpul înregistrării.",
+  "settings.unassigned": "Neatribuit",
+  "settings.privacyTitle": "Listă confidențialitate",
+  "settings.privacyDesc": "Deoarece ddagrab capturează întregul monitor, buffer-ul se oprește când o aplicație din listă este activă.",
+  "settings.privacyAdd": "Adaugă"
 }

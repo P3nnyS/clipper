@@ -353,5 +353,21 @@
   "library.bulkFavorite": "Favoritkan",
   "library.bulkUnfavorite": "Hapus Fav.",
   "library.bulkAddTag": "Tambah Tag",
-  "library.bulkDelete": "Hapus Terpilih"
+  "library.bulkDelete": "Hapus Terpilih",
+  "capture.manualRecordingActive": "Merekam",
+  "capture.startManualRec": "Mulai Rekam",
+  "capture.stopManualRec": "Hentikan Rekam",
+  "capture.addBookmark": "Markah",
+  "capture.manualMarkersCount": "Rekam manual · {count} markah",
+  "capture.privacyPauseBadge": "Jeda Privasi",
+  "capture.privacyPausedApp": "Dijeda saat {app} aktif",
+  "settings.buffer120Note": "Buffer 120 dtk memakai ruang disk lebih besar (~200–450 MB).",
+  "settings.manualHotkey": "Hotkey Rekam Manual",
+  "settings.manualHotkeyDesc": "Pintasan opsional untuk mulai/henti rekam manual ke clips/.",
+  "settings.bookmarkHotkey": "Hotkey Markah",
+  "settings.bookmarkHotkeyDesc": "Pintasan opsional untuk menandai momen saat rekam manual.",
+  "settings.unassigned": "Belum diatur",
+  "settings.privacyTitle": "Daftar Hitam Privasi",
+  "settings.privacyDesc": "Karena ddagrab merekam seluruh layar, buffer otomatis dijeda saat aplikasi di daftar sedang aktif.",
+  "settings.privacyAdd": "Tambah"
 }

@@ -353,5 +353,21 @@
   "library.bulkFavorite": "Favorile",
   "library.bulkUnfavorite": "Favoriden çıkar",
   "library.bulkAddTag": "Etiket Ekle",
-  "library.bulkDelete": "Seçilenleri Sil"
+  "library.bulkDelete": "Seçilenleri Sil",
+  "capture.manualRecordingActive": "Kayıtta",
+  "capture.startManualRec": "Kaydı Başlat",
+  "capture.stopManualRec": "Kaydı Durdur",
+  "capture.addBookmark": "Yer İmi",
+  "capture.manualMarkersCount": "Manuel kayıt · {count} yer imi",
+  "capture.privacyPauseBadge": "Gizlilik Duraklatması",
+  "capture.privacyPausedApp": "{app} odaktayken duraklatıldı",
+  "settings.buffer120Note": "120 sn tampon daha fazla disk/temp_buffer alanı kullanır (çözünürlük ve kaliteye göre yaklaşık ~200–450 MB).",
+  "settings.manualHotkey": "Manuel Kayıt Kısayolu",
+  "settings.manualHotkeyDesc": "Doğrudan clips/ klasörüne tam kayıt başlat/durdur kısayolu (aktifken döngüsel tampon durur).",
+  "settings.bookmarkHotkey": "Yer İmi Kısayolu",
+  "settings.bookmarkHotkeyDesc": "Manuel kayıt sırasında editör zaman çizelgesine işaret bırakma kısayolu.",
+  "settings.unassigned": "Atanmadı",
+  "settings.privacyTitle": "Gizlilik Kara Listesi",
+  "settings.privacyDesc": "ddagrab tüm monitörü yakaladığı için listedeki bir uygulama odaktayken tampon kaydı otomatik duraklar, odak ayrılınca devam eder.",
+  "settings.privacyAdd": "Ekle"
 }

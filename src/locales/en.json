@@ -353,5 +353,21 @@
   "library.bulkFavorite": "Favorite",
   "library.bulkUnfavorite": "Unfavorite",
   "library.bulkAddTag": "Add Tag",
-  "library.bulkDelete": "Delete Selected"
+  "library.bulkDelete": "Delete Selected",
+  "capture.manualRecordingActive": "Recording",
+  "capture.startManualRec": "Start Recording",
+  "capture.stopManualRec": "Stop Recording",
+  "capture.addBookmark": "Bookmark",
+  "capture.manualMarkersCount": "Manual recording · {count} bookmarks",
+  "capture.privacyPauseBadge": "Privacy Pause",
+  "capture.privacyPausedApp": "Paused while {app} is focused",
+  "settings.buffer120Note": "120 s buffer uses more disk/temp_buffer space (roughly ~200–450 MB depending on resolution and quality).",
+  "settings.manualHotkey": "Manual Recording Hotkey",
+  "settings.manualHotkeyDesc": "Optional shortcut to start or stop a full manual recording directly into clips/ (stops ring buffer while active).",
+  "settings.bookmarkHotkey": "Bookmark Hotkey",
+  "settings.bookmarkHotkeyDesc": "Optional shortcut to drop timeline marker ticks during a manual recording.",
+  "settings.unassigned": "Unassigned",
+  "settings.privacyTitle": "Privacy Blacklist",
+  "settings.privacyDesc": "Because ddagrab captures the entire monitor, buffer recording automatically pauses while any listed process is foreground-focused and resumes when focus leaves.",
+  "settings.privacyAdd": "Add"
 }

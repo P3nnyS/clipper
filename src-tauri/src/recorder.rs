@@ -155,8 +155,18 @@ impl RunningSession {
     }
 }
 
+struct ManualRecordingSession {
+    session: RunningSession,
+    part_path: PathBuf,
+    final_path: PathBuf,
+    started_instant: Instant,
+    resume_buffer_after: bool,
+    markers: Vec<f64>,
+}
+
 pub struct RecorderManager {
     session: Mutex<Option<RunningSession>>,
+    manual_session: Mutex<Option<ManualRecordingSession>>,
     temp_buffer_dir: PathBuf,
     op_lock: tokio::sync::Mutex<()>,
 }
@@ -165,6 +175,7 @@ impl RecorderManager {
     pub fn new(temp_buffer_dir: PathBuf) -> Self {
         Self {
             session: Mutex::new(None),
+            manual_session: Mutex::new(None),
             temp_buffer_dir,
             op_lock: tokio::sync::Mutex::new(()),
         }
@@ -181,7 +192,25 @@ impl RecorderManager {
             .unwrap_or(false)
     }
 
+    pub fn is_manual_recording(&self) -> bool {
+        self.manual_session
+            .lock()
+            .map(|guard| guard.is_some())
+            .unwrap_or(false)
+    }
+
     pub fn shutdown_blocking(&self, cleanup_buffer_dir: bool) {
+        let maybe_manual = self
+            .manual_session
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.take());
+        if let Some(manual) = maybe_manual {
+            manual.session.terminate_gracefully();
+            if manual.part_path.is_file() {
+                let _ = std::fs::rename(&manual.part_path, &manual.final_path);
+            }
+        }
         let maybe_session = self.session.lock().ok().and_then(|mut guard| guard.take());
         if let Some(session) = maybe_session {
             session.terminate_gracefully();
@@ -190,6 +219,86 @@ impl RecorderManager {
             clear_buffer_dir_sync(&self.temp_buffer_dir, true);
         }
     }
+}
+
+/// Case-insensitive executable matcher supporting optional `.exe` suffix on either side.
+pub fn is_process_blacklisted(exe_name: &str, blacklist: &[String]) -> bool {
+    let target_lower = exe_name.trim().to_ascii_lowercase();
+    let target_norm = target_lower.strip_suffix(".exe").unwrap_or(&target_lower);
+    if target_norm.is_empty() {
+        return false;
+    }
+    blacklist.iter().any(|entry| {
+        let e_lower = entry.trim().to_ascii_lowercase();
+        let e_norm = e_lower.strip_suffix(".exe").unwrap_or(&e_lower);
+        !e_norm.is_empty() && e_norm == target_norm
+    })
+}
+
+#[cfg(windows)]
+pub fn foreground_exe_name() -> Option<String> {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+    use windows::core::PWSTR;
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId,
+    };
+
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.0.is_null() {
+            return None;
+        }
+        let mut class_buf = [0u16; 64];
+        let class_len = GetClassNameW(hwnd, &mut class_buf);
+        if class_len > 0 {
+            let class_name = OsString::from_wide(&class_buf[..class_len as usize])
+                .to_string_lossy()
+                .into_owned();
+            if matches!(
+                class_name.as_str(),
+                "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+            ) {
+                return None;
+            }
+        }
+        let mut pid: u32 = 0;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == 0 {
+            return None;
+        }
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut path_buf = vec![0u16; 512];
+        let mut path_len = path_buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(
+            handle,
+            PROCESS_NAME_FORMAT(0),
+            PWSTR(path_buf.as_mut_ptr()),
+            &mut path_len,
+        )
+        .is_ok();
+        let _ = CloseHandle(handle);
+        if !ok || path_len == 0 {
+            return None;
+        }
+        let full_path = OsString::from_wide(&path_buf[..path_len as usize])
+            .to_string_lossy()
+            .into_owned();
+        Path::new(&full_path)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(str::to_string)
+    }
+}
+
+#[cfg(not(windows))]
+pub fn foreground_exe_name() -> Option<String> {
+    None
 }
 
 /// Number of completed segments needed to cover `clip_duration_secs`.
@@ -402,7 +511,7 @@ fn build_audio_filter_and_map(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn build_ffmpeg_args(
+fn build_ffmpeg_args_impl(
     backend: CaptureBackend,
     output_idx: u32,
     monitor_resolution: Option<(u32, u32)>,
@@ -412,6 +521,7 @@ fn build_ffmpeg_args(
     audio_volume_pcts: &[u32],
     output_pattern: &Path,
     segment_start_number: u64,
+    manual_mp4_path: Option<&Path>,
 ) -> Vec<String> {
     let fps = settings.fps.clamp(15, 60);
     let mut args = vec![
@@ -532,25 +642,35 @@ fn build_ffmpeg_args(
         args.push("-an".to_string());
     }
 
-    args.extend([
-        "-f".to_string(),
-        "segment".to_string(),
-        "-segment_time".to_string(),
-        SEGMENT_DURATION_SECS.to_string(),
-        "-segment_format".to_string(),
-        "mpegts".to_string(),
-        "-segment_start_number".to_string(),
-        segment_start_number.to_string(),
-        "-reset_timestamps".to_string(),
-        "1".to_string(),
-        output_pattern.to_string_lossy().into_owned(),
-    ]);
+    if let Some(manual_path) = manual_mp4_path {
+        args.extend([
+            "-f".to_string(),
+            "mp4".to_string(),
+            "-movflags".to_string(),
+            "+faststart".to_string(),
+            manual_path.to_string_lossy().into_owned(),
+        ]);
+    } else {
+        args.extend([
+            "-f".to_string(),
+            "segment".to_string(),
+            "-segment_time".to_string(),
+            SEGMENT_DURATION_SECS.to_string(),
+            "-segment_format".to_string(),
+            "mpegts".to_string(),
+            "-segment_start_number".to_string(),
+            segment_start_number.to_string(),
+            "-reset_timestamps".to_string(),
+            "1".to_string(),
+            output_pattern.to_string_lossy().into_owned(),
+        ]);
+    }
 
     args
 }
 
 #[allow(clippy::too_many_arguments)]
-fn spawn_session(
+fn spawn_session_target(
     ffmpeg_path: &Path,
     backend: CaptureBackend,
     output_idx: u32,
@@ -559,10 +679,15 @@ fn spawn_session(
     settings: &AppSettings,
     temp_buffer_dir: &Path,
     clear_existing: bool,
+    manual_mp4_path: Option<&Path>,
 ) -> Result<RunningSession, String> {
-    std::fs::create_dir_all(temp_buffer_dir)
-        .map_err(|err| format_buffer_error(&err))?;
-    let segment_start_number = if clear_existing {
+    if manual_mp4_path.is_none() {
+        std::fs::create_dir_all(temp_buffer_dir)
+            .map_err(|err| format_buffer_error(&err))?;
+    }
+    let segment_start_number = if manual_mp4_path.is_some() {
+        0
+    } else if clear_existing {
         clear_buffer_dir_sync(temp_buffer_dir, false);
         0
     } else {
@@ -591,7 +716,7 @@ fn spawn_session(
     }
 
     let output_pattern = temp_buffer_dir.join("seg_%06d.ts");
-    let args = build_ffmpeg_args(
+    let args = build_ffmpeg_args_impl(
         backend,
         output_idx,
         monitor_resolution,
@@ -601,6 +726,7 @@ fn spawn_session(
         &audio_volume_pcts,
         &output_pattern,
         segment_start_number,
+        manual_mp4_path,
     );
 
     let mut cmd = Command::new(ffmpeg_path);
@@ -820,7 +946,7 @@ async fn start_recording_internal(
         let mut last_err = String::from("Failed to start capture.");
 
         for backend in backends {
-            match spawn_session(
+            match spawn_session_target(
                 &ffmpeg_path,
                 backend,
                 target_output_idx,
@@ -829,6 +955,7 @@ async fn start_recording_internal(
                 &settings,
                 &buffer_dir,
                 !preserve_buffer,
+                None,
             ) {
                 Ok(mut session) => {
                     thread::sleep(STARTUP_HEALTH_CHECK);
@@ -1013,6 +1140,339 @@ pub async fn restart_for_monitor(
     start_recording_internal(app, Some(target_output_idx), notice, true).await
 }
 
+pub async fn start_manual_recording(app: &AppHandle) -> Result<(), String> {
+    let recorder = app.state::<RecorderManager>();
+    if recorder.is_manual_recording() {
+        return Ok(());
+    }
+    let state = app.state::<AppState>();
+    let resume_buffer_after = recorder.is_running();
+    if resume_buffer_after {
+        pause_recording(app, false).await;
+    }
+
+    let _op_guard = recorder.op_lock.lock().await;
+    if recorder.is_manual_recording() {
+        return Ok(());
+    }
+    let (ffmpeg_path, encoder_kind, settings) = state.capture_launch_params()?;
+    let clips_root = PathBuf::from(&settings.clips_dir);
+    let clips_target = crate::library::clips_subdir(&clips_root);
+    std::fs::create_dir_all(&clips_target)
+        .map_err(|err| format!("Failed to create clips folder: {err}"))?;
+    let app_prefix = crate::clipper::foreground_app_prefix();
+    let final_path = crate::clipper::generate_unique_clip_path(&clips_target, &app_prefix);
+    let part_path = final_path.with_extension("part.mp4");
+    let buffer_dir = recorder.temp_buffer_dir().to_path_buf();
+
+    let mode = settings.monitor_mode.clone();
+    let lang = settings.language.clone();
+    let (target_output_idx, monitor_resolution) = tokio::task::spawn_blocking(move || {
+        let monitors = monitor::list_monitors();
+        let fg_idx = if matches!(mode, monitor::MonitorMode::AutoFocus) {
+            monitor::foreground_monitor_output_idx(&monitors)
+        } else {
+            None
+        };
+        let (idx, _) = monitor::resolve_target_output_idx_localized(&mode, &monitors, fg_idx, &lang);
+        let dims = monitors
+            .iter()
+            .find(|m| m.output_idx == idx)
+            .map(|m| (m.width, m.height));
+        (idx, dims)
+    })
+    .await
+    .unwrap_or((0, None));
+
+    let part_clone = part_path.clone();
+    let start_result = tokio::task::spawn_blocking(move || -> Result<RunningSession, String> {
+        let backends = [CaptureBackend::Ddagrab, CaptureBackend::Gdigrab];
+        let mut last_err = String::from("Failed to start manual recording.");
+        for backend in backends {
+            match spawn_session_target(
+                &ffmpeg_path,
+                backend,
+                target_output_idx,
+                monitor_resolution,
+                encoder_kind,
+                &settings,
+                &buffer_dir,
+                false,
+                Some(&part_clone),
+            ) {
+                Ok(mut session) => {
+                    thread::sleep(STARTUP_HEALTH_CHECK);
+                    match session.child.try_wait() {
+                        Ok(None) => return Ok(session),
+                        Ok(Some(status)) => {
+                            let detail = session.format_stderr_tail().unwrap_or_default();
+                            session.terminate_gracefully();
+                            let _ = std::fs::remove_file(&part_clone);
+                            last_err = if detail.is_empty() {
+                                format!("{} exit code: {status}", backend.display_label())
+                            } else {
+                                format!("{}: {detail}", backend.display_label())
+                            };
+                        }
+                        Err(err) => {
+                            session.terminate_gracefully();
+                            let _ = std::fs::remove_file(&part_clone);
+                            last_err = format!("{} status check error: {err}", backend.display_label());
+                        }
+                    }
+                }
+                Err(err) => {
+                    last_err = format!("{}: {err}", backend.display_label());
+                }
+            }
+        }
+        Err(last_err)
+    })
+    .await
+    .map_err(|err| format!("Manual recording task error: {err}"))?;
+
+    match start_result {
+        Ok(session) => {
+            let started_unix = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            if let Ok(mut guard) = recorder.manual_session.lock() {
+                *guard = Some(ManualRecordingSession {
+                    session,
+                    part_path,
+                    final_path,
+                    started_instant: Instant::now(),
+                    resume_buffer_after,
+                    markers: Vec::new(),
+                });
+            }
+            state.set_manual_recording_state(true, Some(started_unix), 0);
+            if let Ok((st, s)) = state.set_recording_status(RecordingStatus::Active) {
+                tray::sync_tray(app, st, s.show_tray_status_badge);
+            }
+            if let Ok(snapshot) = state.snapshot(app) {
+                let _ = app.emit(APP_STATE_CHANGED_EVENT, snapshot);
+            }
+            Ok(())
+        }
+        Err(err) => {
+            let _ = std::fs::remove_file(&part_path);
+            if resume_buffer_after && !state.is_privacy_paused() {
+                drop(_op_guard);
+                let _ = start_recording(app).await;
+            }
+            Err(err)
+        }
+    }
+}
+
+pub async fn stop_manual_recording(app: &AppHandle) -> Result<Option<crate::clipper::ClipSavePayload>, String> {
+    let maybe_manual = {
+        let recorder = app.state::<RecorderManager>();
+        let _op_guard = recorder.op_lock.lock().await;
+        recorder.manual_session.lock().ok().and_then(|mut g| g.take())
+    };
+    let Some(manual) = maybe_manual else {
+        return Ok(None);
+    };
+
+    let state = app.state::<AppState>();
+    let resume_buffer_after = manual.resume_buffer_after;
+    let markers = manual.markers;
+    let part_path = manual.part_path;
+    let final_path = manual.final_path;
+    let elapsed_ms = manual.started_instant.elapsed().as_millis() as u64;
+    let settings = state.current_settings();
+    let clips_dir = PathBuf::from(&settings.clips_dir);
+    let ffmpeg_path = state.ffmpeg_binary_path();
+
+    let finalized = tokio::task::spawn_blocking(move || -> Result<Option<crate::library::ClipItem>, String> {
+        manual.session.terminate_gracefully();
+        if !part_path.is_file() || std::fs::metadata(&part_path).map(|m| m.len() == 0).unwrap_or(true) {
+            let _ = std::fs::remove_file(&part_path);
+            return Ok(None);
+        }
+        std::fs::rename(&part_path, &final_path).map_err(|err| {
+            let _ = std::fs::remove_file(&part_path);
+            format!("Failed to finalize manual recording: {err}")
+        })?;
+        let Some(ff) = ffmpeg_path else {
+            return Ok(None);
+        };
+        let item = crate::library::build_clip_item_fast(&ff, &clips_dir, &final_path)?;
+        Ok(Some(item))
+    })
+    .await
+    .map_err(|err| format!("Failed to finalize manual recording: {err}"))??;
+
+    state.set_manual_recording_state(false, None, 0);
+    if let Ok((st, s)) = state.set_recording_status(RecordingStatus::Paused) {
+        tray::sync_tray(app, st, s.show_tray_status_badge);
+    }
+
+    let mut payload_opt = None;
+    if let Some(clip_item) = finalized {
+        if !markers.is_empty() {
+            if let Some(meta) = app.try_state::<crate::library_meta::LibraryMetaManager>() {
+                let _ = meta.add_markers(&clip_item.id, markers);
+                let _ = app.emit(crate::library_meta::LIBRARY_META_CHANGED_EVENT, ());
+            }
+        }
+        let payload = crate::clipper::build_clip_saved_payload(clip_item.clone(), 0, elapsed_ms, 0);
+        let _ = app.emit(crate::clipper::CLIP_SAVED_EVENT, &payload);
+        let _ = app.emit(crate::library::CLIPS_CHANGED_EVENT, ());
+        payload_opt = Some(payload);
+
+        if let Some(ff) = state.ffmpeg_binary_path() {
+            let app_bg = app.clone();
+            let clips_root = PathBuf::from(&settings.clips_dir);
+            let out_path = PathBuf::from(&clip_item.path);
+            let thumb_id = clip_item.id.clone();
+            let thumb_dur = clip_item.duration_secs;
+            tauri::async_runtime::spawn(async move {
+                if let Ok(Some(thumb)) = tokio::task::spawn_blocking(move || {
+                    crate::library::ensure_thumbnail(&ff, &clips_root, &out_path, thumb_dur, true)
+                })
+                .await
+                {
+                    let _ = app_bg.emit(
+                        crate::library::CLIP_THUMBNAIL_READY_EVENT,
+                        crate::library::ClipThumbnailReadyPayload {
+                            id: thumb_id,
+                            path: clip_item.path,
+                            thumbnail_path: thumb.to_string_lossy().into_owned(),
+                        },
+                    );
+                }
+            });
+        }
+    }
+
+    if let Ok(snapshot) = state.snapshot(app) {
+        let _ = app.emit(APP_STATE_CHANGED_EVENT, snapshot);
+    }
+
+    if resume_buffer_after && !state.is_quitting() && !state.is_privacy_paused() {
+        let _ = start_recording(app).await;
+    }
+
+    Ok(payload_opt)
+}
+
+pub fn add_manual_bookmark(app: &AppHandle) -> Result<f64, String> {
+    let recorder = app.state::<RecorderManager>();
+    let (secs, count) = {
+        let mut guard = recorder
+            .manual_session
+            .lock()
+            .map_err(|_| "Failed to lock manual recording session.".to_string())?;
+        let Some(manual) = guard.as_mut() else {
+            return Err("No active manual recording.".to_string());
+        };
+        let elapsed = (manual.started_instant.elapsed().as_secs_f64() * 100.0).round() / 100.0;
+        let is_dup = manual.markers.last().is_some_and(|&prev| (elapsed - prev).abs() < 0.2);
+        if !is_dup {
+            manual.markers.push(elapsed);
+        }
+        (elapsed, manual.markers.len())
+    };
+    let state = app.state::<AppState>();
+    state.set_manual_recording_markers_count(count);
+    if let Ok(snapshot) = state.snapshot(app) {
+        let _ = app.emit(APP_STATE_CHANGED_EVENT, snapshot);
+    }
+    Ok(secs)
+}
+
+/// Lightweight privacy watcher: pauses ring buffer whenever a blacklisted process
+/// is foreground-focused and resumes automatically when focus leaves.
+pub fn spawn_privacy_watcher(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let mut resume_on_leave = false;
+        loop {
+            tokio::time::sleep(Duration::from_millis(750)).await;
+            let state = app.state::<AppState>();
+            if state.is_quitting() {
+                break;
+            }
+            let recorder = app.state::<RecorderManager>();
+            if recorder.is_manual_recording() {
+                continue;
+            }
+            let settings = state.current_settings();
+            if settings.privacy_blacklist.is_empty() {
+                if state.is_privacy_paused() {
+                    state.set_privacy_paused(false, None);
+                    if resume_on_leave {
+                        resume_on_leave = false;
+                        let _ = start_recording(&app).await;
+                    } else if let Ok(snapshot) = state.snapshot(&app) {
+                        let _ = app.emit(APP_STATE_CHANGED_EVENT, snapshot);
+                    }
+                }
+                continue;
+            }
+
+            let fg = tokio::task::spawn_blocking(foreground_exe_name)
+                .await
+                .ok()
+                .flatten();
+            let matched = fg
+                .as_deref()
+                .filter(|exe| is_process_blacklisted(exe, &settings.privacy_blacklist));
+
+            if let Some(exe) = matched {
+                if !state.is_privacy_paused() {
+                    resume_on_leave = recorder.is_running();
+                    state.set_privacy_paused(true, Some(exe.to_string()));
+                    if resume_on_leave {
+                        pause_recording(&app, false).await;
+                    } else if let Ok(snapshot) = state.snapshot(&app) {
+                        let _ = app.emit(APP_STATE_CHANGED_EVENT, snapshot);
+                    }
+                }
+            } else if state.is_privacy_paused() {
+                let should_resume = resume_on_leave;
+                resume_on_leave = false;
+                state.set_privacy_paused(false, None);
+                if should_resume && !state.is_quitting() {
+                    let _ = start_recording(&app).await;
+                } else if let Ok(snapshot) = state.snapshot(&app) {
+                    let _ = app.emit(APP_STATE_CHANGED_EVENT, snapshot);
+                }
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+fn build_ffmpeg_args(
+    backend: CaptureBackend,
+    output_idx: u32,
+    monitor_resolution: Option<(u32, u32)>,
+    encoder_kind: EncoderKind,
+    settings: &AppSettings,
+    audio_bridges: &[AudioBridge],
+    audio_volume_pcts: &[u32],
+    output_pattern: &Path,
+    segment_start_number: u64,
+) -> Vec<String> {
+    build_ffmpeg_args_impl(
+        backend,
+        output_idx,
+        monitor_resolution,
+        encoder_kind,
+        settings,
+        audio_bridges,
+        audio_volume_pcts,
+        output_pattern,
+        segment_start_number,
+        None,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1116,6 +1576,20 @@ mod tests {
         let (chains_gain, _) = build_audio_filter_and_map(&[80, 140], true);
         assert!(chains_gain[0].contains("[1:a]volume=0.80,asplit=2[sys_m][sys_t]"));
         assert!(chains_gain[1].contains("[2:a]volume=1.40,asplit=2[mic_m][mic_t]"));
+    }
+
+    #[test]
+    fn matches_privacy_blacklist_case_insensitively_with_optional_exe_suffix() {
+        let list = vec![
+            "keepass.exe".to_string(),
+            "Bitwarden".to_string(),
+            "   ".to_string(),
+        ];
+        assert!(is_process_blacklisted("KeePass.exe", &list));
+        assert!(is_process_blacklisted("keepass", &list));
+        assert!(is_process_blacklisted("BITWARDEN.EXE", &list));
+        assert!(!is_process_blacklisted("valorant.exe", &list));
+        assert!(!is_process_blacklisted("", &list));
     }
 
     #[test]

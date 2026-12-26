@@ -353,5 +353,21 @@
   "library.bulkFavorite": "收藏",
   "library.bulkUnfavorite": "取消收藏",
   "library.bulkAddTag": "添加标签",
-  "library.bulkDelete": "删除所选"
+  "library.bulkDelete": "删除所选",
+  "capture.manualRecordingActive": "录制中",
+  "capture.startManualRec": "开始录制",
+  "capture.stopManualRec": "停止录制",
+  "capture.addBookmark": "书签",
+  "capture.manualMarkersCount": "手动录制 · {count} 个书签",
+  "capture.privacyPauseBadge": "隐私暂停",
+  "capture.privacyPausedApp": "{app} 在前台时已暂停",
+  "settings.buffer120Note": "120 秒缓冲会占用更多磁盘空间（约 200–450 MB）。",
+  "settings.manualHotkey": "手动录制快捷键",
+  "settings.manualHotkeyDesc": "可选快捷键，用于直接开始/停止录制到 clips/。",
+  "settings.bookmarkHotkey": "书签快捷键",
+  "settings.bookmarkHotkeyDesc": "可选快捷键，在手动录制时添加时间轴标记。",
+  "settings.unassigned": "未设置",
+  "settings.privacyTitle": "隐私黑名单",
+  "settings.privacyDesc": "由于 ddagrab 捕获整个屏幕，当列表中应用位于前台时会自动暂停缓冲录制，切回后自动恢复。",
+  "settings.privacyAdd": "添加"
 }

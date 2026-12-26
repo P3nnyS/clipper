@@ -353,5 +353,21 @@
   "library.bulkFavorite": "В избранное",
   "library.bulkUnfavorite": "Убрать из избр.",
   "library.bulkAddTag": "Добавить тег",
-  "library.bulkDelete": "Удалить"
+  "library.bulkDelete": "Удалить",
+  "capture.manualRecordingActive": "Запись",
+  "capture.startManualRec": "Начать запись",
+  "capture.stopManualRec": "Остановить запись",
+  "capture.addBookmark": "Закладка",
+  "capture.manualMarkersCount": "Ручная запись · {count} меток",
+  "capture.privacyPauseBadge": "Пауза приватности",
+  "capture.privacyPausedApp": "Пауза пока активно {app}",
+  "settings.buffer120Note": "Буфер 120 с занимает больше места (~200–450 МБ).",
+  "settings.manualHotkey": "Клавиша ручной записи",
+  "settings.manualHotkeyDesc": "Необязательное сочетание для записи напрямую в clips/.",
+  "settings.bookmarkHotkey": "Клавиша закладки",
+  "settings.bookmarkHotkeyDesc": "Необязательное сочетание для меток во время записи.",
+  "settings.unassigned": "Не задано",
+  "settings.privacyTitle": "Чёрный список приватности",
+  "settings.privacyDesc": "Так как ddagrab захватывает весь экран, буфер ставится на паузу при фокусе на указанных приложениях.",
+  "settings.privacyAdd": "Добавить"
 }

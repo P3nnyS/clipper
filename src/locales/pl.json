@@ -353,5 +353,21 @@
   "library.bulkFavorite": "Ulubione",
   "library.bulkUnfavorite": "Usuń z ulub.",
   "library.bulkAddTag": "Dodaj tag",
-  "library.bulkDelete": "Usuń zaznaczone"
+  "library.bulkDelete": "Usuń zaznaczone",
+  "capture.manualRecordingActive": "Nagrywanie",
+  "capture.startManualRec": "Start nagrywania",
+  "capture.stopManualRec": "Stop nagrywania",
+  "capture.addBookmark": "Zakładka",
+  "capture.manualMarkersCount": "Nagrywanie ręczne · {count} znaczników",
+  "capture.privacyPauseBadge": "Pauza prywatności",
+  "capture.privacyPausedApp": "Wstrzymano dla {app}",
+  "settings.buffer120Note": "Bufor 120 s zajmuje więcej miejsca (~200–450 MB).",
+  "settings.manualHotkey": "Skrót nagrywania ręcznego",
+  "settings.manualHotkeyDesc": "Opcjonalny skrót uruchamiający/zatrzymujący zapis do clips/.",
+  "settings.bookmarkHotkey": "Skrót zakładki",
+  "settings.bookmarkHotkeyDesc": "Opcjonalny skrót dodający znacznik czasu podczas nagrywania.",
+  "settings.unassigned": "Nieprzypisany",
+  "settings.privacyTitle": "Lista prywatności",
+  "settings.privacyDesc": "ddagrab rejestruje cały ekran, więc bufor pauzuje, gdy aktywna jest aplikacja z listy.",
+  "settings.privacyAdd": "Dodaj"
 }

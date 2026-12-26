@@ -353,5 +353,21 @@
   "library.bulkFavorite": "Favoriet",
   "library.bulkUnfavorite": "Geen favoriet",
   "library.bulkAddTag": "Tag toevoegen",
-  "library.bulkDelete": "Verwijderen"
+  "library.bulkDelete": "Verwijderen",
+  "capture.manualRecordingActive": "Opnemen",
+  "capture.startManualRec": "Start opname",
+  "capture.stopManualRec": "Stop opname",
+  "capture.addBookmark": "Bladwijzer",
+  "capture.manualMarkersCount": "Handmatige opname · {count} markeringen",
+  "capture.privacyPauseBadge": "Privacypauze",
+  "capture.privacyPausedApp": "Gepauzeerd tijdens {app}",
+  "settings.buffer120Note": "120 s buffer gebruikt meer schijfruimte (~200–450 MB).",
+  "settings.manualHotkey": "Sneltoets handmatige opname",
+  "settings.manualHotkeyDesc": "Optionele sneltoets om handmatig op te nemen naar clips/.",
+  "settings.bookmarkHotkey": "Bladwijzer-sneltoets",
+  "settings.bookmarkHotkeyDesc": "Optionele sneltoets voor markeringen tijdens opname.",
+  "settings.unassigned": "Niet ingesteld",
+  "settings.privacyTitle": "Privacy-blokkeerlijst",
+  "settings.privacyDesc": "Omdat ddagrab het hele scherm opneemt, pauzeert de buffer bij actieve apps uit deze lijst.",
+  "settings.privacyAdd": "Toevoegen"
 }

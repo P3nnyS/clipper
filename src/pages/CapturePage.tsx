@@ -1,8 +1,10 @@
 import {
   Activity,
   AlertCircle,
+  Bookmark,
   Camera,
   CheckCircle2,
+  CircleDot,
   Clapperboard,
   Cpu,
   HardDrive,
@@ -14,6 +16,7 @@ import {
   Play,
   Power,
   RefreshCw,
+  Square,
   Volume2,
   VolumeX,
   XCircle,
@@ -31,6 +34,8 @@ interface CapturePageProps {
   isSavingClip: boolean;
   isTakingScreenshot: boolean;
   onToggleRecording: () => void;
+  onToggleManualRecord: () => void;
+  onAddBookmark: () => void;
   onCaptureClipNow: () => void;
   onTakeScreenshotNow: () => void;
   onPatchSettings: (patch: SettingsPatch) => Promise<boolean>;
@@ -39,7 +44,7 @@ interface CapturePageProps {
   onQuitApp: () => void;
 }
 
-const BUFFER_PRESETS = [15, 30, 60];
+const BUFFER_PRESETS = [15, 30, 60, 120];
 const FPS_OPTIONS = [30, 60];
 
 export function CapturePage({
@@ -48,6 +53,8 @@ export function CapturePage({
   isSavingClip,
   isTakingScreenshot,
   onToggleRecording,
+  onToggleManualRecord,
+  onAddBookmark,
   onCaptureClipNow,
   onTakeScreenshotNow,
   onPatchSettings,
@@ -57,7 +64,9 @@ export function CapturePage({
 }: CapturePageProps) {
   const { t } = useI18n();
   const status = snapshot?.recordingStatus ?? "paused";
-  const isActive = status === "active";
+  const isManual = Boolean(snapshot?.manualRecording);
+  const isPrivacyPaused = Boolean(snapshot?.privacyPaused);
+  const isActive = status === "active" && !isManual;
   const isStarting = status === "starting";
   const isError = status === "error";
 
@@ -78,23 +87,62 @@ export function CapturePage({
           <div className="flex items-center gap-2.5">
             <h1 className="text-xl font-bold tracking-tight text-ink">{t("title.capture")}</h1>
             <StatusBadge
-              tone={isActive ? "rec" : isStarting ? "amber" : isError ? "rec" : "neutral"}
+              tone={isManual ? "rec" : isPrivacyPaused ? "amber" : isActive ? "rec" : isStarting ? "amber" : isError ? "rec" : "neutral"}
               label={
-                isActive
-                  ? t("status.ringBufferActive")
-                  : isStarting
-                    ? t("status.startingEllipsis")
-                    : isError
-                      ? t("status.error")
-                      : t("status.paused")
+                isManual
+                  ? t("capture.manualRecordingActive")
+                  : isPrivacyPaused
+                    ? t("capture.privacyPauseBadge")
+                    : isActive
+                      ? t("status.ringBufferActive")
+                      : isStarting
+                        ? t("status.startingEllipsis")
+                        : isError
+                          ? t("status.error")
+                          : t("status.paused")
               }
-              pulse={isActive}
+              pulse={isActive || isManual}
             />
           </div>
           <p className="mt-1 text-xs text-ink-muted">{t("capture.subtitle", { hotkey })}</p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={isBusy || isStarting || !activeEncoder}
+            onClick={onToggleManualRecord}
+            className={cn(
+              "inline-flex h-9 items-center gap-1.5 rounded-lg border px-3.5 text-xs font-semibold transition-colors disabled:opacity-50",
+              isManual
+                ? "border-[#ff4557]/55 bg-rec text-white hover:bg-[#ff5d6d]"
+                : "border-line-strong bg-elevated text-ink hover:bg-interactive",
+            )}
+          >
+            {isManual ? (
+              <>
+                <Square className="h-3.5 w-3.5 fill-current" />
+                {t("capture.stopManualRec")}
+              </>
+            ) : (
+              <>
+                <CircleDot className="h-3.5 w-3.5 text-rec" />
+                {t("capture.startManualRec")}
+              </>
+            )}
+          </button>
+
+          {isManual && (
+            <button
+              type="button"
+              onClick={onAddBookmark}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-emerald-400/50 bg-emerald-500/15 px-3 text-xs font-medium text-emerald-300 hover:bg-emerald-500/25"
+            >
+              <Bookmark className="h-3.5 w-3.5" />
+              {t("capture.addBookmark")} ({snapshot?.manualRecordingMarkersCount ?? 0})
+            </button>
+          )}
+
           <button
             type="button"
             disabled={isTakingScreenshot}
@@ -363,6 +411,9 @@ export function CapturePage({
             <div>
               <p className="text-sm font-medium text-ink">{t("capture.clipDuration")}</p>
               <p className="text-xs text-ink-muted">{t("capture.clipDurationDesc")}</p>
+              {(settings?.clipDurationSecs ?? 30) >= 120 && (
+                <p className="mt-1 text-[11px] text-[#ffd98a]">{t("settings.buffer120Note")}</p>
+              )}
             </div>
             <div className="flex items-center gap-1.5 rounded-lg border border-line bg-canvas p-1">
               {BUFFER_PRESETS.map((secs) => {

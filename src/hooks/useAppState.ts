@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import {
+  addManualBookmark,
   bulkDeleteClips,
   bulkUpdateLibraryMeta,
   getAppSnapshot,
@@ -21,6 +22,7 @@ import {
   subscribeClipThumbnailReady,
   subscribeLibraryMetaChanged,
   subscribeRecorderMetrics,
+  toggleManualRecording,
   toggleRecordingStatus,
   updateSettings,
 } from "../lib/ipc";
@@ -46,6 +48,8 @@ interface UseAppStateResult {
   isDesktop: boolean;
   uptimeLabel: string;
   toggleRecording: () => Promise<void>;
+  toggleManualRecord: () => Promise<void>;
+  addBookmark: () => Promise<void>;
   patchSettings: (patch: SettingsPatch) => Promise<boolean>;
   refreshEncoders: () => Promise<void>;
   refreshClips: () => Promise<void>;
@@ -272,6 +276,28 @@ export function useAppState(): UseAppStateResult {
     }
   }, []);
 
+  const toggleManualRecord = useCallback(async () => {
+    setIsBusy(true);
+    try {
+      const next = await toggleManualRecording();
+      setSnapshot(next);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsBusy(false);
+    }
+  }, []);
+
+  const addBookmark = useCallback(async () => {
+    try {
+      await addManualBookmark();
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
   const patchSettings = useCallback(async (patch: SettingsPatch): Promise<boolean> => {
     setIsBusy(true);
     try {
@@ -437,6 +463,8 @@ export function useAppState(): UseAppStateResult {
     isDesktop: isTauriRuntime(),
     uptimeLabel,
     toggleRecording,
+    toggleManualRecord,
+    addBookmark,
     patchSettings,
     refreshEncoders,
     refreshClips,

@@ -353,5 +353,21 @@
   "library.bulkFavorite": "お気に入り",
   "library.bulkUnfavorite": "解除",
   "library.bulkAddTag": "タグ追加",
-  "library.bulkDelete": "選択を削除"
+  "library.bulkDelete": "選択を削除",
+  "capture.manualRecordingActive": "録画中",
+  "capture.startManualRec": "録画開始",
+  "capture.stopManualRec": "録画停止",
+  "capture.addBookmark": "ブックマーク",
+  "capture.manualMarkersCount": "手動録画 · マーカー {count}件",
+  "capture.privacyPauseBadge": "プライバシー一時停止",
+  "capture.privacyPausedApp": "{app} 表示中は一時停止",
+  "settings.buffer120Note": "120秒バッファはより多くのディスク容量を使用します (~200–450 MB)。",
+  "settings.manualHotkey": "手動録画ホットキー",
+  "settings.manualHotkeyDesc": "clips/ へ直接録画を開始/停止する任意のショートカットです。",
+  "settings.bookmarkHotkey": "ブックマークホットキー",
+  "settings.bookmarkHotkeyDesc": "手動録画中にタイムラインへマーカーを打つ任意のショートカットです。",
+  "settings.unassigned": "未割り当て",
+  "settings.privacyTitle": "プライバシー除外リスト",
+  "settings.privacyDesc": "ddagrabは画面全体を撮影するため、一覧のアプリが最前面の間はバッファ録画を自動一時停止します。",
+  "settings.privacyAdd": "追加"
 }

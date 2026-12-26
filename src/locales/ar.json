@@ -353,5 +353,21 @@
   "library.bulkFavorite": "تفضيل",
   "library.bulkUnfavorite": "إلغاء التفضيل",
   "library.bulkAddTag": "إضافة وسم",
-  "library.bulkDelete": "حذف المحدد"
+  "library.bulkDelete": "حذف المحدد",
+  "capture.manualRecordingActive": "جارٍ التسجيل",
+  "capture.startManualRec": "بدء التسجيل",
+  "capture.stopManualRec": "إيقاف التسجيل",
+  "capture.addBookmark": "علامة",
+  "capture.manualMarkersCount": "تسجيل يدوي · {count} علامات",
+  "capture.privacyPauseBadge": "إيقاف الخصوصية",
+  "capture.privacyPausedApp": "متوقف أثناء التركيز على {app}",
+  "settings.buffer120Note": "يستخدم المخزن المؤقت 120 ثانية مساحة أكبر (~200–450 MB).",
+  "settings.manualHotkey": "اختصار التسجيل اليدوي",
+  "settings.manualHotkeyDesc": "اختصار اختياري لبدء أو إيقاف التسجيل مباشرة إلى clips/.",
+  "settings.bookmarkHotkey": "اختصار العلامة",
+  "settings.bookmarkHotkeyDesc": "اختصار اختياري لإضافة علامات زمنية أثناء التسجيل اليدوي.",
+  "settings.unassigned": "غير معيّن",
+  "settings.privacyTitle": "قائمة حظر الخصوصية",
+  "settings.privacyDesc": "بما أن ddagrab يلتقط الشاشة بالكامل، يتوقف التسجيل مؤقتًا أثناء التركيز على أي تطبيق مدرج ويستأنف بعد المغادرة.",
+  "settings.privacyAdd": "إضافة"
 }

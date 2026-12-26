@@ -353,5 +353,21 @@
   "library.bulkFavorite": "Любими",
   "library.bulkUnfavorite": "Премахни",
   "library.bulkAddTag": "Добави етикет",
-  "library.bulkDelete": "Изтрий"
+  "library.bulkDelete": "Изтрий",
+  "capture.manualRecordingActive": "Запис",
+  "capture.startManualRec": "Започни запис",
+  "capture.stopManualRec": "Спри запис",
+  "capture.addBookmark": "Отметка",
+  "capture.manualMarkersCount": "Ръчен запис · {count} отметки",
+  "capture.privacyPauseBadge": "Пауза поверителност",
+  "capture.privacyPausedApp": "Пауза докато {app} е активен",
+  "settings.buffer120Note": "Буферът от 120 сек. използва повече място (~200–450 MB).",
+  "settings.manualHotkey": "Клавиш за ръчен запис",
+  "settings.manualHotkeyDesc": "Незадължителен клавиш за директен запис в clips/.",
+  "settings.bookmarkHotkey": "Клавиш за отметка",
+  "settings.bookmarkHotkeyDesc": "Незадължителен клавиш за маркери при ръчен запис.",
+  "settings.unassigned": "Неназначен",
+  "settings.privacyTitle": "Списък за поверителност",
+  "settings.privacyDesc": "Тъй като ddagrab заснема целия монитор, буферът спира докато приложение от списъка е на фокус.",
+  "settings.privacyAdd": "Добави"
 }

@@ -60,6 +60,26 @@ pub async fn toggle_recording_status(app: AppHandle) -> Result<AppSnapshot, AppE
 }
 
 #[tauri::command]
+pub async fn toggle_manual_recording(app: AppHandle) -> Result<AppSnapshot, AppError> {
+    let is_manual = app.state::<recorder::RecorderManager>().is_manual_recording();
+    if is_manual {
+        recorder::stop_manual_recording(&app)
+            .await
+            .map_err(AppError::Recorder)?;
+    } else {
+        recorder::start_manual_recording(&app)
+            .await
+            .map_err(AppError::Recorder)?;
+    }
+    app.state::<AppState>().snapshot(&app)
+}
+
+#[tauri::command]
+pub fn add_manual_bookmark(app: AppHandle) -> Result<f64, AppError> {
+    recorder::add_manual_bookmark(&app).map_err(AppError::Recorder)
+}
+
+#[tauri::command]
 pub async fn update_settings(
     app: AppHandle,
     patch: SettingsPatch,
@@ -68,6 +88,8 @@ pub async fn update_settings(
     let reset_buffer = patch.requires_buffer_reset();
     let new_hotkey = patch.hotkey.clone();
     let new_screenshot_hotkey = patch.screenshot_hotkey.clone();
+    let new_manual_hotkey = patch.manual_record_hotkey.clone();
+    let new_bookmark_hotkey = patch.bookmark_hotkey.clone();
     let new_clips_dir = patch.clips_dir.clone();
     let cleared_overlay_image = patch
         .overlay_custom_image_path
@@ -99,6 +121,16 @@ pub async fn update_settings(
         let applied = hotkey::apply_screenshot_hotkey(&app, spec).map_err(AppError::Hotkey)?;
         app.state::<AppState>().set_screenshot_hotkey_registered(true);
         let _ = applied;
+    }
+
+    if let Some(ref spec) = new_manual_hotkey {
+        let reg = hotkey::apply_manual_record_hotkey(&app, spec).map_err(AppError::Hotkey)?;
+        app.state::<AppState>().set_manual_record_hotkey_registered(reg);
+    }
+
+    if let Some(ref spec) = new_bookmark_hotkey {
+        let reg = hotkey::apply_bookmark_hotkey(&app, spec).map_err(AppError::Hotkey)?;
+        app.state::<AppState>().set_bookmark_hotkey_registered(reg);
     }
 
     let fallback = settings::default_clips_dir(&app);

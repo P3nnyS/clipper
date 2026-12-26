@@ -89,6 +89,9 @@ export interface AppSettings {
   fps: number;
   hotkey: string;
   screenshotHotkey: string;
+  manualRecordHotkey: string;
+  bookmarkHotkey: string;
+  privacyBlacklist: string[];
   copyScreenshotToClipboard: boolean;
   micEnabled: boolean;
   systemAudioEnabled: boolean;
@@ -117,6 +120,9 @@ export interface SettingsPatch {
   fps?: number;
   hotkey?: string;
   screenshotHotkey?: string;
+  manualRecordHotkey?: string;
+  bookmarkHotkey?: string;
+  privacyBlacklist?: string[];
   copyScreenshotToClipboard?: boolean;
   micEnabled?: boolean;
   systemAudioEnabled?: boolean;
@@ -236,6 +242,13 @@ export interface AppSnapshot {
   settingsFile: string;
   hotkeyRegistered: boolean;
   screenshotHotkeyRegistered: boolean;
+  manualRecordHotkeyRegistered: boolean;
+  bookmarkHotkeyRegistered: boolean;
+  privacyPaused: boolean;
+  privacyPausedApp: string | null;
+  manualRecording: boolean;
+  manualRecordingStartedAtSecs: number | null;
+  manualRecordingMarkersCount: number;
   isSavingClip: boolean;
   efficiencyModeActive: boolean;
   clipsDirExists: boolean;

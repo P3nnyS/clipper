@@ -13,11 +13,14 @@ import {
   Keyboard,
   Monitor,
   PanelBottomClose,
+  Plus,
   Power,
   RefreshCw,
   Search,
+  ShieldAlert,
   Terminal,
   Volume2,
+  X,
 } from "lucide-react";
 import { ClipperLogo } from "../components/ui/ClipperLogo";
 import { HotkeyInput } from "../components/ui/HotkeyInput";
@@ -53,7 +56,7 @@ interface SettingsPageProps {
   onQuitApp: () => void;
 }
 
-const CLIP_DURATIONS = [15, 30, 60];
+const CLIP_DURATIONS = [15, 30, 60, 120];
 const FPS_OPTIONS = [30, 60];
 const STORAGE_LIMITS = [0, 10, 25, 50];
 
@@ -82,6 +85,7 @@ export function SettingsPage({
   const [overlayImgError, setOverlayImgError] = useState(false);
   const [overlayActionError, setOverlayActionError] = useState<string | null>(null);
   const [soundActionError, setSoundActionError] = useState<string | null>(null);
+  const [privacyInput, setPrivacyInput] = useState("");
 
   // Searchable Language Picker state
   const [langOpen, setLangOpen] = useState(false);
@@ -395,6 +399,115 @@ export function SettingsPage({
             />
           </div>
 
+          <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <p className="text-sm font-medium text-ink">{t("settings.manualHotkey")}</p>
+                {snapshot?.manualRecordHotkeyRegistered && (
+                  <StatusBadge tone="ok" label={t("settings.registered")} />
+                )}
+              </div>
+              <p className="mt-0.5 text-xs text-ink-muted">{t("settings.manualHotkeyDesc")}</p>
+            </div>
+            <HotkeyInput
+              value={settings?.manualRecordHotkey ?? ""}
+              allowClear
+              placeholder={t("settings.unassigned")}
+              disabled={isBusy || !snapshot}
+              onSave={(nextHotkey) => onPatchSettings({ manualRecordHotkey: nextHotkey })}
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <p className="text-sm font-medium text-ink">{t("settings.bookmarkHotkey")}</p>
+                {snapshot?.bookmarkHotkeyRegistered && (
+                  <StatusBadge tone="ok" label={t("settings.registered")} />
+                )}
+              </div>
+              <p className="mt-0.5 text-xs text-ink-muted">{t("settings.bookmarkHotkeyDesc")}</p>
+            </div>
+            <HotkeyInput
+              value={settings?.bookmarkHotkey ?? ""}
+              allowClear
+              placeholder={t("settings.unassigned")}
+              disabled={isBusy || !snapshot}
+              onSave={(nextHotkey) => onPatchSettings({ bookmarkHotkey: nextHotkey })}
+            />
+          </div>
+
+          <div className="space-y-3 px-5 py-4">
+            <div className="flex items-start gap-2.5">
+              <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-sky-400" />
+              <div>
+                <p className="text-sm font-medium text-ink">{t("settings.privacyTitle")}</p>
+                <p className="mt-0.5 text-xs text-ink-muted">{t("settings.privacyDesc")}</p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={privacyInput}
+                onChange={(e) => setPrivacyInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && privacyInput.trim()) {
+                    e.preventDefault();
+                    const nextList = [
+                      ...(settings?.privacyBlacklist ?? []),
+                      privacyInput.trim(),
+                    ];
+                    setPrivacyInput("");
+                    void onPatchSettings({ privacyBlacklist: nextList });
+                  }
+                }}
+                placeholder="keepass.exe, bitwarden.exe"
+                className="h-8 w-60 rounded-lg border border-line-strong bg-canvas px-2.5 font-mono text-xs text-ink placeholder:text-ink-subtle focus:border-accent/60 focus:outline-none"
+              />
+              <button
+                type="button"
+                disabled={!privacyInput.trim() || isBusy}
+                onClick={() => {
+                  const nextList = [
+                    ...(settings?.privacyBlacklist ?? []),
+                    privacyInput.trim(),
+                  ];
+                  setPrivacyInput("");
+                  void onPatchSettings({ privacyBlacklist: nextList });
+                }}
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-line-strong bg-elevated px-2.5 text-xs font-medium text-ink hover:bg-interactive disabled:opacity-45"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {t("settings.privacyAdd")}
+              </button>
+            </div>
+            {(settings?.privacyBlacklist ?? []).length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {(settings?.privacyBlacklist ?? []).map((exe) => (
+                  <span
+                    key={exe}
+                    className="inline-flex items-center gap-1 rounded-md border border-sky-400/35 bg-sky-400/10 px-2 py-0.5 font-mono text-[11px] text-sky-300"
+                  >
+                    {exe}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void onPatchSettings({
+                          privacyBlacklist: (settings?.privacyBlacklist ?? []).filter(
+                            (item) => item !== exe,
+                          ),
+                        })
+                      }
+                      className="opacity-70 hover:opacity-100"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+
           <div className="flex items-center justify-between gap-6 px-5 py-4">
             <div className="min-w-0">
               <p className="text-sm font-medium text-ink">{t("settings.copyClipboard")}</p>
@@ -414,6 +527,9 @@ export function SettingsPage({
             <div>
               <p className="text-sm font-medium text-ink">{t("settings.defaultDuration")}</p>
               <p className="mt-0.5 text-xs text-ink-muted">{t("settings.defaultDurationDesc")}</p>
+              {(settings?.clipDurationSecs ?? 30) >= 120 && (
+                <p className="mt-1 text-[11px] text-[#ffd98a]">{t("settings.buffer120Note")}</p>
+              )}
             </div>
             <div className="flex items-center gap-1.5 rounded-lg border border-line bg-canvas p-1">
               {CLIP_DURATIONS.map((secs) => {

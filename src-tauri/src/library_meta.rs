@@ -84,7 +84,6 @@ impl LibraryMetaManager {
         Ok(guard.entries.clone())
     }
 
-    #[allow(dead_code)]
     pub fn add_markers(&self, id: &str, markers: Vec<f64>) -> Result<HashMap<String, MediaMetaEntry>, String> {
         let mut guard = self.store.lock().map_err(|_| "Failed to lock library metadata.".to_string())?;
         add_markers_in_store(&mut guard, id, markers);
@@ -189,7 +188,6 @@ pub fn add_tag_in_store(store: &mut LibraryMetaStore, id: &str, raw_tag: &str) {
     }
 }
 
-#[allow(dead_code)]
 pub fn add_markers_in_store(store: &mut LibraryMetaStore, id: &str, raw_markers: Vec<f64>) {
     let key = id.trim();
     if key.is_empty() {

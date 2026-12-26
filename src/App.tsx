@@ -34,6 +34,8 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
     isBusy,
     isDesktop,
     toggleRecording,
+    toggleManualRecord,
+    addBookmark,
     patchSettings,
     refreshEncoders,
     refreshClips,
@@ -90,6 +92,8 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
           isBusy={isBusy}
           isSavingClip={isSavingClip}
           onToggleRecording={() => void toggleRecording()}
+          onToggleManualRecord={() => void toggleManualRecord()}
+          onAddBookmark={() => void addBookmark()}
           onCaptureClipNow={() => void captureClipNow()}
           onHideToTray={() => void minimizeToTrayNow()}
         />
@@ -158,6 +162,8 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
               isSavingClip={isSavingClip}
               isTakingScreenshot={isTakingScreenshot}
               onToggleRecording={() => void toggleRecording()}
+              onToggleManualRecord={() => void toggleManualRecord()}
+              onAddBookmark={() => void addBookmark()}
               onCaptureClipNow={() => void captureClipNow()}
               onTakeScreenshotNow={() => void captureScreenshotNow()}
               onPatchSettings={patchSettings}

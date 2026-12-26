@@ -353,5 +353,21 @@
   "library.bulkFavorite": "收藏",
   "library.bulkUnfavorite": "取消收藏",
   "library.bulkAddTag": "新增標籤",
-  "library.bulkDelete": "刪除所選"
+  "library.bulkDelete": "刪除所選",
+  "capture.manualRecordingActive": "錄製中",
+  "capture.startManualRec": "開始錄製",
+  "capture.stopManualRec": "停止錄製",
+  "capture.addBookmark": "書籤",
+  "capture.manualMarkersCount": "手動錄製 · {count} 個書籤",
+  "capture.privacyPauseBadge": "隱私暫停",
+  "capture.privacyPausedApp": "{app} 位於前景時已暫停",
+  "settings.buffer120Note": "120 秒緩衝會佔用更多磁碟空間（約 200–450 MB）。",
+  "settings.manualHotkey": "手動錄製快速鍵",
+  "settings.manualHotkeyDesc": "選用快速鍵，直接開始/停止錄製至 clips/。",
+  "settings.bookmarkHotkey": "書籤快速鍵",
+  "settings.bookmarkHotkeyDesc": "選用快速鍵，於手動錄製時新增時間軸標記。",
+  "settings.unassigned": "未指定",
+  "settings.privacyTitle": "隱私黑名單",
+  "settings.privacyDesc": "因 ddagrab 擷取整個螢幕，清單中的應用程式位於前景時會自動暫停緩衝錄製。",
+  "settings.privacyAdd": "新增"
 }

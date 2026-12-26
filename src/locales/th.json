@@ -353,5 +353,21 @@
   "library.bulkFavorite": "โปรด",
   "library.bulkUnfavorite": "เลิกโปรด",
   "library.bulkAddTag": "เพิ่มแท็ก",
-  "library.bulkDelete": "ลบที่เลือก"
+  "library.bulkDelete": "ลบที่เลือก",
+  "capture.manualRecordingActive": "กำลังบันทึก",
+  "capture.startManualRec": "เริ่มบันทึก",
+  "capture.stopManualRec": "หยุดบันทึก",
+  "capture.addBookmark": "บุ๊กมาร์ก",
+  "capture.manualMarkersCount": "บันทึกเอง · {count} บุ๊กมาร์ก",
+  "capture.privacyPauseBadge": "หยุดเพื่อความเป็นส่วนตัว",
+  "capture.privacyPausedApp": "หยุดชั่วคราวขณะใช้งาน {app}",
+  "settings.buffer120Note": "บัฟเฟอร์ 120 วินาทีใช้พื้นที่ดิสก์มากขึ้น (~200–450 MB)",
+  "settings.manualHotkey": "คีย์ลัดบันทึกเอง",
+  "settings.manualHotkeyDesc": "คีย์ลัดสำหรับเริ่มหรือหยุดการบันทึกลง clips/ โดยตรง",
+  "settings.bookmarkHotkey": "คีย์ลัดบุ๊กมาร์ก",
+  "settings.bookmarkHotkeyDesc": "คีย์ลัดสำหรับปักหมุดเวลาระหว่างการบันทึกเอง",
+  "settings.unassigned": "ยังไม่กำหนด",
+  "settings.privacyTitle": "รายการแอปความเป็นส่วนตัว",
+  "settings.privacyDesc": "เนื่องจาก ddagrab จับภาพทั้งหน้าจอ บัฟเฟอร์จะหยุดชั่วคราวเมื่อแอปในรายการอยู่เบื้องหน้า",
+  "settings.privacyAdd": "เพิ่ม"
 }
