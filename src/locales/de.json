@@ -370,5 +370,7 @@
   "settings.privacyTitle": "Datenschutz-Sperrliste",
   "settings.privacyDesc": "Da ddagrab den ganzen Monitor aufnimmt, pausiert der Puffer bei fokussierten Apps dieser Liste und läuft danach weiter.",
   "settings.privacyAdd": "Hinzufügen",
-  "settings.fpsExceedsHz": "{fps} FPS überschreitet die {hz}-Hz-Bildwiederholrate; die Aufnahme wird sicher begrenzt."
+  "settings.fpsExceedsHz": "{fps} FPS überschreitet die {hz}-Hz-Bildwiederholrate; die Aufnahme wird sicher begrenzt.",
+  "capture.reconnecting": "Aufnahme wird neu verbunden (Versuch #{count})…",
+  "capture.reconnectingHint": "Wenn dies im exklusiven Vollbild auftritt, versuche rahmenloses Fenster."
 }

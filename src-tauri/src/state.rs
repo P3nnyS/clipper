@@ -88,6 +88,9 @@ struct RecorderRuntimeState {
     is_ffmpeg_running: bool,
     ffmpeg_pid: Option<u32>,
     last_error: Option<String>,
+    is_reconnecting: bool,
+    reconnecting_hint: Option<String>,
+    recovery_count: u32,
     audio_availability: AudioAvailability,
     privacy_paused_app: Option<String>,
     manual_recording: bool,
@@ -108,6 +111,9 @@ impl Default for RecorderRuntimeState {
             is_ffmpeg_running: false,
             ffmpeg_pid: None,
             last_error: None,
+            is_reconnecting: false,
+            reconnecting_hint: None,
+            recovery_count: 0,
             audio_availability: AudioAvailability::default(),
             privacy_paused_app: None,
             manual_recording: false,
@@ -246,6 +252,19 @@ impl AppState {
     pub fn set_monitor_notice(&self, notice: Option<String>) {
         if let Ok(mut guard) = self.inner.lock() {
             guard.recorder.monitor_notice = notice;
+        }
+    }
+
+    pub fn set_reconnecting(
+        &self,
+        is_reconnecting: bool,
+        recovery_count: u32,
+        reconnecting_hint: Option<String>,
+    ) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.recorder.is_reconnecting = is_reconnecting;
+            guard.recorder.recovery_count = recovery_count;
+            guard.recorder.reconnecting_hint = reconnecting_hint;
         }
     }
 
@@ -487,6 +506,9 @@ impl AppState {
             is_ffmpeg_running: guard.recorder.is_ffmpeg_running,
             ffmpeg_pid: guard.recorder.ffmpeg_pid,
             last_error: guard.recorder.last_error.clone(),
+            is_reconnecting: guard.recorder.is_reconnecting,
+            reconnecting_hint: guard.recorder.reconnecting_hint.clone(),
+            recovery_count: guard.recorder.recovery_count,
             audio_availability: guard.recorder.audio_availability.clone(),
         };
 

@@ -370,5 +370,7 @@
   "settings.privacyTitle": "Daftar Hitam Privasi",
   "settings.privacyDesc": "Karena ddagrab merekam seluruh layar, buffer otomatis dijeda saat aplikasi di daftar sedang aktif.",
   "settings.privacyAdd": "Tambah",
-  "settings.fpsExceedsHz": "{fps} FPS melebihi refresh rate {hz} Hz monitor ini; perekaman akan dibatasi dengan aman."
+  "settings.fpsExceedsHz": "{fps} FPS melebihi refresh rate {hz} Hz monitor ini; perekaman akan dibatasi dengan aman.",
+  "capture.reconnecting": "Menyambungkan ulang tangkapan (percobaan #{count})…",
+  "capture.reconnectingHint": "Jika berulang di game layar penuh eksklusif, coba mode Borderless Windowed."
 }

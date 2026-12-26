@@ -370,5 +370,7 @@
   "settings.privacyTitle": "プライバシー除外リスト",
   "settings.privacyDesc": "ddagrabは画面全体を撮影するため、一覧のアプリが最前面の間はバッファ録画を自動一時停止します。",
   "settings.privacyAdd": "追加",
-  "settings.fpsExceedsHz": "選択した {fps} FPS はモニターの {hz} Hz を超えているため、安全に制限されます。"
+  "settings.fpsExceedsHz": "選択した {fps} FPS はモニターの {hz} Hz を超えているため、安全に制限されます。",
+  "capture.reconnecting": "キャプチャを再接続しています（試行 #{count}）…",
+  "capture.reconnectingHint": "排他フルスクリーンで繰り返す場合は、ボーダーレスウィンドウを試してください。"
 }

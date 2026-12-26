@@ -370,5 +370,7 @@
   "settings.privacyTitle": "Privacy-blokkeerlijst",
   "settings.privacyDesc": "Omdat ddagrab het hele scherm opneemt, pauzeert de buffer bij actieve apps uit deze lijst.",
   "settings.privacyAdd": "Toevoegen",
-  "settings.fpsExceedsHz": "{fps} FPS overschrijdt de {hz} Hz van deze monitor; de opname wordt veilig begrensd."
+  "settings.fpsExceedsHz": "{fps} FPS overschrijdt de {hz} Hz van deze monitor; de opname wordt veilig begrensd.",
+  "capture.reconnecting": "Opname opnieuw verbinden (poging #{count})…",
+  "capture.reconnectingHint": "Als dit blijft gebeuren in volledig scherm, probeer dan randloos venster."
 }

@@ -370,5 +370,7 @@
   "settings.privacyTitle": "Danh sách riêng tư",
   "settings.privacyDesc": "Do ddagrab quay toàn màn hình, bộ đệm sẽ tự tạm dừng khi ứng dụng trong danh sách đang hoạt động.",
   "settings.privacyAdd": "Thêm",
-  "settings.fpsExceedsHz": "{fps} FPS vượt quá tần số quét {hz} Hz của màn hình này; bản ghi sẽ được giới hạn an toàn."
+  "settings.fpsExceedsHz": "{fps} FPS vượt quá tần số quét {hz} Hz của màn hình này; bản ghi sẽ được giới hạn an toàn.",
+  "capture.reconnecting": "Đang kết nối lại quay hình (lần thử #{count})…",
+  "capture.reconnectingHint": "Nếu lặp lại ở chế độ toàn màn hình, hãy thử chuyển sang Borderless Windowed."
 }

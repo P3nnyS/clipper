@@ -370,5 +370,7 @@
   "settings.privacyTitle": "Gizlilik Kara Listesi",
   "settings.privacyDesc": "ddagrab tüm monitörü yakaladığı için listedeki bir uygulama odaktayken tampon kaydı otomatik duraklar, odak ayrılınca devam eder.",
   "settings.privacyAdd": "Ekle",
-  "settings.fpsExceedsHz": "Seçili {fps} FPS bu monitörün {hz} Hz yenileme hızını aşıyor; kayıt güvenle sınırlandırılacak."
+  "settings.fpsExceedsHz": "Seçili {fps} FPS bu monitörün {hz} Hz yenileme hızını aşıyor; kayıt güvenle sınırlandırılacak.",
+  "capture.reconnecting": "Yakalama yeniden bağlanıyor (deneme #{count})…",
+  "capture.reconnectingHint": "Tam Ekran oyunlarda bu tekrarlıyorsa oyunu Çerçevesiz Pencere moduna almayı deneyin."
 }

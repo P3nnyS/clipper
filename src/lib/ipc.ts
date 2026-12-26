@@ -110,6 +110,9 @@ const BROWSER_PREVIEW_SNAPSHOT: AppSnapshot = {
     isFfmpegRunning: false,
     ffmpegPid: null,
     lastError: null,
+    isReconnecting: false,
+    reconnectingHint: null,
+    recoveryCount: 0,
     audioAvailability: {
       systemAudioAvailable: false,
       micAudioAvailable: false,

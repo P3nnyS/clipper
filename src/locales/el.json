@@ -370,5 +370,7 @@
   "settings.privacyTitle": "Λίστα απορρήτου",
   "settings.privacyDesc": "Επειδή το ddagrab καταγράφει όλη την οθόνη, το buffer σταματά προσωρινά όσο είναι ενεργή εφαρμογή της λίστας.",
   "settings.privacyAdd": "Προσθήκη",
-  "settings.fpsExceedsHz": "Τα {fps} FPS υπερβαίνουν τα {hz} Hz αυτής της οθόνης· η εγγραφή θα περιοριστεί με ασφάλεια."
+  "settings.fpsExceedsHz": "Τα {fps} FPS υπερβαίνουν τα {hz} Hz αυτής της οθόνης· η εγγραφή θα περιοριστεί με ασφάλεια.",
+  "capture.reconnecting": "Επανασύνδεση καταγραφής (προσπάθεια #{count})…",
+  "capture.reconnectingHint": "Αν επαναλαμβάνεται σε αποκλειστική πλήρη οθόνη, δοκιμάστε Borderless Windowed."
 }

@@ -194,6 +194,9 @@ export interface RecorderSnapshot {
   isFfmpegRunning: boolean;
   ffmpegPid: number | null;
   lastError: string | null;
+  isReconnecting: boolean;
+  reconnectingHint: string | null;
+  recoveryCount: number;
   audioAvailability: AudioAvailability;
 }
 

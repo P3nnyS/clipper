@@ -370,5 +370,7 @@
   "settings.privacyTitle": "Liste noire confidentialité",
   "settings.privacyDesc": "ddagrab capturant tout l'écran, le tampon se met en pause lorsqu'une app listée est au premier plan et reprend ensuite.",
   "settings.privacyAdd": "Ajouter",
-  "settings.fpsExceedsHz": "{fps} FPS dépasse les {hz} Hz de ce moniteur ; l'enregistrement sera limité en toute sécurité."
+  "settings.fpsExceedsHz": "{fps} FPS dépasse les {hz} Hz de ce moniteur ; l'enregistrement sera limité en toute sécurité.",
+  "capture.reconnecting": "Reconnexion de la capture (tentative #{count})…",
+  "capture.reconnectingHint": "Si cela se répète en plein écran exclusif, essayez le mode Fenêtré sans bordure."
 }

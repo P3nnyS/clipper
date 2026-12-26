@@ -370,5 +370,7 @@
   "settings.privacyTitle": "隐私黑名单",
   "settings.privacyDesc": "由于 ddagrab 捕获整个屏幕，当列表中应用位于前台时会自动暂停缓冲录制，切回后自动恢复。",
   "settings.privacyAdd": "添加",
-  "settings.fpsExceedsHz": "所选 {fps} FPS 超过此显示器 {hz} Hz 刷新率，录制将安全限制。"
+  "settings.fpsExceedsHz": "所选 {fps} FPS 超过此显示器 {hz} Hz 刷新率，录制将安全限制。",
+  "capture.reconnecting": "正在重新连接捕获（第 #{count} 次尝试）…",
+  "capture.reconnectingHint": "如果在独占全屏游戏中反复出现，请尝试切换为无边框窗口模式。"
 }

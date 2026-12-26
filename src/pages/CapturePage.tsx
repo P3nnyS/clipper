@@ -193,6 +193,22 @@ export function CapturePage({
         </div>
       </div>
 
+      {recorder?.isReconnecting && (
+        <div className="flex items-start gap-2.5 rounded-xl border border-sky-400/40 bg-sky-500/10 p-3.5 text-xs text-sky-200">
+          <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-sky-300" />
+          <div className="min-w-0 flex-1">
+            <p className="font-semibold text-sky-100">
+              {t("capture.reconnecting", { count: recorder.recoveryCount })}
+            </p>
+            {recorder.reconnectingHint && (
+              <p className="mt-0.5 text-[11px] text-sky-200/85">
+                {t("capture.reconnectingHint")}
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+
       {recorder?.monitorNotice && (
         <div className="flex items-start gap-2.5 rounded-xl border border-accent/40 bg-accent-soft p-3.5 text-xs text-[#ffd98a]">
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-accent-bright" />

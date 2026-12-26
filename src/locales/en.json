@@ -370,5 +370,7 @@
   "settings.privacyTitle": "Privacy Blacklist",
   "settings.privacyDesc": "Because ddagrab captures the entire monitor, buffer recording automatically pauses while any listed process is foreground-focused and resumes when focus leaves.",
   "settings.privacyAdd": "Add",
-  "settings.fpsExceedsHz": "Selected {fps} FPS exceeds this monitor's {hz} Hz refresh rate; recording will cap safely."
+  "settings.fpsExceedsHz": "Selected {fps} FPS exceeds this monitor's {hz} Hz refresh rate; recording will cap safely.",
+  "capture.reconnecting": "Capture reconnecting (attempt #{count})…",
+  "capture.reconnectingHint": "If this repeats in Exclusive Fullscreen games, try switching the game to Borderless Windowed."
 }

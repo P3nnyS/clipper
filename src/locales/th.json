@@ -370,5 +370,7 @@
   "settings.privacyTitle": "รายการแอปความเป็นส่วนตัว",
   "settings.privacyDesc": "เนื่องจาก ddagrab จับภาพทั้งหน้าจอ บัฟเฟอร์จะหยุดชั่วคราวเมื่อแอปในรายการอยู่เบื้องหน้า",
   "settings.privacyAdd": "เพิ่ม",
-  "settings.fpsExceedsHz": "{fps} FPS เกินรีเฟรชเรต {hz} Hz ของจอภาพนี้ ระบบจะจำกัดค่าอย่างปลอดภัย"
+  "settings.fpsExceedsHz": "{fps} FPS เกินรีเฟรชเรต {hz} Hz ของจอภาพนี้ ระบบจะจำกัดค่าอย่างปลอดภัย",
+  "capture.reconnecting": "กำลังเชื่อมต่อการจับภาพใหม่ (ครั้งที่ #{count})…",
+  "capture.reconnectingHint": "หากเกิดขึ้นซ้ำในเกมเต็มจอ ให้ลองเปลี่ยนเป็นโหมด Borderless Windowed"
 }

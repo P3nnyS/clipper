@@ -8,6 +8,7 @@ mod hotkey;
 mod i18n;
 mod library;
 mod library_meta;
+mod logger;
 mod monitor;
 mod overlay;
 mod power;
@@ -48,6 +49,14 @@ fn bootstrap_capture_engine(app: tauri::AppHandle) {
         };
 
         let can_record = report.active.is_some();
+        if let Some(ref enc) = report.active {
+            logger::info(&format!(
+                "Encoder detected: {} ({}, hw={})",
+                enc.display_name, enc.ffmpeg_name, enc.is_hardware
+            ));
+        } else {
+            logger::error("No usable H.264 encoder detected during bootstrap.");
+        }
         state.set_encoder_report(report);
 
         if let Ok(snapshot) = state.snapshot(&app) {
@@ -111,6 +120,7 @@ pub fn run() {
         )
         .manage(HotkeyManager::default())
         .setup(|app| {
+            logger::init(app.handle());
             let settings_file = settings::settings_file_path(app.handle());
             let fallback_clips = settings::default_clips_dir(app.handle());
             let initial_settings = settings::load_settings(&settings_file, &fallback_clips);

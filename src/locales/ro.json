@@ -370,5 +370,7 @@
   "settings.privacyTitle": "Listă confidențialitate",
   "settings.privacyDesc": "Deoarece ddagrab capturează întregul monitor, buffer-ul se oprește când o aplicație din listă este activă.",
   "settings.privacyAdd": "Adaugă",
-  "settings.fpsExceedsHz": "{fps} FPS depășește rata de {hz} Hz a acestui monitor; înregistrarea va fi limitată în siguranță."
+  "settings.fpsExceedsHz": "{fps} FPS depășește rata de {hz} Hz a acestui monitor; înregistrarea va fi limitată în siguranță.",
+  "capture.reconnecting": "Se reconectează captura (încercarea #{count})…",
+  "capture.reconnectingHint": "Dacă se repetă în ecran complet exclusiv, încearcă modul Fereastră fără margini."
 }

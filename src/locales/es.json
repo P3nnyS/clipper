@@ -370,5 +370,7 @@
   "settings.privacyTitle": "Lista negra de privacidad",
   "settings.privacyDesc": "Como ddagrab captura todo el monitor, el búfer se pausa mientras una app listada está en foco y se reanuda al salir.",
   "settings.privacyAdd": "Añadir",
-  "settings.fpsExceedsHz": "{fps} FPS supera la tasa de {hz} Hz de este monitor; la grabación se limitará de forma segura."
+  "settings.fpsExceedsHz": "{fps} FPS supera la tasa de {hz} Hz de este monitor; la grabación se limitará de forma segura.",
+  "capture.reconnecting": "Reconectando captura (intento #{count})…",
+  "capture.reconnectingHint": "Si se repite en pantalla completa exclusiva, prueba cambiar el juego a Ventana sin bordes."
 }

@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -23,9 +23,49 @@ use crate::window;
 pub const RECORDER_METRICS_EVENT: &str = "recorder-metrics";
 pub const BUFFER_SAFETY_MARGIN_SECS: u32 = 6;
 
-const PRUNE_INTERVAL: Duration = Duration::from_millis(1500);
+const PRUNE_INTERVAL: Duration = Duration::from_millis(1000);
+const STALE_STARTUP_GRACE: Duration = Duration::from_millis(2500);
+const STALE_BUFFER_TIMEOUT: Duration = Duration::from_secs(3);
+const HEALTHY_RECOVERY_RESET: Duration = Duration::from_secs(10);
 const GRACEFUL_STOP_TIMEOUT: Duration = Duration::from_millis(2500);
 const STARTUP_HEALTH_CHECK: Duration = Duration::from_millis(650);
+
+/// Matches DXGI / capture stderr lines that signal a dead or stale duplicator session.
+pub fn is_fatal_capture_stderr(line: &str) -> bool {
+    let lower = line.to_ascii_lowercase();
+    [
+        "dxgi_error_access_lost",
+        "access denied",
+        "frame acquisition failed",
+        "size changed",
+        "format changed",
+        "acquirenextframe",
+        "outputduplication",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+}
+
+/// Returns `true` when no new segment progress has occurred for at least `timeout`.
+pub fn is_buffer_stale(last_progress_elapsed: Duration, timeout: Duration) -> bool {
+    last_progress_elapsed >= timeout
+}
+
+/// Returns progressive auto-recovery backoff delay in milliseconds (250 -> 500 -> 1000 ms).
+pub fn recovery_backoff_ms(attempt: u32) -> u64 {
+    match attempt {
+        0 | 1 => 250,
+        2 => 500,
+        _ => 1000,
+    }
+}
+
+/// Flushes stale ring-buffer segments after a frozen/crashed capture session so `F9`
+/// can never replay old frozen frames.
+pub fn flush_stale_buffer_sync(dir: &Path) -> (usize, u64) {
+    clear_buffer_dir_sync(dir, false);
+    (0, 0)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -94,6 +134,9 @@ pub struct RecorderSnapshot {
     pub is_ffmpeg_running: bool,
     pub ffmpeg_pid: Option<u32>,
     pub last_error: Option<String>,
+    pub is_reconnecting: bool,
+    pub reconnecting_hint: Option<String>,
+    pub recovery_count: u32,
     pub audio_availability: AudioAvailability,
 }
 
@@ -106,7 +149,9 @@ struct RunningSession {
     audio_bridges: Vec<AudioBridge>,
     pruner_stop_tx: watch::Sender<bool>,
     stderr_tail: Arc<Mutex<VecDeque<String>>>,
+    fatal_stderr_hit: Arc<AtomicBool>,
     stderr_thread: Option<thread::JoinHandle<()>>,
+    started_instant: Instant,
     pid: u32,
 }
 
@@ -168,6 +213,7 @@ pub struct RecorderManager {
     session: Mutex<Option<RunningSession>>,
     manual_session: Mutex<Option<ManualRecordingSession>>,
     temp_buffer_dir: PathBuf,
+    recovery_count: AtomicU32,
     op_lock: tokio::sync::Mutex<()>,
 }
 
@@ -177,8 +223,21 @@ impl RecorderManager {
             session: Mutex::new(None),
             manual_session: Mutex::new(None),
             temp_buffer_dir,
+            recovery_count: AtomicU32::new(0),
             op_lock: tokio::sync::Mutex::new(()),
         }
+    }
+
+    pub fn recovery_count(&self) -> u32 {
+        self.recovery_count.load(Ordering::SeqCst)
+    }
+
+    pub fn bump_recovery_count(&self) -> u32 {
+        self.recovery_count.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    pub fn reset_recovery_count(&self) {
+        self.recovery_count.store(0, Ordering::SeqCst);
     }
 
     pub fn temp_buffer_dir(&self) -> &Path {
@@ -788,9 +847,18 @@ fn spawn_session_target(
     };
 
     let pid = child.id();
+    crate::logger::info(&format!(
+        "Capture started: pid={pid} backend={:?} output_idx={output_idx} res={monitor_resolution:?} fps={capture_fps} encoder={:?} multi_track={} manual={} seg_start={segment_start_number}",
+        backend,
+        encoder_kind,
+        settings.multi_track_audio,
+        manual_mp4_path.is_some(),
+    ));
     let stderr_tail = Arc::new(Mutex::new(VecDeque::with_capacity(12)));
+    let fatal_stderr_hit = Arc::new(AtomicBool::new(false));
     let stderr_thread = child.stderr.take().and_then(|stderr| {
         let tail = Arc::clone(&stderr_tail);
+        let fatal_flag = Arc::clone(&fatal_stderr_hit);
         thread::Builder::new()
             .name("clipper-ffmpeg-stderr".to_string())
             .spawn(move || {
@@ -799,6 +867,10 @@ fn spawn_session_target(
                     let trimmed = line.trim();
                     if trimmed.is_empty() {
                         continue;
+                    }
+                    if is_fatal_capture_stderr(trimmed) {
+                        fatal_flag.store(true, Ordering::SeqCst);
+                        crate::logger::warn(&format!("Fatal capture stderr detected: {trimmed}"));
                     }
                     if let Ok(mut guard) = tail.lock() {
                         if guard.len() >= 10 {
@@ -822,7 +894,9 @@ fn spawn_session_target(
         audio_bridges,
         pruner_stop_tx,
         stderr_tail,
+        fatal_stderr_hit,
         stderr_thread,
+        started_instant: Instant::now(),
         pid,
     })
 }
@@ -843,6 +917,10 @@ fn spawn_pruner_task(
         let mut ticker = tokio::time::interval(PRUNE_INTERVAL);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut last_emitted: Option<(usize, usize, bool)> = None;
+        let session_started_at = Instant::now();
+        let mut last_progress_at = Instant::now();
+        let mut last_newest_segment: Option<(u64, u64)> = None;
+        let mut healthy_reset_done = false;
 
         loop {
             tokio::select! {
@@ -852,27 +930,57 @@ fn spawn_pruner_task(
                     }
 
                     let dir_clone = buffer_dir.clone();
-                    let (count, bytes) = tokio::task::spawn_blocking(move || {
-                        prune_segments_with_margin_sync(&dir_clone, keep_on_disk, min_keep_age)
+                    let (count, bytes, newest_sig) = tokio::task::spawn_blocking(move || {
+                        let (cnt, b) = prune_segments_with_margin_sync(&dir_clone, keep_on_disk, min_keep_age);
+                        let newest = list_segments_sorted(&dir_clone)
+                            .last()
+                            .and_then(|(p, sz)| parse_segment_index(p).map(|idx| (idx, *sz)));
+                        (cnt, b, newest)
                     })
                     .await
-                    .unwrap_or((0, 0));
+                    .unwrap_or((0, 0, None));
 
-                    let mut crashed_session: Option<(RunningSession, String)> = None;
+                    if let Some((idx, sz)) = newest_sig {
+                        if sz > 0 && last_newest_segment != Some((idx, sz)) {
+                            last_newest_segment = Some((idx, sz));
+                            last_progress_at = Instant::now();
+                        }
+                    }
+
+                    let mut crashed_session: Option<(RunningSession, String, bool)> = None;
                     let state = app.state::<AppState>();
                     let recorder = app.state::<RecorderManager>();
                     let mut is_running_now = false;
 
                     if let Ok(mut session_guard) = recorder.session.lock() {
                         if let Some(session) = session_guard.as_mut() {
+                            let fatal_hit = session.fatal_stderr_hit.load(Ordering::SeqCst);
+                            let in_grace = session.started_instant.elapsed() < STALE_STARTUP_GRACE;
+                            let stale_hit = !in_grace
+                                && is_buffer_stale(last_progress_at.elapsed(), STALE_BUFFER_TIMEOUT);
+
                             if let Ok(Some(exit_status)) = session.child.try_wait() {
                                 let detail = session.format_stderr_tail();
                                 let msg = match detail {
                                     Some(tail) => format!("FFmpeg exited unexpectedly ({exit_status}): {tail}"),
                                     None => format!("FFmpeg exited unexpectedly ({exit_status})."),
                                 };
+                                let should_recover = fatal_hit || !state.is_quitting();
                                 if let Some(dead) = session_guard.take() {
-                                    crashed_session = Some((dead, msg));
+                                    crashed_session = Some((dead, msg, should_recover));
+                                }
+                            } else if fatal_hit || stale_hit {
+                                let detail = session.format_stderr_tail().unwrap_or_default();
+                                let reason = if fatal_hit {
+                                    format!("Fatal capture error detected ({detail})")
+                                } else {
+                                    format!(
+                                        "Stale buffer detected (no progress for {:.1}s). {detail}",
+                                        last_progress_at.elapsed().as_secs_f32()
+                                    )
+                                };
+                                if let Some(stuck) = session_guard.take() {
+                                    crashed_session = Some((stuck, reason, true));
                                 }
                             } else {
                                 is_running_now = true;
@@ -880,16 +988,96 @@ fn spawn_pruner_task(
                         }
                     }
 
-                    if let Some((dead, error_msg)) = crashed_session {
-                        let _ = tokio::task::spawn_blocking(move || dead.terminate_gracefully()).await;
-                        let _ = state.update_recorder_metrics(count, count, bytes, None, None, None, false, None, Some(error_msg));
-                        if let Ok((next_status, settings)) = state.set_recording_status(RecordingStatus::Error) {
-                            tray::sync_tray(&app, next_status, settings.show_tray_status_badge);
-                        }
-                        if let Ok(snapshot) = state.snapshot(&app) {
-                            let _ = app.emit(APP_STATE_CHANGED_EVENT, snapshot);
+                    if let Some((dead, reason, auto_recover)) = crashed_session {
+                        let flush_dir = buffer_dir.clone();
+                        let (flushed_count, flushed_bytes) = tokio::task::spawn_blocking(move || {
+                            dead.terminate_gracefully();
+                            flush_stale_buffer_sync(&flush_dir)
+                        })
+                        .await
+                        .unwrap_or((0, 0));
+
+                        crate::logger::warn(&format!(
+                            "Watchdog tripped: {reason} | flushed stale temp_buffer | auto_recover={auto_recover}"
+                        ));
+
+                        if auto_recover
+                            && !state.is_quitting()
+                            && !state.is_privacy_paused()
+                            && !recorder.is_manual_recording()
+                        {
+                            let attempt = recorder.bump_recovery_count();
+                            let hint = (attempt >= 3).then(|| "borderless_hint".to_string());
+                            let delay_ms = recovery_backoff_ms(attempt);
+                            crate::logger::info(&format!(
+                                "Auto-recovery attempt #{attempt} scheduled in {delay_ms} ms"
+                            ));
+                            state.set_reconnecting(true, attempt, hint);
+                            let _ = state.update_recorder_metrics(
+                                flushed_count,
+                                0,
+                                flushed_bytes,
+                                None,
+                                None,
+                                None,
+                                false,
+                                None,
+                                None,
+                            );
+                            if let Ok((st, settings)) = state.set_recording_status(RecordingStatus::Starting) {
+                                tray::sync_tray(&app, st, settings.show_tray_status_badge);
+                            }
+                            if let Ok(snapshot) = state.snapshot(&app) {
+                                let _ = app.emit(APP_STATE_CHANGED_EVENT, snapshot);
+                            }
+                            let app_recover = app.clone();
+                            tauri::async_runtime::spawn(async move {
+                                tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                                let st = app_recover.state::<AppState>();
+                                let rec = app_recover.state::<RecorderManager>();
+                                if !st.is_quitting()
+                                    && !st.is_privacy_paused()
+                                    && !rec.is_manual_recording()
+                                    && !rec.is_running()
+                                {
+                                    let _ = start_recording(&app_recover).await;
+                                }
+                            });
+                        } else {
+                            let _ = state.update_recorder_metrics(
+                                flushed_count,
+                                0,
+                                flushed_bytes,
+                                None,
+                                None,
+                                None,
+                                false,
+                                None,
+                                Some(reason),
+                            );
+                            if let Ok((next_status, settings)) = state.set_recording_status(RecordingStatus::Error) {
+                                tray::sync_tray(&app, next_status, settings.show_tray_status_badge);
+                            }
+                            if let Ok(snapshot) = state.snapshot(&app) {
+                                let _ = app.emit(APP_STATE_CHANGED_EVENT, snapshot);
+                            }
                         }
                         break;
+                    }
+
+                    if !healthy_reset_done
+                        && is_running_now
+                        && session_started_at.elapsed() >= HEALTHY_RECOVERY_RESET
+                    {
+                        healthy_reset_done = true;
+                        if recorder.recovery_count() > 0 {
+                            crate::logger::info("Capture healthy for 10s; resetting recovery counter.");
+                            recorder.reset_recovery_count();
+                            state.set_reconnecting(false, 0, None);
+                            if let Ok(snapshot) = state.snapshot(&app) {
+                                let _ = app.emit(APP_STATE_CHANGED_EVENT, snapshot);
+                            }
+                        }
                     }
 
                     let completed = count.saturating_sub(1).min(max_completed);
@@ -1056,6 +1244,7 @@ async fn start_recording_internal(
             };
             let init_completed = init_count.saturating_sub(1).min(max_completed);
 
+            state.set_reconnecting(false, recorder.recovery_count(), None);
             let _ = state.update_recorder_metrics(
                 init_count,
                 init_completed,
@@ -1084,6 +1273,7 @@ async fn start_recording_internal(
             Ok(())
         }
         Err(err_msg) => {
+            crate::logger::error(&format!("Capture failed to start: {err_msg}"));
             let _ = state.update_recorder_metrics(
                 0,
                 0,
@@ -1134,6 +1324,8 @@ pub async fn pause_recording(app: &AppHandle, clear_segments: bool) {
         max_completed_segments_for(state.current_settings().clip_duration_secs) as usize;
     let completed = count.min(max_completed);
     let _ = state.update_recorder_metrics(count, completed, bytes, None, None, None, false, None, None);
+    state.set_reconnecting(false, 0, None);
+    recorder.reset_recovery_count();
     if let Ok((st, app_settings)) = state.set_recording_status(RecordingStatus::Paused) {
         tray::sync_tray(app, st, app_settings.show_tray_status_badge);
     }
@@ -1298,6 +1490,7 @@ pub async fn start_manual_recording(app: &AppHandle) -> Result<(), String> {
                 });
             }
             state.set_manual_recording_state(true, Some(started_unix), 0);
+            crate::logger::info("Manual recording started.");
             if let Ok((st, s)) = state.set_recording_status(RecordingStatus::Active) {
                 tray::sync_tray(app, st, s.show_tray_status_badge);
             }
@@ -1357,6 +1550,7 @@ pub async fn stop_manual_recording(app: &AppHandle) -> Result<Option<crate::clip
     .map_err(|err| format!("Failed to finalize manual recording: {err}"))??;
 
     state.set_manual_recording_state(false, None, 0);
+    crate::logger::info(&format!("Manual recording stopped (elapsed_ms={elapsed_ms})."));
     if let Ok((st, s)) = state.set_recording_status(RecordingStatus::Paused) {
         tray::sync_tray(app, st, s.show_tray_status_badge);
     }
@@ -1735,5 +1929,45 @@ mod tests {
         assert_eq!(remaining.last().unwrap().0.file_name().unwrap(), "seg_000015.ts");
 
         clear_buffer_dir_sync(&dir, true);
+    }
+
+    #[test]
+    fn detects_fatal_dxgi_and_capture_stderr_lines() {
+        assert!(is_fatal_capture_stderr("DXGI_ERROR_ACCESS_LOST while acquiring frame"));
+        assert!(is_fatal_capture_stderr("AcquireNextFrame failed: Access denied"));
+        assert!(is_fatal_capture_stderr("ddagrab: OutputDuplication size changed"));
+        assert!(is_fatal_capture_stderr("frame acquisition failed (0x887a0026)"));
+        assert!(!is_fatal_capture_stderr("frame= 120 fps=60 q=23.0 size=1024kB"));
+        assert!(!is_fatal_capture_stderr(""));
+    }
+
+    #[test]
+    fn detects_stale_buffer_and_backoff_progression() {
+        assert!(!is_buffer_stale(Duration::from_millis(2900), Duration::from_secs(3)));
+        assert!(is_buffer_stale(Duration::from_secs(3), Duration::from_secs(3)));
+        assert!(is_buffer_stale(Duration::from_secs(5), Duration::from_secs(3)));
+        assert_eq!(recovery_backoff_ms(1), 250);
+        assert_eq!(recovery_backoff_ms(2), 500);
+        assert_eq!(recovery_backoff_ms(3), 1000);
+        assert_eq!(recovery_backoff_ms(8), 1000);
+    }
+
+    #[test]
+    fn stale_buffer_flush_clears_old_segments() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("clipper_stale_flush_{nonce}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("seg_000010.ts"), b"old_frame").unwrap();
+        std::fs::write(dir.join("seg_000011.ts"), b"old_frame").unwrap();
+        assert_eq!(list_segments_sorted(&dir).len(), 2);
+
+        let (count, bytes) = flush_stale_buffer_sync(&dir);
+        assert_eq!((count, bytes), (0, 0));
+        assert!(list_segments_sorted(&dir).is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

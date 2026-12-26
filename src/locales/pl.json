@@ -370,5 +370,7 @@
   "settings.privacyTitle": "Lista prywatności",
   "settings.privacyDesc": "ddagrab rejestruje cały ekran, więc bufor pauzuje, gdy aktywna jest aplikacja z listy.",
   "settings.privacyAdd": "Dodaj",
-  "settings.fpsExceedsHz": "{fps} FPS przekracza odświeżanie monitora ({hz} Hz); nagrywanie zostanie bezpiecznie ograniczone."
+  "settings.fpsExceedsHz": "{fps} FPS przekracza odświeżanie monitora ({hz} Hz); nagrywanie zostanie bezpiecznie ograniczone.",
+  "capture.reconnecting": "Ponowne łączenie przechwytywania (próba #{count})…",
+  "capture.reconnectingHint": "Jeśli problem powtarza się w trybie pełnoekranowym, przełącz grę na okno bez ramek."
 }

@@ -370,5 +370,7 @@
   "settings.privacyTitle": "Privacy Blacklist",
   "settings.privacyDesc": "Dahil buong monitor ang kinukunan ng ddagrab, awtomatikong naka-pause ang buffer habang naka-focus ang nakalistang app.",
   "settings.privacyAdd": "Idagdag",
-  "settings.fpsExceedsHz": "Lumampas ang {fps} FPS sa {hz} Hz na refresh rate ng monitor; ligtas itong lilimitahan."
+  "settings.fpsExceedsHz": "Lumampas ang {fps} FPS sa {hz} Hz na refresh rate ng monitor; ligtas itong lilimitahan.",
+  "capture.reconnecting": "Muling kumokonekta ang capture (pagsubok #{count})…",
+  "capture.reconnectingHint": "Kung umuulit ito sa exclusive fullscreen, subukan ang Borderless Windowed."
 }
