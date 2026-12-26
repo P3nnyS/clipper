@@ -2313,6 +2313,149 @@ fn run_mixed_resolution_concat_ffmpeg(
     Err(last_err)
 }
 
+pub(crate) fn read_first_mpegts_pts_90k(path: &Path) -> Option<u64> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut buf = vec![0u8; 64 * 1024];
+    let n = file.read(&mut buf).ok()?;
+    buf.truncate(n);
+
+    let mut offset = 0usize;
+    while offset + 188 <= buf.len() {
+        if buf[offset] != 0x47 {
+            offset += 1;
+            continue;
+        }
+        let pkt = &buf[offset..offset + 188];
+        let pusi = (pkt[1] & 0x40) != 0;
+        if pusi {
+            let afc = (pkt[3] >> 4) & 0x03;
+            let payload_start = match afc {
+                1 => 4usize,
+                3 => 5usize.saturating_add(pkt[4] as usize),
+                _ => {
+                    offset += 188;
+                    continue;
+                }
+            };
+            if payload_start + 14 <= 188
+                && pkt[payload_start] == 0x00
+                && pkt[payload_start + 1] == 0x00
+                && pkt[payload_start + 2] == 0x01
+                && (pkt[payload_start + 7] & 0x80) != 0
+            {
+                let p = &pkt[payload_start + 9..payload_start + 14];
+                let pts = (((p[0] >> 1) & 0x07) as u64) << 30
+                    | (p[1] as u64) << 22
+                    | (((p[2] >> 1) & 0x7F) as u64) << 15
+                    | (p[3] as u64) << 7
+                    | ((p[4] >> 1) & 0x7F) as u64;
+                return Some(pts);
+            }
+        }
+        offset += 188;
+    }
+    None
+}
+
+pub(crate) fn are_mpegts_segments_continuous(segments: &[PathBuf]) -> bool {
+    if segments.len() < 2 {
+        return false;
+    }
+    const PTS_MASK: u64 = (1u64 << 33) - 1;
+    const MAX_GAP_90K: u64 = 5 * 90_000;
+
+    let mut prev_pts: Option<u64> = None;
+    for seg in segments {
+        let is_ts = seg
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("ts"));
+        if !is_ts {
+            return false;
+        }
+        let Some(curr_pts) = read_first_mpegts_pts_90k(seg) else {
+            return false;
+        };
+        if let Some(prev) = prev_pts {
+            let delta = (curr_pts.wrapping_add(1u64 << 33).wrapping_sub(prev)) & PTS_MASK;
+            if delta == 0 || delta > MAX_GAP_90K {
+                return false;
+            }
+        }
+        prev_pts = Some(curr_pts);
+    }
+    true
+}
+
+pub(crate) fn concat_mpegts_to_temp_file(segments: &[PathBuf], dst: &Path) -> Result<(), String> {
+    use std::io::{BufWriter, Read, Write};
+    const TS_PKT_SIZE: usize = 188;
+    const CHUNK_BYTES: usize = TS_PKT_SIZE * 1024;
+
+    let out_file = std::fs::File::create(dst)
+        .map_err(|err| format!("Failed to create temporary TS stream: {err}"))?;
+    let mut writer = BufWriter::with_capacity(256 * 1024, out_file);
+    let mut buf = vec![0u8; CHUNK_BYTES];
+    let mut cc_table = [u8::MAX; 8192];
+
+    for (seg_idx, seg) in segments.iter().enumerate() {
+        let mut src = std::fs::File::open(seg)
+            .map_err(|err| format!("Failed to read segment {}: {err}", seg.display()))?;
+        let mut filled = 0usize;
+        loop {
+            let n = src
+                .read(&mut buf[filled..])
+                .map_err(|err| format!("Failed to read segment {}: {err}", seg.display()))?;
+            if n == 0 {
+                if filled > 0 {
+                    writer
+                        .write_all(&buf[..filled])
+                        .map_err(|err| format!("Failed to write trailing TS bytes: {err}"))?;
+                }
+                break;
+            }
+            filled += n;
+            let aligned = (filled / TS_PKT_SIZE) * TS_PKT_SIZE;
+            for pkt in buf[..aligned].chunks_exact_mut(TS_PKT_SIZE) {
+                if pkt[0] != 0x47 {
+                    continue;
+                }
+                let ts_pid = (((pkt[1] & 0x1F) as usize) << 8) | (pkt[2] as usize);
+                if ts_pid != 0x1FFF {
+                    let has_payload = (pkt[3] & 0x10) != 0;
+                    let next_cc = if cc_table[ts_pid] == u8::MAX {
+                        0
+                    } else if has_payload {
+                        (cc_table[ts_pid] + 1) & 0x0F
+                    } else {
+                        cc_table[ts_pid]
+                    };
+                    cc_table[ts_pid] = next_cc;
+                    pkt[3] = (pkt[3] & 0xF0) | next_cc;
+                    if seg_idx > 0 && (pkt[3] & 0x20) != 0 && pkt[4] >= 1 {
+                        pkt[5] &= !0x80;
+                    }
+                }
+            }
+            if aligned > 0 {
+                writer
+                    .write_all(&buf[..aligned])
+                    .map_err(|err| format!("Failed to append segment {}: {err}", seg.display()))?;
+            }
+            let rem = filled - aligned;
+            if rem > 0 {
+                buf.copy_within(aligned..filled, 0);
+            }
+            filled = rem;
+        }
+    }
+    writer
+        .flush()
+        .map_err(|err| format!("Failed to flush temporary TS stream: {err}"))?;
+    Ok(())
+}
+
 fn run_concat_ffmpeg(
     ffmpeg_path: &Path,
     segments: &[PathBuf],
@@ -2320,26 +2463,48 @@ fn run_concat_ffmpeg(
     final_output: &Path,
     audio_track_count: u32,
 ) -> Result<(), String> {
-    let list_path = temp_dir.join(format!("concat_{}.txt", std::process::id()));
-    let list_content = build_concat_list_content(segments);
-    std::fs::write(&list_path, list_content)
-        .map_err(|err| format!("Failed to write concat list: {err}"))?;
-
     let part_output = final_output.with_extension("part.mp4");
+    let pid = std::process::id();
+    let stream_ts_path = temp_dir.join(format!("stream_{pid}.ts"));
+    let list_path = temp_dir.join(format!("concat_{pid}.txt"));
+
+    let use_continuous_ts = if are_mpegts_segments_continuous(segments) {
+        concat_mpegts_to_temp_file(segments, &stream_ts_path).is_ok()
+    } else {
+        false
+    };
+
     let mut cmd = Command::new(ffmpeg_path);
+    if use_continuous_ts {
+        cmd.args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "mpegts",
+            "-i",
+        ])
+        .arg(&stream_ts_path);
+    } else {
+        let list_content = build_concat_list_content(segments);
+        std::fs::write(&list_path, list_content)
+            .map_err(|err| format!("Failed to write concat list: {err}"))?;
+        cmd.args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+            "-i",
+        ])
+        .arg(&list_path);
+    }
+
     cmd.args([
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-y",
-        "-f",
-        "concat",
-        "-safe",
-        "0",
-        "-i",
-    ])
-    .arg(&list_path)
-    .args([
         "-map",
         "0:v:0",
         "-map",
@@ -2363,7 +2528,11 @@ fn run_concat_ffmpeg(
     configure_background_command(&mut cmd);
 
     let output = cmd.output();
-    let _ = std::fs::remove_file(&list_path);
+    if use_continuous_ts {
+        let _ = std::fs::remove_file(&stream_ts_path);
+    } else {
+        let _ = std::fs::remove_file(&list_path);
+    }
 
     let output = output.map_err(|err| {
         let _ = std::fs::remove_file(&part_output);
@@ -3738,5 +3907,62 @@ mod tests {
         assert!(gfc.contains("scale=640:-1:flags=lanczos"));
         assert!(gfc.contains("palettegen=stats_mode=diff"));
         assert!(gfc.contains("paletteuse=dither=bayer:bayer_scale=5"));
+    }
+
+    #[test]
+    fn detects_continuous_vs_reset_mpegts_segments() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("clipper_ts_cont_test_{nonce}"));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let make_ts_pkt = |pts_90k: u64| -> Vec<u8> {
+            let mut pkt = vec![0xFFu8; 188];
+            pkt[0] = 0x47;
+            pkt[1] = 0x41; // PUSI=1, PID=0x0100
+            pkt[2] = 0x00;
+            pkt[3] = 0x10; // payload only
+            let p = pts_90k & ((1u64 << 33) - 1);
+            let pts_bytes = [
+                0x21 | (((p >> 30) & 0x07) << 1) as u8,
+                ((p >> 22) & 0xFF) as u8,
+                0x01 | (((p >> 15) & 0x7F) << 1) as u8,
+                ((p >> 7) & 0xFF) as u8,
+                0x01 | ((p & 0x7F) << 1) as u8,
+            ];
+            let pes = [
+                0x00, 0x00, 0x01, 0xE0, 0x00, 0x00, 0x80, 0x80, 0x05, pts_bytes[0], pts_bytes[1],
+                pts_bytes[2], pts_bytes[3], pts_bytes[4],
+            ];
+            pkt[4..4 + pes.len()].copy_from_slice(&pes);
+            pkt
+        };
+
+        let s0 = dir.join("seg_000000.ts");
+        let s1 = dir.join("seg_000001.ts");
+        let s2 = dir.join("seg_000002.ts");
+        let s_reset = dir.join("seg_000003.ts");
+        std::fs::write(&s0, make_ts_pkt(126_000)).unwrap();
+        std::fs::write(&s1, make_ts_pkt(216_000)).unwrap();
+        std::fs::write(&s2, make_ts_pkt(306_000)).unwrap();
+        std::fs::write(&s_reset, make_ts_pkt(126_000)).unwrap();
+
+        assert_eq!(read_first_mpegts_pts_90k(&s0), Some(126_000));
+        assert_eq!(read_first_mpegts_pts_90k(&s1), Some(216_000));
+        assert!(are_mpegts_segments_continuous(&[s0.clone(), s1.clone(), s2.clone()]));
+        assert!(!are_mpegts_segments_continuous(std::slice::from_ref(&s0)));
+        assert!(!are_mpegts_segments_continuous(&[s0.clone(), s1.clone(), s_reset]));
+
+        let merged = dir.join("merged.ts");
+        concat_mpegts_to_temp_file(&[s0, s1, s2], &merged).unwrap();
+        let merged_bytes = std::fs::read(&merged).unwrap();
+        assert_eq!(merged_bytes.len(), 188 * 3);
+        assert_eq!(merged_bytes[3] & 0x0F, 0);
+        assert_eq!(merged_bytes[191] & 0x0F, 1);
+        assert_eq!(merged_bytes[379] & 0x0F, 2);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

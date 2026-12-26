@@ -1,6 +1,6 @@
 use std::io::Write;
 use std::net::TcpListener;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -290,7 +290,11 @@ mod imp {
         }
     }
 
-    pub fn start_bridge(loopback: bool, stop_flag: Arc<AtomicBool>) -> Result<AudioBridge, String> {
+    pub fn start_bridge(
+        loopback: bool,
+        stop_flag: Arc<AtomicBool>,
+        session_t0_100ns: Arc<AtomicI64>,
+    ) -> Result<AudioBridge, String> {
         let format = probe_endpoint_format(loopback)?;
         let listener = TcpListener::bind("127.0.0.1:0")
             .map_err(|err| format!("Failed to open audio loopback socket: {err}"))?;
@@ -313,6 +317,7 @@ mod imp {
             .name(thread_name.to_string())
             .spawn(move || {
                 let _com = ComGuard::init_mta();
+                crate::power::boost_realtime_capture_thread();
 
                 // Wait for FFmpeg to connect (bounded timeout so orphaned threads never linger).
                 let accept_deadline = Instant::now() + Duration::from_secs(10);
@@ -385,8 +390,28 @@ mod imp {
                 let mut send_buf = Vec::with_capacity(batch_bytes * 4);
                 let silence_buf = vec![0u8; max_pad_frames * frame_bytes];
                 let mut last_packet_at = Instant::now();
-                let start_time = Instant::now();
+                let now_100ns = crate::power::qpc_now_100ns();
+                let t0_100ns = crate::power::anchor_session_t0(&session_t0_100ns, now_100ns);
                 let mut total_frames_sent: u64 = 0;
+
+                // If another stream (e.g. NativeWgc video) anchored t0 earlier, prepend exact
+                // silence so raw PCM sample 0 aligns directly to the shared QPC origin.
+                let gap_100ns = (now_100ns - t0_100ns).clamp(0, 20_000_000);
+                if gap_100ns >= 100_000 {
+                    let mut gap_frames =
+                        ((gap_100ns as u128 * u128::from(raw_fmt.format.sample_rate)) / 10_000_000)
+                            as usize;
+                    while gap_frames > 0 && !thread_stop.load(Ordering::Relaxed) {
+                        let chunk = gap_frames.min(max_pad_frames);
+                        let bytes = chunk * frame_bytes;
+                        if !write_pcm_resilient(&mut stream, &silence_buf[..bytes]) {
+                            let _ = unsafe { client.Stop() };
+                            return;
+                        }
+                        total_frames_sent += chunk as u64;
+                        gap_frames -= chunk;
+                    }
+                }
 
                 while !thread_stop.load(Ordering::Relaxed) {
                     let mut read_any = false;
@@ -437,12 +462,14 @@ mod imp {
                         read_any = true;
                     }
 
-                    // Fill real-time silence when render endpoint stops emitting loopback packets.
+                    // Fill real-time silence against the shared QPC clock when render endpoint stops emitting packets.
                     if !read_any && last_packet_at.elapsed() >= BATCH_DURATION {
                         let buffered_frames = (send_buf.len() / frame_bytes) as u64;
-                        let expected_frames = (start_time.elapsed().as_secs_f64()
-                            * f64::from(raw_fmt.format.sample_rate))
-                            as u64;
+                        let elapsed_100ns =
+                            (crate::power::qpc_now_100ns() - t0_100ns).max(0) as u128;
+                        let expected_frames =
+                            ((elapsed_100ns * u128::from(raw_fmt.format.sample_rate)) / 10_000_000)
+                                as u64;
                         let deficit = expected_frames
                             .saturating_sub(total_frames_sent + buffered_frames);
                         let pad_frames = (deficit as usize).min(max_pad_frames);
@@ -487,7 +514,11 @@ mod imp {
         AudioAvailability::default()
     }
 
-    pub fn start_bridge(_loopback: bool, _stop_flag: Arc<AtomicBool>) -> Result<AudioBridge, String> {
+    pub fn start_bridge(
+        _loopback: bool,
+        _stop_flag: Arc<AtomicBool>,
+        _session_t0_100ns: Arc<AtomicI64>,
+    ) -> Result<AudioBridge, String> {
         Err("WASAPI is only supported on Windows.".to_string())
     }
 }
@@ -496,10 +527,16 @@ pub fn probe_audio_devices() -> AudioAvailability {
     imp::probe_audio_devices()
 }
 
-pub fn start_system_audio_bridge(stop_flag: Arc<AtomicBool>) -> Result<AudioBridge, String> {
-    imp::start_bridge(true, stop_flag)
+pub fn start_system_audio_bridge(
+    stop_flag: Arc<AtomicBool>,
+    session_t0_100ns: Arc<AtomicI64>,
+) -> Result<AudioBridge, String> {
+    imp::start_bridge(true, stop_flag, session_t0_100ns)
 }
 
-pub fn start_mic_audio_bridge(stop_flag: Arc<AtomicBool>) -> Result<AudioBridge, String> {
-    imp::start_bridge(false, stop_flag)
+pub fn start_mic_audio_bridge(
+    stop_flag: Arc<AtomicBool>,
+    session_t0_100ns: Arc<AtomicI64>,
+) -> Result<AudioBridge, String> {
+    imp::start_bridge(false, stop_flag, session_t0_100ns)
 }

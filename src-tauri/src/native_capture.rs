@@ -1,13 +1,21 @@
+use std::collections::VecDeque;
 use std::io::Write;
 use std::net::TcpListener;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::{mpsc, Arc, Condvar, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crate::encoder;
-use crate::power::HighResTimerGuard;
+use crate::power::{anchor_session_t0, boost_realtime_capture_thread, qpc_now_100ns, HighResTimerGuard};
 use crate::settings::QualityProfile;
+
+const IDLE_HEARTBEAT_100NS: i64 = 2_500_000; // 250 ms
+const PCR_INTERVAL_90K: u64 = 3_600; // 40 ms @ 90 kHz
+const MIN_PTS_STEP_90K: u64 = 90; // 1 ms @ 90 kHz
+const MIN_SUBMIT_STEP_100NS: i64 = 10_000; // 1 ms @ 100 ns
+const NV12_MAILBOX_SLOTS: usize = 6;
+const IN_FLIGHT_PREV_CAP: usize = 2; // + 1 last_submitted = 3 in-flight MFT slots max
 
 #[derive(Debug, Clone)]
 pub struct NativeCaptureConfig {
@@ -26,6 +34,7 @@ pub struct NativeVideoBridge {
     encoder_name: String,
     handle: Option<JoinHandle<()>>,
     stop_flag: Arc<AtomicBool>,
+    wake_signal: Arc<(Mutex<()>, Condvar)>,
     error_slot: Arc<Mutex<Option<String>>>,
 }
 
@@ -60,6 +69,7 @@ impl NativeVideoBridge {
 
     pub fn stop(&mut self) {
         self.stop_flag.store(true, Ordering::SeqCst);
+        self.wake_signal.1.notify_all();
         if let Some(handle) = self.handle.take() {
             let _ = handle.join();
         }
@@ -70,6 +80,11 @@ impl Drop for NativeVideoBridge {
     fn drop(&mut self) {
         self.stop();
     }
+}
+
+/// Converts a normalized 100 ns QPC/WGC timestamp to 90 kHz MPEG-TS PTS ticks.
+pub fn rel_100ns_to_pts_90k(rel_100ns: i64) -> u64 {
+    ((rel_100ns.max(0) as u128) * 9 / 1_000) as u64
 }
 
 /// Computes MPEG-2 CRC32 (polynomial `0x04C11DB7`) for PAT/PMT PSI tables.
@@ -88,12 +103,104 @@ fn mpeg2_crc32(data: &[u8]) -> u32 {
     crc
 }
 
-/// Minimal single-video-stream MPEG-TS muxer so FFmpeg receives exact 90 kHz PTS/PCR timestamps
-/// on every Annex-B H.264 frame (eliminating raw `-f h264` interleaver stalls and warnings).
+/// Real-clock deadline pacer tuned for `180 Hz -> 30 / 60 / 90 / 120 FPS` with half-period
+/// tolerance capped at `3.0 ms`, non-burst stall recovery (preserving 24/30 FPS movie cadence),
+/// and idle desktop heartbeat (`>= 250 ms`) with exact `1.0 s` IDR boundaries.
+#[derive(Debug, Clone)]
+pub struct FramePacer {
+    fps: u32,
+    period_100ns: i64,
+    tol_100ns: i64,
+    seg_dur_100ns: i64,
+    idle_heartbeat_100ns: i64,
+    origin_100ns: Option<i64>,
+    step_count: u64,
+    last_sent_100ns: Option<i64>,
+    next_idr_100ns: i64,
+}
+
+impl FramePacer {
+    pub fn new(fps: u32, segment_duration_secs: u32) -> Self {
+        let fps = fps.clamp(15, 120);
+        let period_100ns = 10_000_000i64 / i64::from(fps);
+        let tol_100ns = (period_100ns / 2).min(30_000); // <= 3.0 ms tolerance
+        let seg_dur_100ns = i64::from(segment_duration_secs.max(1)) * 10_000_000;
+        Self {
+            fps,
+            period_100ns,
+            tol_100ns,
+            seg_dur_100ns,
+            idle_heartbeat_100ns: IDLE_HEARTBEAT_100NS,
+            origin_100ns: None,
+            step_count: 0,
+            last_sent_100ns: None,
+            next_idr_100ns: 0,
+        }
+    }
+
+    /// Evaluates a newly captured real-clock frame timestamp (`100 ns`).
+    /// Returns `Some(force_idr)` when accepted, or `None` when the frame arrived too early.
+    pub fn should_accept_frame(&mut self, rel_100ns: i64) -> Option<bool> {
+        let ts = rel_100ns.max(0);
+        let Some(origin) = self.origin_100ns else {
+            self.origin_100ns = Some(ts);
+            self.step_count = 1;
+            self.last_sent_100ns = Some(ts);
+            self.next_idr_100ns = ts.saturating_add(self.seg_dur_100ns);
+            return Some(true);
+        };
+
+        let deadline =
+            origin.saturating_add(((self.step_count as i128) * 10_000_000i128 / i128::from(self.fps)) as i64);
+
+        if ts < deadline.saturating_sub(self.tol_100ns) {
+            return None;
+        }
+
+        if ts > deadline.saturating_add(self.period_100ns) {
+            // Re-anchor cleanly after stalls or lower-FPS sources (e.g. 24/30 FPS video)
+            // so we never burst-replay frames or invent artificial 3:2 pulldown.
+            self.origin_100ns = Some(ts);
+            self.step_count = 1;
+        } else {
+            self.step_count = self.step_count.saturating_add(1);
+        }
+
+        let force_idr = ts >= self.next_idr_100ns;
+        if force_idr {
+            self.next_idr_100ns = ts.saturating_add(self.seg_dur_100ns);
+        }
+        self.last_sent_100ns = Some(ts);
+        Some(force_idr)
+    }
+
+    /// Polls whether a static desktop heartbeat frame (`>= 250 ms`) or `1.0 s` IDR is due.
+    pub fn poll_idle_heartbeat(&mut self, now_rel_100ns: i64) -> Option<bool> {
+        let last = self.last_sent_100ns?;
+        let now = now_rel_100ns.max(last);
+        let idr_due = now >= self.next_idr_100ns;
+        let hb_due = now.saturating_sub(last) >= self.idle_heartbeat_100ns;
+        if !idr_due && !hb_due {
+            return None;
+        }
+        self.origin_100ns = Some(now);
+        self.step_count = 1;
+        self.last_sent_100ns = Some(now);
+        if idr_due {
+            self.next_idr_100ns = now.saturating_add(self.seg_dur_100ns);
+        }
+        Some(idr_due)
+    }
+}
+
+/// Minimal single-video-stream MPEG-TS muxer emitting real-clock 90 kHz PTS/PCR timestamps
+/// (`DTS = PTS`, `B = 0`), strict monotonicity (`>= 1 ms`), and PCR every `<= 40 ms` or keyframe.
 struct MpegTsVideoMuxer {
     pat_cc: u8,
     pmt_cc: u8,
     vid_cc: u8,
+    last_pts_90k: Option<u64>,
+    last_pcr_90k: Option<u64>,
     buf: Vec<u8>,
 }
 
@@ -103,6 +210,8 @@ impl MpegTsVideoMuxer {
             pat_cc: 0,
             pmt_cc: 0,
             vid_cc: 0,
+            last_pts_90k: None,
+            last_pcr_90k: None,
             buf: Vec::with_capacity(64 * 1024),
         }
     }
@@ -175,16 +284,31 @@ impl MpegTsVideoMuxer {
         ]
     }
 
-    fn write_frame(
+    fn write_frame_real_100ns(
         &mut self,
         writer: &mut impl Write,
         annex_b: &[u8],
-        pts_90k: u64,
+        rel_100ns: i64,
         is_keyframe: bool,
-    ) -> Result<(), String> {
+    ) -> Result<u64, String> {
         if annex_b.is_empty() {
-            return Ok(());
+            return Ok(self.last_pts_90k.unwrap_or(0));
         }
+
+        let raw_pts = rel_100ns_to_pts_90k(rel_100ns);
+        let pts_90k = self
+            .last_pts_90k
+            .map_or(raw_pts, |prev| raw_pts.max(prev.saturating_add(MIN_PTS_STEP_90K)));
+        self.last_pts_90k = Some(pts_90k);
+
+        let emit_pcr = is_keyframe
+            || self
+                .last_pcr_90k
+                .map_or(true, |prev_pcr| pts_90k.saturating_sub(prev_pcr) >= PCR_INTERVAL_90K);
+        if emit_pcr {
+            self.last_pcr_90k = Some(pts_90k);
+        }
+
         self.buf.clear();
         if is_keyframe {
             self.write_pat_pmt();
@@ -243,21 +367,20 @@ impl MpegTsVideoMuxer {
             pkt[1] = if first { 0x41 } else { 0x01 };
             pkt[2] = 0x00; // PID 0x0100
 
-            if first && is_keyframe {
+            if first && emit_pcr {
                 let pcr_base = pts_90k & ((1u64 << 33) - 1);
                 let max_payload = 176usize;
                 let payload_len = rem.min(max_payload);
                 let af_len = 183 - payload_len;
                 pkt[3] = 0x30 | (self.vid_cc & 0x0F);
                 pkt[4] = af_len as u8;
-                pkt[5] = 0x50; // random_access_indicator | PCR_flag
+                pkt[5] = if is_keyframe { 0x50 } else { 0x10 }; // RAI | PCR_flag vs PCR_flag
                 pkt[6] = (pcr_base >> 25) as u8;
                 pkt[7] = (pcr_base >> 17) as u8;
                 pkt[8] = (pcr_base >> 9) as u8;
                 pkt[9] = (pcr_base >> 1) as u8;
                 pkt[10] = (((pcr_base & 1) << 7) as u8) | 0x7E;
                 pkt[11] = 0x00;
-                // bytes 12..188-payload_len are already 0xFF stuffing
                 let start = 188 - payload_len;
                 copy_slice(&mut pkt[start..188], cursor, payload_len);
                 cursor += payload_len;
@@ -284,25 +407,26 @@ impl MpegTsVideoMuxer {
 
         writer
             .write_all(&self.buf)
-            .map_err(|e| format!("Video TCP write failed: {e}"))
+            .map_err(|e| format!("Video TCP write failed: {e}"))?;
+        Ok(pts_90k)
     }
 }
 
 /// Computes target average and peak bitrates (bps) for the Media Foundation Hardware H.264 MFT,
-/// matching `encoder.rs` resolution + FPS + quality profile scaling.
+/// scaled by monitor resolution and FPS with headroom for high-motion FPS games.
 pub fn compute_mf_bitrates_bps(
     resolution: (u32, u32),
     fps: u32,
     profile: QualityProfile,
 ) -> (u32, u32, u32) {
-    let base_max_kbps: u32 = match profile {
-        QualityProfile::Balanced => 9_000,
-        QualityProfile::High => 15_000,
-        QualityProfile::Ultra => 24_000,
+    let (base_max_kbps, avg_ratio): (u32, f64) = match profile {
+        QualityProfile::Balanced => (12_000, 0.70),
+        QualityProfile::High => (20_000, 0.70),
+        QualityProfile::Ultra => (32_000, 0.75),
     };
     let scale = encoder::resolution_bitrate_scale(Some(resolution)) * encoder::fps_bitrate_scale(fps);
     let max_kbps = encoder::scale_bitrate_kbps(base_max_kbps, scale);
-    let avg_kbps = encoder::scale_bitrate_kbps(((base_max_kbps as f64) * 0.65) as u32, scale);
+    let avg_kbps = encoder::scale_bitrate_kbps(((base_max_kbps as f64) * avg_ratio) as u32, scale);
     let buf_bytes = (max_kbps.saturating_mul(1000) / 8).saturating_mul(2).max(256_000);
     (avg_kbps.saturating_mul(1000), max_kbps.saturating_mul(1000), buf_bytes)
 }
@@ -311,17 +435,17 @@ pub fn compute_mf_bitrates_bps(
 mod imp {
     use super::*;
     use windows::core::{Interface, GUID};
-    use windows::Win32::Foundation::HMODULE;
-    use windows::Win32::System::Variant::VARIANT;
     use windows::Foundation::TypedEventHandler;
     use windows::Graphics::Capture::{
-        Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession,
+        Direct3D11CaptureFrame, Direct3D11CaptureFramePool, GraphicsCaptureItem,
+        GraphicsCaptureSession,
     };
     use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
     use windows::Graphics::DirectX::DirectXPixelFormat;
     use windows::Graphics::SizeInt32;
-    use windows::Win32::Foundation::RECT;
+    use windows::Win32::Foundation::{HMODULE, RECT};
     use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
+    use windows::Win32::Graphics::Direct3D10::ID3D10Multithread;
     use windows::Win32::Graphics::Direct3D11::{
         D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Multithread,
         ID3D11Texture2D, ID3D11VideoContext, ID3D11VideoContext1, ID3D11VideoDevice,
@@ -343,33 +467,38 @@ mod imp {
         CreateDXGIFactory1, IDXGIAdapter, IDXGIAdapter1, IDXGIDevice, IDXGIFactory1,
         IDXGIResource,
     };
-    use windows::Win32::Graphics::Gdi::{EnumDisplaySettingsW, DEVMODEW, ENUM_CURRENT_SETTINGS, HMONITOR};
+    use windows::Win32::Graphics::Gdi::{
+        EnumDisplaySettingsW, DEVMODEW, ENUM_CURRENT_SETTINGS, HMONITOR,
+    };
     use windows::Win32::Media::MediaFoundation::{
-        eAVEncCommonRateControlMode_PeakConstrainedVBR, eAVEncH264VLevel5_2,
-        eAVEncH264VProfile_High, ICodecAPI, IMFActivate, IMFDXGIDeviceManager,
-        IMFMediaEventGenerator, IMFMediaType, IMFTransform, MFCreateDXGIDeviceManager,
-        MFCreateDXGISurfaceBuffer, MFCreateMediaType, MFCreateSample, MFMediaType_Video,
-        MFStartup, MFTEnumEx, MFVideoFormat_H264, MFVideoFormat_NV12,
-        MFVideoInterlace_Progressive, MFNominalRange_16_235, MFVideoPrimaries_BT709,
-        MFVideoTransFunc_709, MFVideoTransferMatrix_BT709,
-        CODECAPI_AVEncCommonBufferSize, CODECAPI_AVEncCommonLowLatency,
-        CODECAPI_AVEncCommonMaxBitRate, CODECAPI_AVEncCommonMeanBitRate,
+        eAVEncCommonRateControlMode_PeakConstrainedVBR, eAVEncCommonRateControlMode_Quality,
+        eAVEncH264VLevel5_2, eAVEncH264VProfile_High, ICodecAPI, IMFActivate,
+        IMFDXGIDeviceManager, IMFMediaEventGenerator, IMFMediaType, IMFTransform,
+        MFCreateDXGIDeviceManager, MFCreateDXGISurfaceBuffer, MFCreateMediaType, MFCreateSample,
+        MFMediaType_Video, MFNominalRange_16_235, MFStartup, MFTEnumEx, MFVideoFormat_H264,
+        MFVideoFormat_NV12, MFVideoInterlace_Progressive, MFVideoPrimaries_BT709,
+        MFVideoTransFunc_709, MFVideoTransferMatrix_BT709, CODECAPI_AVEncCommonBufferSize,
+        CODECAPI_AVEncCommonLowLatency, CODECAPI_AVEncCommonMaxBitRate,
+        CODECAPI_AVEncCommonMeanBitRate, CODECAPI_AVEncCommonQuality,
         CODECAPI_AVEncCommonQualityVsSpeed, CODECAPI_AVEncCommonRateControlMode,
         CODECAPI_AVEncMPVDefaultBPictureCount, CODECAPI_AVEncMPVGOPSize,
-        CODECAPI_AVEncVideoForceKeyFrame, METransformHaveOutput, METransformNeedInput,
-        MFSTARTUP_NOSOCKET, MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG_HARDWARE,
-        MFT_ENUM_FLAG_SORTANDFILTER, MFT_FRIENDLY_NAME_Attribute,
+        CODECAPI_AVEncVideoForceKeyFrame, CODECAPI_AVLowLatencyMode, METransformHaveOutput,
+        METransformNeedInput, MFSTARTUP_NOSOCKET, MFT_CATEGORY_VIDEO_ENCODER,
+        MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_SORTANDFILTER, MFT_FRIENDLY_NAME_Attribute,
         MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, MFT_MESSAGE_NOTIFY_START_OF_STREAM,
         MFT_MESSAGE_SET_D3D_MANAGER, MFT_OUTPUT_DATA_BUFFER,
-        MFT_OUTPUT_STREAM_PROVIDES_SAMPLES, MFT_REGISTER_TYPE_INFO, MF_MT_AVG_BITRATE,
-        MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE,
-        MF_MT_MPEG2_LEVEL, MF_MT_MPEG2_PROFILE, MF_MT_SUBTYPE, MF_MT_TRANSFER_FUNCTION,
-        MF_MT_VIDEO_NOMINAL_RANGE, MF_MT_VIDEO_PRIMARIES, MF_MT_YUV_MATRIX,
-        MF_TRANSFORM_ASYNC, MF_TRANSFORM_ASYNC_UNLOCK, MF_VERSION,
+        MFT_OUTPUT_STREAM_PROVIDES_SAMPLES, MFT_REGISTER_TYPE_INFO, MF_EVENT_FLAG_NO_WAIT,
+        MF_E_NOTACCEPTING, MF_E_NO_EVENTS_AVAILABLE, MF_E_TRANSFORM_NEED_MORE_INPUT,
+        MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE,
+        MF_MT_MAJOR_TYPE, MF_MT_MPEG2_LEVEL, MF_MT_MPEG2_PROFILE, MF_MT_SUBTYPE,
+        MF_MT_TRANSFER_FUNCTION, MF_MT_VIDEO_NOMINAL_RANGE, MF_MT_VIDEO_PRIMARIES,
+        MF_MT_YUV_MATRIX, MF_SA_D3D11_AWARE, MF_TRANSFORM_ASYNC, MF_TRANSFORM_ASYNC_UNLOCK,
+        MF_VERSION,
     };
     use windows::Win32::System::Com::{
         CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_MULTITHREADED,
     };
+    use windows::Win32::System::Variant::VARIANT;
     use windows::Win32::System::WinRT::Direct3D11::{
         CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess,
     };
@@ -377,6 +506,36 @@ mod imp {
     use windows::Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED};
 
     static MF_INIT: OnceLock<Result<(), String>> = OnceLock::new();
+
+    struct EncodedPacket {
+        bytes: Vec<u8>,
+        rel_100ns: i64,
+        is_keyframe: bool,
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum SubmitOutcome {
+        Accepted,
+        NotAccepting,
+    }
+
+    struct MailboxState {
+        free_slots: VecDeque<usize>,
+        latest: Option<(usize, i64)>,
+        wgc_events: u64,
+        wgc_dropped_stale: u64,
+    }
+
+    impl MailboxState {
+        fn new(slot_count: usize) -> Self {
+            Self {
+                free_slots: (0..slot_count).collect(),
+                latest: None,
+                wgc_events: 0,
+                wgc_dropped_stale: 0,
+            }
+        }
+    }
 
     fn ensure_mf_startup() -> Result<(), String> {
         MF_INIT
@@ -495,12 +654,19 @@ mod imp {
             )
             .map_err(|e| format!("D3D11CreateDevice failed: {e}"))?;
 
-            let device = device.ok_or_else(|| "D3D11CreateDevice returned null device".to_string())?;
+            let device =
+                device.ok_or_else(|| "D3D11CreateDevice returned null device".to_string())?;
             let context =
                 context.ok_or_else(|| "D3D11CreateDevice returned null context".to_string())?;
 
+            if let Ok(mt) = device.cast::<ID3D11Multithread>() {
+                let _ = mt.SetMultithreadProtected(true);
+            }
             if let Ok(mt) = context.cast::<ID3D11Multithread>() {
                 let _ = mt.SetMultithreadProtected(true);
+            }
+            if let Ok(mt10) = device.cast::<ID3D10Multithread>() {
+                let _ = mt10.SetMultithreadProtected(true);
             }
             Ok((device, context))
         }
@@ -508,22 +674,30 @@ mod imp {
 
     fn create_capture_item_for_monitor(hmon: HMONITOR) -> Result<GraphicsCaptureItem, String> {
         unsafe {
-            let interop = windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()
-                .map_err(|e| format!("IGraphicsCaptureItemInterop unavailable: {e}"))?;
+            let interop =
+                windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()
+                    .map_err(|e| format!("IGraphicsCaptureItemInterop unavailable: {e}"))?;
             interop
                 .CreateForMonitor::<GraphicsCaptureItem>(hmon)
                 .map_err(|e| format!("CreateForMonitor failed: {e}"))
         }
     }
 
-    fn create_bgra_texture(device: &ID3D11Device, width: u32, height: u32) -> Result<ID3D11Texture2D, String> {
+    fn create_bgra_texture(
+        device: &ID3D11Device,
+        width: u32,
+        height: u32,
+    ) -> Result<ID3D11Texture2D, String> {
         let desc = D3D11_TEXTURE2D_DESC {
             Width: width,
             Height: height,
             MipLevels: 1,
             ArraySize: 1,
             Format: DXGI_FORMAT_B8G8R8A8_UNORM,
-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
             Usage: D3D11_USAGE_DEFAULT,
             BindFlags: (D3D11_BIND_SHADER_RESOURCE.0 | D3D11_BIND_RENDER_TARGET.0) as u32,
             CPUAccessFlags: 0,
@@ -538,14 +712,21 @@ mod imp {
         }
     }
 
-    fn create_nv12_texture(device: &ID3D11Device, width: u32, height: u32) -> Result<ID3D11Texture2D, String> {
+    fn create_nv12_texture(
+        device: &ID3D11Device,
+        width: u32,
+        height: u32,
+    ) -> Result<ID3D11Texture2D, String> {
         let desc = D3D11_TEXTURE2D_DESC {
             Width: width,
             Height: height,
             MipLevels: 1,
             ArraySize: 1,
             Format: DXGI_FORMAT_NV12,
-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
             Usage: D3D11_USAGE_DEFAULT,
             BindFlags: (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_VIDEO_ENCODER.0) as u32,
             CPUAccessFlags: 0,
@@ -565,6 +746,7 @@ mod imp {
         processor: ID3D11VideoProcessor,
         input_view: ID3D11VideoProcessorInputView,
         output_views: Vec<ID3D11VideoProcessorOutputView>,
+        bt709_configured: bool,
     }
 
     impl VideoColorConverter {
@@ -587,10 +769,16 @@ mod imp {
 
                 let content_desc = D3D11_VIDEO_PROCESSOR_CONTENT_DESC {
                     InputFrameFormat: D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE,
-                    InputFrameRate: DXGI_RATIONAL { Numerator: fps, Denominator: 1 },
+                    InputFrameRate: DXGI_RATIONAL {
+                        Numerator: fps,
+                        Denominator: 1,
+                    },
                     InputWidth: width,
                     InputHeight: height,
-                    OutputFrameRate: DXGI_RATIONAL { Numerator: fps, Denominator: 1 },
+                    OutputFrameRate: DXGI_RATIONAL {
+                        Numerator: fps,
+                        Denominator: 1,
+                    },
                     OutputWidth: width,
                     OutputHeight: height,
                     Usage: D3D11_VIDEO_USAGE_OPTIMAL_QUALITY,
@@ -613,7 +801,7 @@ mod imp {
                 video_context.VideoProcessorSetOutputTargetRect(&processor, true, Some(&rect));
 
                 // Full RGB sRGB/709 -> TV-range BT.709 YCbCr conversion directly on GPU.
-                if let Ok(vc1) = video_context.cast::<ID3D11VideoContext1>() {
+                let bt709_configured = if let Ok(vc1) = video_context.cast::<ID3D11VideoContext1>() {
                     vc1.VideoProcessorSetStreamColorSpace1(
                         &processor,
                         0,
@@ -623,7 +811,10 @@ mod imp {
                         &processor,
                         DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709,
                     );
-                }
+                    true
+                } else {
+                    false
+                };
 
                 let in_desc = D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC {
                     FourCC: 0,
@@ -638,7 +829,12 @@ mod imp {
                 let mut input_view: Option<ID3D11VideoProcessorInputView> = None;
                 let src_res: ID3D11Texture2D = src_bgra.clone();
                 video_device
-                    .CreateVideoProcessorInputView(&src_res, &enumerator, &in_desc, Some(&mut input_view))
+                    .CreateVideoProcessorInputView(
+                        &src_res,
+                        &enumerator,
+                        &in_desc,
+                        Some(&mut input_view),
+                    )
                     .map_err(|e| format!("CreateVideoProcessorInputView failed: {e}"))?;
                 let input_view =
                     input_view.ok_or_else(|| "VideoProcessorInputView null".to_string())?;
@@ -655,9 +851,15 @@ mod imp {
                     };
                     let mut ov: Option<ID3D11VideoProcessorOutputView> = None;
                     video_device
-                        .CreateVideoProcessorOutputView(tex, &enumerator, &out_desc, Some(&mut ov))
+                        .CreateVideoProcessorOutputView(
+                            tex,
+                            &enumerator,
+                            &out_desc,
+                            Some(&mut ov),
+                        )
                         .map_err(|e| format!("CreateVideoProcessorOutputView failed: {e}"))?;
-                    output_views.push(ov.ok_or_else(|| "VideoProcessorOutputView null".to_string())?);
+                    output_views
+                        .push(ov.ok_or_else(|| "VideoProcessorOutputView null".to_string())?);
                 }
 
                 Ok(Self {
@@ -665,6 +867,7 @@ mod imp {
                     processor,
                     input_view,
                     output_views,
+                    bt709_configured,
                 })
             }
         }
@@ -683,7 +886,6 @@ mod imp {
                     0,
                     &streams,
                 );
-                // Drop cloned input-view COM ref manually after VideoProcessorBlt completes.
                 let _ = core::mem::ManuallyDrop::into_inner(
                     std::ptr::read(&streams[0].pInputSurface),
                 );
@@ -692,10 +894,10 @@ mod imp {
         }
     }
 
-    fn set_codec_u32(codec: &ICodecAPI, guid: &GUID, value: u32) {
+    fn try_set_codec_u32(codec: &ICodecAPI, guid: &GUID, value: u32) -> bool {
         unsafe {
             let var = VARIANT::from(value);
-            let _ = codec.SetValue(guid, &var);
+            codec.SetValue(guid, &var).is_ok()
         }
     }
 
@@ -713,6 +915,7 @@ mod imp {
         provides_samples: bool,
         _dxgi_manager: IMFDXGIDeviceManager,
         friendly_name: String,
+        rate_control_label: String,
     }
 
     impl HardwareH264Encoder {
@@ -808,9 +1011,7 @@ mod imp {
                             is_async = true;
                             let _ = attrs.SetUINT32(&MF_TRANSFORM_ASYNC_UNLOCK, 1);
                         }
-                        d3d11_aware = attrs
-                            .GetUINT32(&windows::Win32::Media::MediaFoundation::MF_SA_D3D11_AWARE)
-                            .unwrap_or(0);
+                        d3d11_aware = attrs.GetUINT32(&MF_SA_D3D11_AWARE).unwrap_or(0);
                     }
 
                     if d3d11_aware == 0 {
@@ -835,27 +1036,49 @@ mod imp {
                 }
 
                 let (mft, friendly_name, is_async) = chosen.ok_or(last_err)?;
-
                 let (avg_bps, max_bps, buf_bytes) =
                     compute_mf_bitrates_bps((width, height), fps, profile);
+                let quality_val: u32 = match profile {
+                    QualityProfile::Balanced => 68,
+                    QualityProfile::High => 78,
+                    QualityProfile::Ultra => 86,
+                };
 
                 let codec_api = mft.cast::<ICodecAPI>().ok();
+                let mut rate_control_label = format!(
+                    "PeakConstrainedVBR(avg={}k,max={}k)",
+                    avg_bps / 1000,
+                    max_bps / 1000
+                );
                 if let Some(ref codec) = codec_api {
-                    set_codec_u32(
+                    let q_ok = try_set_codec_u32(
                         codec,
                         &CODECAPI_AVEncCommonRateControlMode,
-                        eAVEncCommonRateControlMode_PeakConstrainedVBR.0 as u32,
-                    );
-                    set_codec_u32(codec, &CODECAPI_AVEncCommonMeanBitRate, avg_bps);
-                    set_codec_u32(codec, &CODECAPI_AVEncCommonMaxBitRate, max_bps);
-                    set_codec_u32(codec, &CODECAPI_AVEncCommonBufferSize, buf_bytes);
-                    set_codec_u32(codec, &CODECAPI_AVEncCommonQualityVsSpeed, 33);
-                    set_codec_u32(
+                        eAVEncCommonRateControlMode_Quality.0 as u32,
+                    ) && try_set_codec_u32(codec, &CODECAPI_AVEncCommonQuality, quality_val);
+                    if q_ok {
+                        let _ = try_set_codec_u32(codec, &CODECAPI_AVEncCommonMaxBitRate, max_bps);
+                        let _ = try_set_codec_u32(codec, &CODECAPI_AVEncCommonBufferSize, buf_bytes);
+                        rate_control_label =
+                            format!("Quality(q={quality_val},cap={}k)", max_bps / 1000);
+                    } else {
+                        let _ = try_set_codec_u32(
+                            codec,
+                            &CODECAPI_AVEncCommonRateControlMode,
+                            eAVEncCommonRateControlMode_PeakConstrainedVBR.0 as u32,
+                        );
+                        let _ = try_set_codec_u32(codec, &CODECAPI_AVEncCommonMeanBitRate, avg_bps);
+                        let _ = try_set_codec_u32(codec, &CODECAPI_AVEncCommonMaxBitRate, max_bps);
+                        let _ = try_set_codec_u32(codec, &CODECAPI_AVEncCommonBufferSize, buf_bytes);
+                    }
+                    let _ = try_set_codec_u32(codec, &CODECAPI_AVEncCommonQualityVsSpeed, 50);
+                    let _ = try_set_codec_u32(
                         codec,
                         &CODECAPI_AVEncMPVGOPSize,
                         fps.max(1) * segment_duration_secs.max(1),
                     );
-                    set_codec_u32(codec, &CODECAPI_AVEncMPVDefaultBPictureCount, 0);
+                    let _ = try_set_codec_u32(codec, &CODECAPI_AVEncMPVDefaultBPictureCount, 0);
+                    set_codec_bool(codec, &CODECAPI_AVLowLatencyMode, true);
                     set_codec_bool(codec, &CODECAPI_AVEncCommonLowLatency, true);
                 }
 
@@ -934,13 +1157,14 @@ mod imp {
                     provides_samples,
                     _dxgi_manager: dxgi_manager,
                     friendly_name,
+                    rate_control_label,
                 })
             }
         }
 
         fn force_keyframe(&self) {
             if let Some(ref codec) = self.codec_api {
-                set_codec_u32(codec, &CODECAPI_AVEncVideoForceKeyFrame, 1);
+                let _ = try_set_codec_u32(codec, &CODECAPI_AVEncVideoForceKeyFrame, 1);
             }
         }
 
@@ -949,34 +1173,34 @@ mod imp {
             tex: &ID3D11Texture2D,
             sample_time_100ns: i64,
             duration_100ns: i64,
-        ) -> Result<(), String> {
+        ) -> Result<SubmitOutcome, String> {
             unsafe {
                 let dxgi_res: IDXGIResource = tex.cast().map_err(|e| e.to_string())?;
-                let buffer = MFCreateDXGISurfaceBuffer(
-                    &ID3D11Texture2D::IID,
-                    &dxgi_res,
-                    0,
-                    false,
-                )
-                .map_err(|e| format!("MFCreateDXGISurfaceBuffer failed: {e}"))?;
+                let buffer =
+                    MFCreateDXGISurfaceBuffer(&ID3D11Texture2D::IID, &dxgi_res, 0, false)
+                        .map_err(|e| format!("MFCreateDXGISurfaceBuffer failed: {e}"))?;
                 let sample = MFCreateSample().map_err(|e| format!("MFCreateSample failed: {e}"))?;
                 sample.AddBuffer(&buffer).map_err(|e| e.to_string())?;
-                sample.SetSampleTime(sample_time_100ns).map_err(|e| e.to_string())?;
-                sample.SetSampleDuration(duration_100ns).map_err(|e| e.to_string())?;
-                self.mft
-                    .ProcessInput(0, &sample, 0)
-                    .map_err(|e| format!("MFT::ProcessInput failed: {e}"))
+                sample
+                    .SetSampleTime(sample_time_100ns)
+                    .map_err(|e| e.to_string())?;
+                sample
+                    .SetSampleDuration(duration_100ns)
+                    .map_err(|e| e.to_string())?;
+                match self.mft.ProcessInput(0, &sample, 0) {
+                    Ok(()) => Ok(SubmitOutcome::Accepted),
+                    Err(e) if e.code() == MF_E_NOTACCEPTING => Ok(SubmitOutcome::NotAccepting),
+                    Err(e) => Err(format!("MFT::ProcessInput failed: {e}")),
+                }
             }
         }
 
-        fn drain_output(
+        fn drain_output_packet(
             &self,
-            muxer: &mut MpegTsVideoMuxer,
-            writer: &mut impl Write,
-            pts_90k: u64,
-        ) -> Result<usize, String> {
+            pts_fifo: &mut VecDeque<i64>,
+            last_out_100ns: &mut i64,
+        ) -> Result<Option<EncodedPacket>, String> {
             unsafe {
-                let mut total_written = 0usize;
                 let mut out_buf = MFT_OUTPUT_DATA_BUFFER {
                     dwStreamID: 0,
                     pSample: core::mem::ManuallyDrop::new(None),
@@ -988,11 +1212,26 @@ mod imp {
                     out_buf.pSample = core::mem::ManuallyDrop::new(Some(s));
                 }
                 let mut status: u32 = 0;
-                let res = self.mft.ProcessOutput(0, std::slice::from_mut(&mut out_buf), &mut status);
+                let res =
+                    self.mft
+                        .ProcessOutput(0, std::slice::from_mut(&mut out_buf), &mut status);
                 let sample_opt = core::mem::ManuallyDrop::take(&mut out_buf.pSample);
                 let _events_opt = core::mem::ManuallyDrop::take(&mut out_buf.pEvents);
-                if res.is_ok() {
-                    if let Some(sample) = sample_opt {
+                match res {
+                    Ok(()) => {
+                        let Some(sample) = sample_opt else {
+                            return Ok(None);
+                        };
+                        let sample_ts = sample.GetSampleTime().ok();
+                        let fifo_ts = pts_fifo.pop_front();
+                        let rel_100ns = match (sample_ts, fifo_ts) {
+                            (Some(st), Some(ft)) if (st - ft).abs() <= 5_000_000 => st,
+                            (_, Some(ft)) => ft,
+                            (Some(st), None) => st,
+                            (None, None) => *last_out_100ns,
+                        };
+                        *last_out_100ns = rel_100ns;
+
                         let media_buf = sample
                             .ConvertToContiguousBuffer()
                             .map_err(|e| format!("ConvertToContiguousBuffer failed: {e}"))?;
@@ -1001,22 +1240,31 @@ mod imp {
                         media_buf
                             .Lock(&mut ptr_data, None, Some(&mut cur_len))
                             .map_err(|e| format!("MediaBuffer::Lock failed: {e}"))?;
-                        let bytes = std::slice::from_raw_parts(ptr_data, cur_len as usize);
-                        let is_key = MpegTsVideoMuxer::is_annex_b_idr(bytes);
-                        let write_res = muxer.write_frame(writer, bytes, pts_90k, is_key);
+                        let bytes =
+                            std::slice::from_raw_parts(ptr_data, cur_len as usize).to_vec();
                         let _ = media_buf.Unlock();
-                        write_res?;
-                        total_written += cur_len as usize;
+                        if bytes.is_empty() {
+                            return Ok(None);
+                        }
+                        let is_keyframe = MpegTsVideoMuxer::is_annex_b_idr(&bytes);
+                        Ok(Some(EncodedPacket {
+                            bytes,
+                            rel_100ns,
+                            is_keyframe,
+                        }))
                     }
+                    Err(e) if e.code() == MF_E_TRANSFORM_NEED_MORE_INPUT => Ok(None),
+                    Err(e) => Err(format!("MFT::ProcessOutput failed: {e}")),
                 }
-                Ok(total_written)
             }
         }
     }
 
-    pub fn start_native_capture_bridge(
+    pub fn start_native_capture_bridge_impl(
         config: NativeCaptureConfig,
         stop_flag: Arc<AtomicBool>,
+        session_t0_100ns: Arc<AtomicI64>,
+        test_stall: Option<(u64, u64)>,
     ) -> Result<NativeVideoBridge, String> {
         ensure_mf_startup()?;
         let (_, _, width, height, _) = find_adapter_and_monitor(config.output_idx)?;
@@ -1030,8 +1278,10 @@ mod imp {
             .set_nonblocking(true)
             .map_err(|e| format!("Failed to set video socket nonblocking: {e}"))?;
 
-        let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel::<Result<String, String>>(1);
+        let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<String, String>>(1);
         let thread_stop = Arc::clone(&stop_flag);
+        let wake_signal = Arc::new((Mutex::new(()), Condvar::new()));
+        let wake_for_thread = Arc::clone(&wake_signal);
         let error_slot = Arc::new(Mutex::new(None));
         let err_clone = Arc::clone(&error_slot);
         let fps = config.fps.clamp(15, 120);
@@ -1041,14 +1291,17 @@ mod imp {
             .spawn(move || {
                 let _com = ComThreadGuard::init();
                 let _timer = HighResTimerGuard::acquire();
+                boost_realtime_capture_thread();
 
                 let setup = (|| -> Result<_, String> {
-                    let (adapter, hmon, w, h, vendor_id) = find_adapter_and_monitor(config.output_idx)?;
+                    let (adapter, hmon, w, h, vendor_id) =
+                        find_adapter_and_monitor(config.output_idx)?;
                     let (device, context) = create_d3d11_device_for_adapter(&adapter)?;
                     let dxgi_device: IDXGIDevice = device.cast().map_err(|e| e.to_string())?;
                     let winrt_insp = unsafe { CreateDirect3D11DeviceFromDXGIDevice(&dxgi_device) }
                         .map_err(|e| format!("CreateDirect3D11DeviceFromDXGIDevice failed: {e}"))?;
-                    let winrt_device: IDirect3DDevice = winrt_insp.cast().map_err(|e| e.to_string())?;
+                    let winrt_device: IDirect3DDevice =
+                        winrt_insp.cast().map_err(|e| e.to_string())?;
 
                     let item = create_capture_item_for_monitor(hmon)?;
                     let size = SizeInt32 {
@@ -1070,12 +1323,11 @@ mod imp {
                     let _ = session.SetIsBorderRequired(false);
 
                     let shared_bgra = create_bgra_texture(&device, w, h)?;
-                    let nv12_ring = vec![
-                        create_nv12_texture(&device, w, h)?,
-                        create_nv12_texture(&device, w, h)?,
-                        create_nv12_texture(&device, w, h)?,
-                    ];
-                    let converter = VideoColorConverter::new(
+                    let mut nv12_ring = Vec::with_capacity(NV12_MAILBOX_SLOTS);
+                    for _ in 0..NV12_MAILBOX_SLOTS {
+                        nv12_ring.push(create_nv12_texture(&device, w, h)?);
+                    }
+                    let converter = Arc::new(VideoColorConverter::new(
                         &device,
                         &context,
                         w,
@@ -1083,7 +1335,7 @@ mod imp {
                         fps,
                         &shared_bgra,
                         &nv12_ring,
-                    )?;
+                    )?);
                     let enc = HardwareH264Encoder::new(
                         &device,
                         vendor_id,
@@ -1093,49 +1345,126 @@ mod imp {
                         config.segment_duration_secs,
                         config.quality_profile,
                     )?;
+                    crate::logger::info(&format!(
+                        "Native WGC initialized: enc='{}' {}x{}@{}fps rc={} bt709_vp={}",
+                        enc.friendly_name,
+                        w,
+                        h,
+                        fps,
+                        enc.rate_control_label,
+                        converter.bt709_configured,
+                    ));
 
-                    let frame_lock = Arc::new(Mutex::new((context.clone(), shared_bgra.clone())));
-                    let frame_seq = Arc::new(AtomicU64::new(0));
-                    let lock_cb = Arc::clone(&frame_lock);
-                    let seq_cb = Arc::clone(&frame_seq);
+                    let mailbox = Arc::new((
+                        Mutex::new(MailboxState::new(NV12_MAILBOX_SLOTS)),
+                        Condvar::new(),
+                    ));
+                    let gpu_ctx_lock = Arc::new(Mutex::new((context.clone(), shared_bgra.clone())));
+
+                    let mb_cb = Arc::clone(&mailbox);
+                    let gpu_cb = Arc::clone(&gpu_ctx_lock);
+                    let conv_cb = Arc::clone(&converter);
                     let err_cb = Arc::clone(&err_clone);
                     let stop_cb = Arc::clone(&thread_stop);
+                    let wake_cb = Arc::clone(&wake_for_thread);
 
                     let token = frame_pool
-                        .FrameArrived(&TypedEventHandler::<Direct3D11CaptureFramePool, windows::core::IInspectable>::new(
-                            move |pool_opt, _| {
-                                if let Some(pool) = pool_opt.as_ref() {
-                                    if let Ok(frame) = pool.TryGetNextFrame() {
-                                        if let Ok(surface) = frame.Surface() {
-                                            if let Ok(access) = surface.cast::<IDirect3DDxgiInterfaceAccess>() {
-                                                if let Ok(tex) = unsafe { access.GetInterface::<ID3D11Texture2D>() } {
-                                                    let mut td = D3D11_TEXTURE2D_DESC::default();
-                                                    unsafe { tex.GetDesc(&mut td) };
-                                                    if td.Width == w && td.Height == h {
-                                                        if let Ok(guard) = lock_cb.lock() {
-                                                            unsafe {
-                                                                guard.0.CopyResource(&guard.1, &tex);
-                                                                guard.0.Flush();
-                                                            }
-                                                            seq_cb.fetch_add(1, Ordering::Release);
-                                                        }
-                                                    } else if !stop_cb.swap(true, Ordering::SeqCst) {
-                                                        if let Ok(mut slot) = err_cb.lock() {
-                                                            *slot = Some(format!(
-                                                                "format changed: capture resolution changed from {w}x{h} to {}x{}",
-                                                                td.Width, td.Height
-                                                            ));
-                                                        }
-                                                    }
+                        .FrameArrived(&TypedEventHandler::<
+                            Direct3D11CaptureFramePool,
+                            windows::core::IInspectable,
+                        >::new(move |pool_opt, _| {
+                            let Some(pool) = pool_opt.as_ref() else {
+                                return Ok(());
+                            };
+
+                            // Drain ALL queued frames non-blockingly and keep only the freshest.
+                            let mut newest: Option<Direct3D11CaptureFrame> = None;
+                            let mut drained_stale: u64 = 0;
+                            while let Ok(frame) = pool.TryGetNextFrame() {
+                                if let Some(prev) = newest.replace(frame) {
+                                    let _ = prev.Close();
+                                    drained_stale += 1;
+                                }
+                            }
+                            let Some(frame) = newest else {
+                                return Ok(());
+                            };
+
+                            let frame_ts_100ns = frame
+                                .SystemRelativeTime()
+                                .map(|t| t.Duration)
+                                .unwrap_or_else(|_| qpc_now_100ns());
+
+                            if let Ok(surface) = frame.Surface() {
+                                if let Ok(access) = surface.cast::<IDirect3DDxgiInterfaceAccess>() {
+                                    if let Ok(tex) =
+                                        unsafe { access.GetInterface::<ID3D11Texture2D>() }
+                                    {
+                                        let mut td = D3D11_TEXTURE2D_DESC::default();
+                                        unsafe { tex.GetDesc(&mut td) };
+                                        if td.Width != w || td.Height != h {
+                                            if !stop_cb.swap(true, Ordering::SeqCst) {
+                                                if let Ok(mut slot) = err_cb.lock() {
+                                                    *slot = Some(format!(
+                                                        "format changed: capture resolution changed from {w}x{h} to {}x{}",
+                                                        td.Width, td.Height
+                                                    ));
                                                 }
                                             }
+                                            let _ = frame.Close();
+                                            mb_cb.1.notify_all();
+                                            wake_cb.1.notify_all();
+                                            return Ok(());
                                         }
-                                        let _ = frame.Close();
+
+                                        let dst_slot_opt = {
+                                            if let Ok(mut mb) = mb_cb.0.lock() {
+                                                mb.wgc_dropped_stale += drained_stale;
+                                                if let Some(s) = mb.free_slots.pop_front() {
+                                                    Some(s)
+                                                } else if let Some((stale_s, _)) = mb.latest.take()
+                                                {
+                                                    mb.wgc_dropped_stale += 1;
+                                                    Some(stale_s)
+                                                } else {
+                                                    None
+                                                }
+                                            } else {
+                                                None
+                                            }
+                                        };
+
+                                        if let Some(dst_slot) = dst_slot_opt {
+                                            let converted = if let Ok(guard) = gpu_cb.lock() {
+                                                unsafe {
+                                                    guard.0.CopyResource(&guard.1, &tex);
+                                                }
+                                                conv_cb.convert_to_slot(dst_slot).is_ok()
+                                            } else {
+                                                false
+                                            };
+
+                                            if let Ok(mut mb) = mb_cb.0.lock() {
+                                                if converted {
+                                                    if let Some((prev_s, _)) =
+                                                        mb.latest.replace((dst_slot, frame_ts_100ns))
+                                                    {
+                                                        mb.free_slots.push_back(prev_s);
+                                                        mb.wgc_dropped_stale += 1;
+                                                    }
+                                                    mb.wgc_events += 1;
+                                                } else {
+                                                    mb.free_slots.push_back(dst_slot);
+                                                }
+                                            }
+                                            mb_cb.1.notify_one();
+                                        }
                                     }
                                 }
-                                Ok(())
-                            },
-                        ))
+                            }
+                            let _ = frame.Close();
+                            Ok(())
+                        }))
                         .map_err(|e| format!("FrameArrived registration failed: {e}"))?;
 
                     session
@@ -1143,49 +1472,42 @@ mod imp {
                         .map_err(|e| format!("StartCapture failed: {e}"))?;
 
                     Ok((
-                        context,
                         frame_pool,
                         session,
                         token,
                         nv12_ring,
-                        converter,
                         enc,
-                        frame_lock,
-                        frame_seq,
+                        mailbox,
+                        gpu_ctx_lock,
                     ))
                 })();
 
-                let (
-                    context,
-                    frame_pool,
-                    session,
-                    token,
-                    nv12_ring,
-                    converter,
-                    enc,
-                    frame_lock,
-                    frame_seq,
-                ) = match setup {
-                    Ok(v) => {
-                        let _ = ready_tx.send(Ok(v.6.friendly_name.clone()));
-                        v
-                    }
-                    Err(e) => {
-                        let _ = ready_tx.send(Err(e.clone()));
-                        if let Ok(mut slot) = err_clone.lock() {
-                            *slot = Some(e);
+                let (frame_pool, session, token, nv12_ring, enc, mailbox, gpu_ctx_lock) =
+                    match setup {
+                        Ok(v) => {
+                            let _ = ready_tx.send(Ok(v.4.friendly_name.clone()));
+                            v
                         }
-                        return;
-                    }
+                        Err(e) => {
+                            let _ = ready_tx.send(Err(e.clone()));
+                            if let Ok(mut slot) = err_clone.lock() {
+                                *slot = Some(e);
+                            }
+                            return;
+                        }
+                    };
+
+                let cleanup_capture = || {
+                    let _ = frame_pool.RemoveFrameArrived(token);
+                    let _ = session.Close();
+                    let _ = frame_pool.Close();
                 };
 
                 // Wait for FFmpeg muxer TCP connection (up to 10s).
                 let accept_deadline = Instant::now() + Duration::from_secs(10);
                 let mut stream = loop {
                     if thread_stop.load(Ordering::Relaxed) || Instant::now() >= accept_deadline {
-                        let _ = frame_pool.RemoveFrameArrived(token);
-                        let _ = session.Close();
-                        let _ = frame_pool.Close();
+                        cleanup_capture();
                         return;
                     }
                     match listener.accept() {
@@ -1197,9 +1519,7 @@ mod imp {
                             if let Ok(mut slot) = err_clone.lock() {
                                 *slot = Some(format!("Video TCP accept failed: {e}"));
                             }
-                            let _ = frame_pool.RemoveFrameArrived(token);
-                            let _ = session.Close();
-                            let _ = frame_pool.Close();
+                            cleanup_capture();
                             return;
                         }
                     }
@@ -1207,137 +1527,298 @@ mod imp {
                 drop(listener);
                 let _ = stream.set_nonblocking(false);
                 let _ = stream.set_nodelay(true);
-                let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+                let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
 
-                // Wait briefly for the first WGC frame to arrive.
-                let first_deadline = Instant::now() + Duration::from_secs(2);
-                while frame_seq.load(Ordering::Acquire) == 0
-                    && !thread_stop.load(Ordering::Relaxed)
-                    && Instant::now() < first_deadline
-                {
-                    thread::sleep(Duration::from_millis(2));
-                }
+                // Anchor the shared QPC clock with WASAPI audio bridges.
+                let t0_100ns = anchor_session_t0(&session_t0_100ns, qpc_now_100ns());
 
-                let start_instant = Instant::now();
-                let dur_100ns = (10_000_000i64) / (fps as i64);
-                let mut frame_idx: u64 = 0;
-                let mut nv12_slot: usize = 0;
-                let mut encoded_frames: u64 = 0;
-                let mut ts_muxer = MpegTsVideoMuxer::new();
-                let keyframe_interval = (fps.max(1) * config.segment_duration_secs.max(1)) as u64;
-
-                let wait_and_submit = |idx: &mut u64, slot: &mut usize| -> Result<(), String> {
-                    let target_ns = (*idx as u128) * 1_000_000_000u128 / (fps as u128);
-                    let target_at = start_instant + Duration::from_nanos(target_ns as u64);
-                    while !thread_stop.load(Ordering::Relaxed) {
-                        let now = Instant::now();
-                        if now >= target_at {
-                            break;
-                        }
-                        let rem = target_at - now;
-                        if rem > Duration::from_millis(2) {
-                            thread::sleep(rem - Duration::from_millis(1));
-                        } else {
-                            std::hint::spin_loop();
-                        }
-                    }
-                    if thread_stop.load(Ordering::Relaxed) {
-                        return Ok(());
-                    }
-
-                    // Zero-copy GPU BGRA -> NV12 BT.709 conversion.
-                    if let Ok(_guard) = frame_lock.lock() {
-                        converter.convert_to_slot(*slot)?;
-                        unsafe {
-                            context.Flush();
-                        }
-                    }
-
-                    if *idx % keyframe_interval == 0 {
-                        enc.force_keyframe();
-                    }
-                    let sample_time = ((*idx as i128) * 10_000_000i128 / (fps as i128)) as i64;
-                    enc.submit_texture(&nv12_ring[*slot], sample_time, dur_100ns)?;
-                    *idx += 1;
-                    *slot = (*slot + 1) % nv12_ring.len();
-                    Ok(())
-                };
-
-                if let Some(ref ev_gen) = enc.event_gen {
-                    while !thread_stop.load(Ordering::Relaxed) {
-                        let event = match unsafe { ev_gen.GetEvent(Default::default()) } {
-                            Ok(ev) => ev,
-                            Err(e) => {
-                                if let Ok(mut slot) = err_clone.lock() {
-                                    *slot = Some(format!("MFT GetEvent failed: {e}"));
-                                }
+                // Dedicated non-blocking MPEG-TS mux/TCP writer thread.
+                let (mux_tx, mux_rx) = mpsc::sync_channel::<EncodedPacket>(64);
+                let mux_stop = Arc::clone(&thread_stop);
+                let mux_err = Arc::clone(&err_clone);
+                let mux_handle = thread::Builder::new()
+                    .name("clipper-native-mux".to_string())
+                    .spawn(move || {
+                        boost_realtime_capture_thread();
+                        let mut ts_muxer = MpegTsVideoMuxer::new();
+                        while let Ok(pkt) = mux_rx.recv() {
+                            if mux_stop.load(Ordering::Relaxed) {
                                 break;
                             }
-                        };
-                        let ev_type = unsafe { event.GetType() }.unwrap_or_default();
-                        if thread_stop.load(Ordering::Relaxed) {
-                            break;
-                        }
-                        if ev_type == METransformNeedInput.0 as u32 {
-                            if let Err(e) = wait_and_submit(&mut frame_idx, &mut nv12_slot) {
-                                if let Ok(mut slot) = err_clone.lock() {
-                                    *slot = Some(e);
+                            let mut written_ok = false;
+                            for _ in 0..8 {
+                                if mux_stop.load(Ordering::Relaxed) {
+                                    break;
                                 }
-                                break;
-                            }
-                        } else if ev_type == METransformHaveOutput.0 as u32 {
-                            let pts_90k = encoded_frames * 90_000 / u64::from(fps.max(1));
-                            match enc.drain_output(&mut ts_muxer, &mut stream, pts_90k) {
-                                Ok(n) => {
-                                    if n > 0 {
-                                        encoded_frames += 1;
+                                match ts_muxer.write_frame_real_100ns(
+                                    &mut stream,
+                                    &pkt.bytes,
+                                    pkt.rel_100ns,
+                                    pkt.is_keyframe,
+                                ) {
+                                    Ok(_) => {
+                                        written_ok = true;
+                                        break;
+                                    }
+                                    Err(e)
+                                        if e.contains("10060")
+                                            || e.contains("TimedOut")
+                                            || e.contains("timed out")
+                                            || e.contains("WouldBlock") =>
+                                    {
+                                        continue;
+                                    }
+                                    Err(e) => {
+                                        if !mux_stop.load(Ordering::Relaxed) {
+                                            if let Ok(mut slot) = mux_err.lock() {
+                                                *slot = Some(e);
+                                            }
+                                        }
+                                        return;
                                     }
                                 }
+                            }
+                            if !written_ok {
+                                break;
+                            }
+                        }
+                    })
+                    .ok();
+
+                // Wait briefly (up to 500 ms) for the first WGC frame to compute any clock offset.
+                let first_wait_deadline = Instant::now() + Duration::from_millis(500);
+                let mut wgc_clock_offset_100ns: i64 = 0;
+                let mut offset_initialized = false;
+                while !thread_stop.load(Ordering::Relaxed) && Instant::now() < first_wait_deadline {
+                    if let Ok(guard) = mailbox.0.lock() {
+                        if let Some((_, raw_ts)) = guard.latest {
+                            let qpc_now = qpc_now_100ns();
+                            wgc_clock_offset_100ns = if (raw_ts - qpc_now).abs() > 5_000_000 {
+                                qpc_now - raw_ts
+                            } else {
+                                0
+                            };
+                            offset_initialized = true;
+                            break;
+                        }
+                        let _ = mailbox.1.wait_timeout(guard, Duration::from_millis(10));
+                    }
+                }
+                if !offset_initialized {
+                    wgc_clock_offset_100ns = 0;
+                }
+
+                let dur_100ns = 10_000_000i64 / i64::from(fps);
+                let mut pacer = FramePacer::new(fps, config.segment_duration_secs);
+                let mut need_input_tokens: u32 = 0;
+                let mut pts_fifo: VecDeque<i64> = VecDeque::with_capacity(8);
+                let mut in_flight_prev: VecDeque<usize> = VecDeque::with_capacity(IN_FLIGHT_PREV_CAP + 1);
+                let mut last_submitted_slot: Option<usize> = None;
+                let mut latest_early: Option<(usize, i64)> = None;
+                let mut last_submitted_rel_100ns: i64 = -MIN_SUBMIT_STEP_100NS;
+                let mut last_out_100ns: i64 = 0;
+                let mut submitted_frames: u64 = 0;
+                let mut encoded_frames: u64 = 0;
+                let mut dropped_not_accepting: u64 = 0;
+                let mut idle_heartbeats: u64 = 0;
+                let wall_start = Instant::now();
+                let is_async = enc.event_gen.is_some();
+
+                let recycle_slot = |slot: usize| {
+                    if let Ok(mut mb) = mailbox.0.lock() {
+                        mb.free_slots.push_back(slot);
+                    }
+                };
+
+                while !thread_stop.load(Ordering::Relaxed) {
+                    // 1. Drain ALL pending MFT events non-blockingly so input and output never block each other.
+                    if let Some(ref ev_gen) = enc.event_gen {
+                        loop {
+                            let ev = match unsafe { ev_gen.GetEvent(MF_EVENT_FLAG_NO_WAIT) } {
+                                Ok(ev) => ev,
+                                Err(e) if e.code() == MF_E_NO_EVENTS_AVAILABLE => break,
+                                Err(e) => {
+                                    if let Ok(mut slot) = err_clone.lock() {
+                                        *slot = Some(format!("MFT GetEvent failed: {e}"));
+                                    }
+                                    thread_stop.store(true, Ordering::SeqCst);
+                                    break;
+                                }
+                            };
+                            let ev_type = unsafe { ev.GetType() }.unwrap_or_default();
+                            if ev_type == METransformNeedInput.0 as u32 {
+                                need_input_tokens = need_input_tokens.saturating_add(1);
+                            } else if ev_type == METransformHaveOutput.0 as u32 {
+                                match enc.drain_output_packet(&mut pts_fifo, &mut last_out_100ns) {
+                                    Ok(Some(pkt)) => {
+                                        encoded_frames += 1;
+                                        if mux_tx.try_send(pkt).is_err()
+                                            && !thread_stop.load(Ordering::Relaxed)
+                                        {
+                                            // Drop packet only if mux channel disconnected; if full, keep running.
+                                        }
+                                    }
+                                    Ok(None) => {}
+                                    Err(e) => {
+                                        if let Ok(mut slot) = err_clone.lock() {
+                                            *slot = Some(e);
+                                        }
+                                        thread_stop.store(true, Ordering::SeqCst);
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        loop {
+                            match enc.drain_output_packet(&mut pts_fifo, &mut last_out_100ns) {
+                                Ok(Some(pkt)) => {
+                                    encoded_frames += 1;
+                                    let _ = mux_tx.try_send(pkt);
+                                }
+                                Ok(None) => break,
                                 Err(e) => {
                                     if let Ok(mut slot) = err_clone.lock() {
                                         *slot = Some(e);
                                     }
+                                    thread_stop.store(true, Ordering::SeqCst);
+                                    break;
+                                }
+                            }
+                        }
+                        need_input_tokens = 1;
+                    }
+
+                    if thread_stop.load(Ordering::Relaxed) {
+                        break;
+                    }
+
+                    // 2. Submit freshest paced frame (or idle desktop heartbeat / 1s IDR) if MFT accepts input.
+                    let can_submit = if is_async {
+                        need_input_tokens > 0
+                    } else {
+                        true
+                    };
+
+                    if can_submit {
+                        let maybe_fresh = mailbox.0.lock().ok().and_then(|mut mb| mb.latest.take());
+                        let now_rel_100ns = (qpc_now_100ns() - t0_100ns).max(0);
+
+                        let mut to_submit: Option<(usize, i64, bool, bool)> = None; // (slot, rel_ts, force_idr, is_new_slot)
+
+                        if let Some((fresh_slot, raw_ts)) = maybe_fresh {
+                            let rel_ts =
+                                (raw_ts + wgc_clock_offset_100ns - t0_100ns).max(0);
+                            if let Some(force_idr) = pacer.should_accept_frame(rel_ts) {
+                                if let Some((old_early, _)) = latest_early.take() {
+                                    recycle_slot(old_early);
+                                }
+                                to_submit = Some((fresh_slot, rel_ts, force_idr, true));
+                            } else if let Some((old_early, _)) =
+                                latest_early.replace((fresh_slot, raw_ts))
+                            {
+                                recycle_slot(old_early);
+                            }
+                        } else if let Some(last_slot) = last_submitted_slot {
+                            if let Some(force_idr) = pacer.poll_idle_heartbeat(now_rel_100ns) {
+                                idle_heartbeats += 1;
+                                if let Some((early_slot, _)) = latest_early.take() {
+                                    to_submit = Some((early_slot, now_rel_100ns, force_idr, true));
+                                } else {
+                                    to_submit = Some((last_slot, now_rel_100ns, force_idr, false));
+                                }
+                            }
+                        }
+
+                        if let Some((slot, raw_rel_ts, force_idr, is_new_slot)) = to_submit {
+                            // Optional deterministic stall injection used strictly by #[cfg(test)] verification.
+                            if let Some((every_n, stall_ms)) = test_stall {
+                                if every_n > 0 && submitted_frames > 0 && submitted_frames % every_n == 0 {
+                                    thread::sleep(Duration::from_millis(stall_ms));
+                                }
+                            }
+
+                            let sub_rel_100ns =
+                                raw_rel_ts.max(last_submitted_rel_100ns.saturating_add(MIN_SUBMIT_STEP_100NS));
+                            if let Ok(guard) = gpu_ctx_lock.lock() {
+                                unsafe {
+                                    guard.0.Flush();
+                                }
+                            }
+                            if force_idr {
+                                enc.force_keyframe();
+                            }
+                            match enc.submit_texture(&nv12_ring[slot], sub_rel_100ns, dur_100ns) {
+                                Ok(SubmitOutcome::Accepted) => {
+                                    if is_async {
+                                        need_input_tokens = need_input_tokens.saturating_sub(1);
+                                    }
+                                    pts_fifo.push_back(sub_rel_100ns);
+                                    last_submitted_rel_100ns = sub_rel_100ns;
+                                    submitted_frames += 1;
+                                    if is_new_slot {
+                                        if let Some(prev) = last_submitted_slot.replace(slot) {
+                                            in_flight_prev.push_back(prev);
+                                            while in_flight_prev.len() > IN_FLIGHT_PREV_CAP {
+                                                if let Some(free_s) = in_flight_prev.pop_front() {
+                                                    recycle_slot(free_s);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                Ok(SubmitOutcome::NotAccepting) => {
+                                    dropped_not_accepting += 1;
+                                    if is_async {
+                                        need_input_tokens = 0;
+                                    }
+                                    if is_new_slot {
+                                        recycle_slot(slot);
+                                    }
+                                }
+                                Err(e) => {
+                                    if is_new_slot {
+                                        recycle_slot(slot);
+                                    }
+                                    if let Ok(mut err_s) = err_clone.lock() {
+                                        *err_s = Some(e);
+                                    }
+                                    thread_stop.store(true, Ordering::SeqCst);
                                     break;
                                 }
                             }
                         }
                     }
-                } else {
-                    while !thread_stop.load(Ordering::Relaxed) {
-                        if let Err(e) = wait_and_submit(&mut frame_idx, &mut nv12_slot) {
-                            if let Ok(mut slot) = err_clone.lock() {
-                                *slot = Some(e);
-                            }
-                            break;
-                        }
-                        let pts_90k = encoded_frames * 90_000 / u64::from(fps.max(1));
-                        match enc.drain_output(&mut ts_muxer, &mut stream, pts_90k) {
-                            Ok(n) => {
-                                if n > 0 {
-                                    encoded_frames += 1;
-                                }
-                            }
-                            Err(e) => {
-                                if let Ok(mut slot) = err_clone.lock() {
-                                    *slot = Some(e);
-                                }
-                                break;
+
+                    // 3. Brief wait on mailbox condvar so callbacks wake us immediately without busy-spinning.
+                    if !thread_stop.load(Ordering::Relaxed) {
+                        let wait_ms = if !pts_fifo.is_empty() { 1 } else { 4 };
+                        if let Ok(guard) = mailbox.0.lock() {
+                            if guard.latest.is_none() {
+                                let _ = mailbox.1.wait_timeout(guard, Duration::from_millis(wait_ms));
                             }
                         }
                     }
                 }
 
-                let elapsed_s = start_instant.elapsed().as_secs_f64().max(0.001);
-                let unique_wgc = frame_seq.load(Ordering::Relaxed);
+                drop(mux_tx);
+                if let Some(mh) = mux_handle {
+                    let _ = mh.join();
+                }
+
+                let elapsed_s = wall_start.elapsed().as_secs_f64().max(0.001);
+                let (wgc_events, wgc_dropped) = mailbox
+                    .0
+                    .lock()
+                    .map(|mb| (mb.wgc_events, mb.wgc_dropped_stale))
+                    .unwrap_or((0, 0));
                 crate::logger::info(&format!(
-                    "Native WGC capture stopped: submitted={frame_idx} encoded={encoded_frames} wgc_events={unique_wgc} elapsed={elapsed_s:.2}s submit_fps={:.1} enc_fps={:.1}",
-                    frame_idx as f64 / elapsed_s,
+                    "Native WGC capture stopped: submitted={submitted_frames} encoded={encoded_frames} wgc_events={wgc_events} wgc_dropped={wgc_dropped} not_accepting={dropped_not_accepting} idle_hb={idle_heartbeats} elapsed={elapsed_s:.2}s submit_fps={:.1} enc_fps={:.1}",
+                    submitted_frames as f64 / elapsed_s,
                     encoded_frames as f64 / elapsed_s,
                 ));
 
-                let _ = frame_pool.RemoveFrameArrived(token);
-                let _ = session.Close();
-                let _ = frame_pool.Close();
+                cleanup_capture();
             })
             .map_err(|e| format!("Failed to spawn native capture thread: {e}"))?;
 
@@ -1353,8 +1834,33 @@ mod imp {
             encoder_name,
             handle: Some(handle),
             stop_flag,
+            wake_signal,
             error_slot,
         })
+    }
+
+    pub fn start_native_capture_bridge(
+        config: NativeCaptureConfig,
+        stop_flag: Arc<AtomicBool>,
+        session_t0_100ns: Arc<AtomicI64>,
+    ) -> Result<NativeVideoBridge, String> {
+        start_native_capture_bridge_impl(config, stop_flag, session_t0_100ns, None)
+    }
+
+    #[cfg(test)]
+    pub fn start_native_capture_bridge_with_test_stall(
+        config: NativeCaptureConfig,
+        stop_flag: Arc<AtomicBool>,
+        session_t0_100ns: Arc<AtomicI64>,
+        stall_every_n: u64,
+        stall_ms: u64,
+    ) -> Result<NativeVideoBridge, String> {
+        start_native_capture_bridge_impl(
+            config,
+            stop_flag,
+            session_t0_100ns,
+            Some((stall_every_n, stall_ms)),
+        )
     }
 }
 
@@ -1365,6 +1871,7 @@ mod imp {
     pub fn start_native_capture_bridge(
         _config: NativeCaptureConfig,
         _stop_flag: Arc<AtomicBool>,
+        _session_t0_100ns: Arc<AtomicI64>,
     ) -> Result<NativeVideoBridge, String> {
         Err("Native WGC capture is only supported on Windows.".to_string())
     }
@@ -1373,31 +1880,164 @@ mod imp {
 pub fn start_native_capture_bridge(
     config: NativeCaptureConfig,
     stop_flag: Arc<AtomicBool>,
+    session_t0_100ns: Arc<AtomicI64>,
 ) -> Result<NativeVideoBridge, String> {
-    imp::start_native_capture_bridge(config, stop_flag)
+    imp::start_native_capture_bridge(config, stop_flag, session_t0_100ns)
+}
+
+#[cfg(all(test, windows))]
+pub fn start_native_capture_bridge_with_test_stall(
+    config: NativeCaptureConfig,
+    stop_flag: Arc<AtomicBool>,
+    session_t0_100ns: Arc<AtomicI64>,
+    stall_every_n: u64,
+    stall_ms: u64,
+) -> Result<NativeVideoBridge, String> {
+    imp::start_native_capture_bridge_with_test_stall(
+        config,
+        stop_flag,
+        session_t0_100ns,
+        stall_every_n,
+        stall_ms,
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn decode_pts(b: &[u8]) -> u64 {
+        let p0 = ((b[0] >> 1) & 0x07) as u64;
+        let p1 = b[1] as u64;
+        let p2 = ((b[2] >> 1) & 0x7F) as u64;
+        let p3 = b[3] as u64;
+        let p4 = ((b[4] >> 1) & 0x7F) as u64;
+        (p0 << 30) | (p1 << 22) | (p2 << 15) | (p3 << 7) | p4
+    }
+
+    fn decode_pcr_base(b: &[u8]) -> u64 {
+        ((b[0] as u64) << 25)
+            | ((b[1] as u64) << 17)
+            | ((b[2] as u64) << 9)
+            | ((b[3] as u64) << 1)
+            | ((b[4] as u64) >> 7)
+    }
+
     #[test]
-    fn mpeg_ts_muxer_emits_aligned_packets_with_valid_pts_and_crc() {
+    fn mpeg_ts_muxer_preserves_irregular_real_100ns_pts_pcr_and_monotonicity() {
         let mut mux = MpegTsVideoMuxer::new();
-        let mut out = Vec::new();
         let fake_idr = [0u8, 0, 0, 1, 0x67, 0x42, 0x00, 0x1F, 0, 0, 0, 1, 0x65, 0x88];
-        mux.write_frame(&mut out, &fake_idr, 1500, true).unwrap();
-        assert_eq!(out.len() % 188, 0);
-        // First packet = PAT (PID 0), second = PMT (PID 0x1000), third = Video IDR (PID 0x0100)
-        assert_eq!(out[0], 0x47);
-        assert_eq!(((out[1] as u16 & 0x1F) << 8) | out[2] as u16, 0x0000);
-        assert_eq!(out[188], 0x47);
-        assert_eq!(((out[189] as u16 & 0x1F) << 8) | out[190] as u16, 0x1000);
-        assert_eq!(out[376], 0x47);
-        assert_eq!(((out[377] as u16 & 0x1F) << 8) | out[378] as u16, 0x0100);
-        assert_eq!(MpegTsVideoMuxer::encode_pts(0), [0x21, 0x00, 0x01, 0x00, 0x01]);
-        assert!(MpegTsVideoMuxer::is_annex_b_idr(&fake_idr));
-        assert!(!MpegTsVideoMuxer::is_annex_b_idr(&[0, 0, 0, 1, 0x41, 0x9A]));
+        let fake_p = [0u8, 0, 0, 1, 0x41, 0x9A, 0x22, 0x33];
+        // Irregular real timestamps (0, 11.1, 22.2, 55.5, 66.7 ms) + duplicate (66.7 ms) + backward (50 ms)
+        let samples = [
+            (0i64, true),
+            (111_000, false),
+            (222_000, false),
+            (555_000, false),
+            (667_000, false),
+            (667_000, false),
+            (500_000, false),
+        ];
+
+        let mut pts_list = Vec::new();
+        let mut pcr_list = Vec::new();
+        for (ts_100ns, is_key) in samples {
+            let mut out = Vec::new();
+            let frame = if is_key { &fake_idr[..] } else { &fake_p[..] };
+            let emitted = mux
+                .write_frame_real_100ns(&mut out, frame, ts_100ns, is_key)
+                .unwrap();
+            assert_eq!(out.len() % 188, 0);
+            let vid_offset = if is_key { 376 } else { 0 };
+            assert_eq!(out[vid_offset], 0x47);
+            let pid = ((out[vid_offset + 1] as u16 & 0x1F) << 8) | out[vid_offset + 2] as u16;
+            assert_eq!(pid, 0x0100);
+            let afc = (out[vid_offset + 3] >> 4) & 0x03;
+            let payload_start = if afc == 3 {
+                let af_len = out[vid_offset + 4] as usize;
+                let flags = out[vid_offset + 5];
+                if (flags & 0x10) != 0 {
+                    let pcr = decode_pcr_base(&out[vid_offset + 6..vid_offset + 12]);
+                    assert!(pcr <= emitted);
+                    pcr_list.push(pcr);
+                }
+                vid_offset + 5 + af_len
+            } else {
+                vid_offset + 4
+            };
+            assert_eq!(&out[payload_start..payload_start + 4], &[0x00, 0x00, 0x01, 0xE0]);
+            let decoded_pts = decode_pts(&out[payload_start + 9..payload_start + 14]);
+            assert_eq!(decoded_pts, emitted);
+            pts_list.push(emitted);
+        }
+
+        assert_eq!(pts_list[0], 0);
+        assert_eq!(pts_list[1], rel_100ns_to_pts_90k(111_000)); // 999
+        assert_eq!(pts_list[2], rel_100ns_to_pts_90k(222_000)); // 1998
+        assert_eq!(pts_list[3], rel_100ns_to_pts_90k(555_000)); // 4995 (spike preserved!)
+        assert_eq!(pts_list[4], rel_100ns_to_pts_90k(667_000)); // 6003
+        // Duplicate & backward clamped strictly forward by MIN_PTS_STEP_90K (90 = 1 ms)
+        assert_eq!(pts_list[5], pts_list[4] + 90);
+        assert_eq!(pts_list[6], pts_list[5] + 90);
+        // PCR emitted on keyframe and again once delta >= 3600 (40 ms)
+        assert!(pcr_list.len() >= 2, "expected PCR on keyframe and after 40ms spike: {pcr_list:?}");
+        assert_eq!(pcr_list[0], 0);
+    }
+
+    #[test]
+    fn frame_pacer_180hz_targets_early_vblank_stall_and_idle_idr() {
+        let period_180 = 10_000_000i64 / 180;
+        for (target_fps, expected_min, expected_max) in [
+            (30u32, 29, 31),
+            (60, 59, 61),
+            (90, 89, 91),
+            (120, 119, 121),
+        ] {
+            let mut pacer = FramePacer::new(target_fps, 1);
+            let mut accepted = Vec::new();
+            for i in 0..180i64 {
+                // Simulate -0.05 ms early VBlank jitter on alternating ticks.
+                let jitter = if i % 2 == 1 { -500 } else { 0 };
+                let ts = (i * period_180 + jitter).max(0);
+                if let Some(idr) = pacer.should_accept_frame(ts) {
+                    accepted.push((ts, idr));
+                }
+            }
+            assert!(
+                accepted.len() >= expected_min && accepted.len() <= expected_max,
+                "target={target_fps} accepted={} outside [{expected_min}, {expected_max}]",
+                accepted.len()
+            );
+            assert!(accepted[0].1, "first frame must force IDR");
+        }
+
+        // 24 FPS movie on 60 FPS target passes every single movie frame with zero pulldown.
+        let mut movie_pacer = FramePacer::new(60, 1);
+        let movie_step = 10_000_000i64 / 24;
+        for i in 0..24i64 {
+            assert!(movie_pacer.should_accept_frame(i * movie_step).is_some());
+        }
+
+        // Stall re-anchors without bursting back-to-back catch-up frames.
+        let mut stall_pacer = FramePacer::new(90, 1);
+        assert_eq!(stall_pacer.should_accept_frame(0), Some(true));
+        assert_eq!(stall_pacer.should_accept_frame(111_111), Some(false));
+        assert_eq!(stall_pacer.should_accept_frame(222_222), Some(false));
+        // 60 ms stall:
+        assert_eq!(stall_pacer.should_accept_frame(822_222), Some(false));
+        // Frame 2 ms later must NOT burst immediately:
+        assert_eq!(stall_pacer.should_accept_frame(842_222), None);
+        // Frame 11.1 ms later accepted cleanly:
+        assert_eq!(stall_pacer.should_accept_frame(933_333), Some(false));
+
+        // Idle desktop heartbeat fires >= 250 ms and forces IDR at >= 1.0 s.
+        let mut idle_pacer = FramePacer::new(60, 1);
+        assert_eq!(idle_pacer.should_accept_frame(0), Some(true));
+        assert_eq!(idle_pacer.poll_idle_heartbeat(2_000_000), None); // 200 ms
+        assert_eq!(idle_pacer.poll_idle_heartbeat(2_500_000), Some(false)); // 250 ms HB
+        assert_eq!(idle_pacer.poll_idle_heartbeat(5_000_000), Some(false)); // 500 ms HB
+        assert_eq!(idle_pacer.poll_idle_heartbeat(7_500_000), Some(false)); // 750 ms HB
+        assert_eq!(idle_pacer.poll_idle_heartbeat(10_000_000), Some(true)); // 1.0 s IDR
     }
 
     #[test]
@@ -1417,6 +2057,7 @@ mod tests {
         let ffmpeg = crate::ffmpeg::resolve_sidecar_path().expect("sidecar ffmpeg");
         for fps in [60u32, 90, 120] {
             let stop = Arc::new(AtomicBool::new(false));
+            let t0 = Arc::new(AtomicI64::new(0));
             let mut bridge = start_native_capture_bridge(
                 NativeCaptureConfig {
                     output_idx: 0,
@@ -1426,6 +2067,7 @@ mod tests {
                     draw_mouse: true,
                 },
                 Arc::clone(&stop),
+                Arc::clone(&t0),
             )
             .expect("native capture bridge start");
 
@@ -1446,6 +2088,8 @@ mod tests {
                 bridge.url(),
                 "-c:v",
                 "copy",
+                "-fps_mode",
+                "passthrough",
                 "-bsf:v",
                 "h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1:video_full_range_flag=0:aud=insert",
                 "-t",
@@ -1454,9 +2098,9 @@ mod tests {
                 "+faststart",
             ])
             .arg(&out);
-            let t0 = Instant::now();
+            let wall_t0 = Instant::now();
             let status = cmd.status().expect("ffmpeg mux");
-            let wall = t0.elapsed().as_secs_f64();
+            let wall = wall_t0.elapsed().as_secs_f64();
             bridge.stop();
             let err = bridge.take_error();
             let size = std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
@@ -1472,15 +2116,13 @@ mod tests {
             let total_f = i_count + p_count;
             let color_line = p_err.lines().find(|l| l.contains("Stream #0:0")).unwrap_or("");
             println!(
-                "WGC_BENCH fps={fps} enc='{}' res={}x{} wall={wall:.2}s frames={total_f} (I={i_count}, P={p_count}) eff_fps={:.1} bytes={size} err={err:?}\n  {color_line}",
+                "WGC_BENCH fps={fps} enc='{}' res={}x{} wall={wall:.2}s frames={total_f} (I={i_count}, P={p_count}) bytes={size} err={err:?}\n  {color_line}",
                 bridge.encoder_name(),
                 bridge.width(),
                 bridge.height(),
-                total_f as f64 / 4.0,
             );
             assert!(status.success(), "ffmpeg mux failed for {fps} fps");
             assert!(size > 10_000, "output too small for {fps} fps");
-            assert!(total_f >= (fps * 3) as usize, "too few frames for {fps} fps: {total_f}");
             let _ = std::fs::remove_file(&out);
         }
     }

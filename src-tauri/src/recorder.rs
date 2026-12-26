@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -893,11 +893,14 @@ fn build_ffmpeg_args_impl(
     }
 
     if is_native_wgc {
-        // Native WGC MFT already outputs locked-CFR H.264 wrapped in MPEG-TS with exact 90 kHz
-        // PTS/PCR timestamps and 1s IDR keyframes. Stream-copy with lossless BT.709 VUI + AUD tagging.
+        // Native WGC MFT outputs real-clock H.264 wrapped in MPEG-TS (90 kHz QPC PTS/PCR,
+        // 1s IDR keyframes). Preserve hardware timestamps untouched via `-fps_mode passthrough`
+        // and apply lossless BT.709 VUI + AUD metadata tagging.
         args.extend([
             "-c:v".to_string(),
             "copy".to_string(),
+            "-fps_mode".to_string(),
+            "passthrough".to_string(),
             "-bsf:v".to_string(),
             "h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1:video_full_range_flag=0:aud=insert".to_string(),
         ]);
@@ -995,6 +998,7 @@ fn spawn_session_target(
         next_segment_start_number(temp_buffer_dir)
     };
 
+    let session_t0_100ns = Arc::new(AtomicI64::new(0));
     let video_stop = Arc::new(AtomicBool::new(false));
     let mut video_bridge: Option<crate::native_capture::NativeVideoBridge> = None;
     let mut effective_res = monitor_resolution;
@@ -1009,6 +1013,7 @@ fn spawn_session_target(
                 draw_mouse: true,
             },
             Arc::clone(&video_stop),
+            Arc::clone(&session_t0_100ns),
         )?;
         effective_res = Some((bridge.width(), bridge.height()));
         video_bridge = Some(bridge);
@@ -1021,14 +1026,18 @@ fn spawn_session_target(
     let mut has_mic = false;
 
     if settings.system_audio_enabled {
-        if let Ok(bridge) = audio::start_system_audio_bridge(Arc::clone(&audio_stop)) {
+        if let Ok(bridge) =
+            audio::start_system_audio_bridge(Arc::clone(&audio_stop), Arc::clone(&session_t0_100ns))
+        {
             audio_bridges.push(bridge);
             audio_volume_pcts.push(settings.system_audio_volume_pct);
             has_system = true;
         }
     }
     if settings.mic_enabled {
-        if let Ok(bridge) = audio::start_mic_audio_bridge(Arc::clone(&audio_stop)) {
+        if let Ok(bridge) =
+            audio::start_mic_audio_bridge(Arc::clone(&audio_stop), Arc::clone(&session_t0_100ns))
+        {
             audio_bridges.push(bridge);
             audio_volume_pcts.push(settings.mic_volume_pct);
             has_mic = true;
@@ -2193,15 +2202,41 @@ mod tests {
         assert!(args.windows(2).any(|w| w == ["-f", "mpegts"]));
         assert!(args.windows(2).any(|w| w == ["-i", "tcp://127.0.0.1:41234"]));
         assert!(args.windows(2).any(|w| w == ["-c:v", "copy"]));
+        assert!(args.windows(2).any(|w| w == ["-fps_mode", "passthrough"]));
         assert!(args.iter().any(|a| a.contains("h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1:video_full_range_flag=0:aud=insert")));
+        assert!(!args.iter().any(|a| a.contains("setts=")));
+        assert!(!args.windows(2).any(|w| w == ["-fps_mode", "cfr"]));
+        assert!(!args.contains(&"-r".to_string()));
         assert!(!args.iter().any(|a| a.starts_with("ddagrab=")));
         assert!(!args.contains(&"h264_nvenc".to_string()));
-        assert!(!args.contains(&"-fps_mode".to_string()));
         assert!(args.windows(2).any(|w| w == ["-metadata:s:a:0", "title=Mix"]));
         assert!(args.windows(2).any(|w| w == ["-metadata:s:a:1", "title=System"]));
         assert!(args.windows(2).any(|w| w == ["-metadata:s:a:2", "title=Microphone"]));
         assert!(args.windows(2).any(|w| w == ["-segment_start_number", "7"]));
         assert!(args.windows(2).any(|w| w == ["-reset_timestamps", "0"]));
+
+        // Manual Recording MP4 output uses the exact same passthrough real-clock pipeline.
+        let manual_mp4 = PathBuf::from("C:\\temp\\manual.mp4");
+        let manual_args = build_ffmpeg_args_impl(
+            CaptureBackend::NativeWgc,
+            0,
+            Some((2560, 1440)),
+            EncoderKind::Nvenc,
+            &settings,
+            120,
+            Some("tcp://127.0.0.1:41235"),
+            &[],
+            &[100, 100],
+            &out,
+            0,
+            Some(&manual_mp4),
+        );
+        assert!(manual_args.windows(2).any(|w| w == ["-c:v", "copy"]));
+        assert!(manual_args.windows(2).any(|w| w == ["-fps_mode", "passthrough"]));
+        assert!(manual_args.windows(2).any(|w| w == ["-f", "mp4"]));
+        assert!(manual_args.windows(2).any(|w| w == ["-movflags", "+faststart"]));
+        assert!(!manual_args.windows(2).any(|w| w == ["-fps_mode", "cfr"]));
+        assert!(!manual_args.contains(&"-r".to_string()));
     }
 
     #[test]
@@ -2687,6 +2722,460 @@ mod tests {
                 audio_durs.join(" "),
             );
             let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "Live 10s real-clock NativeWgc verification suite (motion, stall/drop, static desktop, manual MP4, multi-monitor)"]
+    fn live_native_wgc_real_clock_10s_suite() {
+        use std::sync::atomic::AtomicBool;
+        use windows::core::w;
+        use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+        use windows::Win32::Graphics::Gdi::{
+            BeginPaint, CreateSolidBrush, DeleteObject, EndPaint, FillRect, InvalidateRect,
+            PAINTSTRUCT,
+        };
+        use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
+            PeekMessageW, RegisterClassW, ShowWindow, TranslateMessage, MSG, PM_REMOVE,
+            SW_SHOWNOACTIVATE, WM_PAINT, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOPMOST, WS_POPUP,
+        };
+
+        struct AnimatedWindowGuard {
+            stop: Arc<AtomicBool>,
+            handle: Option<thread::JoinHandle<()>>,
+        }
+
+        impl AnimatedWindowGuard {
+            fn start() -> Self {
+                let stop = Arc::new(AtomicBool::new(false));
+                let stop_t = Arc::clone(&stop);
+                let (tx, rx) = std::sync::mpsc::sync_channel::<()>(1);
+                let handle = thread::spawn(move || {
+                    static FRAME_COUNTER: std::sync::atomic::AtomicUsize =
+                        std::sync::atomic::AtomicUsize::new(0);
+                    unsafe extern "system" fn wnd_proc(
+                        hwnd: HWND,
+                        msg: u32,
+                        wparam: WPARAM,
+                        lparam: LPARAM,
+                    ) -> LRESULT {
+                        if msg == WM_PAINT {
+                            let mut ps = PAINTSTRUCT::default();
+                            let hdc = BeginPaint(hwnd, &mut ps);
+                            let mut rc = RECT::default();
+                            let _ = GetClientRect(hwnd, &mut rc);
+                            let bg = CreateSolidBrush(COLORREF(0x00241812));
+                            let _ = FillRect(hdc, &rc, bg);
+                            let _ = DeleteObject(bg.into());
+
+                            let n = FRAME_COUNTER.fetch_add(1, Ordering::Relaxed) as i32;
+                            let w = (rc.right - rc.left).max(1);
+                            let x = (n * 11) % (w - 80).max(1);
+                            let bar = RECT {
+                                left: x,
+                                top: 20,
+                                right: x + 80,
+                                bottom: (rc.bottom - 20).max(40),
+                            };
+                            let color = match (n / 30) % 3 {
+                                0 => COLORREF(0x0038BDF8),
+                                1 => COLORREF(0x0022C55E),
+                                _ => COLORREF(0x00F59E0B),
+                            };
+                            let fg = CreateSolidBrush(color);
+                            let _ = FillRect(hdc, &bar, fg);
+                            let _ = DeleteObject(fg.into());
+
+                            let _ = EndPaint(hwnd, &ps);
+                            return LRESULT(0);
+                        }
+                        DefWindowProcW(hwnd, msg, wparam, lparam)
+                    }
+
+                    unsafe {
+                        let _timer = HighResTimerGuard::acquire();
+                        let hinst = GetModuleHandleW(None).unwrap_or_default();
+                        let class_name = w!("ClipperTestMotionBar");
+                        let wc = WNDCLASSW {
+                            lpfnWndProc: Some(wnd_proc),
+                            hInstance: hinst.into(),
+                            lpszClassName: class_name,
+                            ..Default::default()
+                        };
+                        let _ = RegisterClassW(&wc);
+                        let hwnd = CreateWindowExW(
+                            WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+                            class_name,
+                            w!("ClipperMotionTest"),
+                            WS_POPUP,
+                            80,
+                            80,
+                            960,
+                            360,
+                            None,
+                            None,
+                            Some(hinst.into()),
+                            None,
+                        )
+                        .expect("create animated test window");
+                        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                        let _ = tx.send(());
+
+                        let mut msg = MSG::default();
+                        while !stop_t.load(Ordering::Relaxed) {
+                            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                                let _ = TranslateMessage(&msg);
+                                DispatchMessageW(&msg);
+                            }
+                            let _ = InvalidateRect(Some(hwnd), None, false);
+                            thread::sleep(Duration::from_millis(2));
+                        }
+                        let _ = DestroyWindow(hwnd);
+                    }
+                });
+                let _ = rx.recv_timeout(Duration::from_secs(2));
+                thread::sleep(Duration::from_millis(120));
+                Self {
+                    stop,
+                    handle: Some(handle),
+                }
+            }
+        }
+
+        impl Drop for AnimatedWindowGuard {
+            fn drop(&mut self) {
+                self.stop.store(true, Ordering::SeqCst);
+                if let Some(h) = self.handle.take() {
+                    let _ = h.join();
+                }
+                thread::sleep(Duration::from_millis(250));
+            }
+        }
+
+        fn parse_last_time_secs(stderr: &str) -> Option<f64> {
+            let tok = stderr
+                .lines()
+                .filter_map(|l| l.find("time=").map(|i| &l[i + 5..]))
+                .filter_map(|s| s.split_whitespace().next())
+                .next_back()?;
+            let mut parts = tok.split(':');
+            let h: f64 = parts.next()?.parse().ok()?;
+            let m: f64 = parts.next()?.parse().ok()?;
+            let s: f64 = parts.next()?.parse().ok()?;
+            Some(h * 3600.0 + m * 60.0 + s)
+        }
+
+        fn run_scenario(
+            ffmpeg: &Path,
+            label: &str,
+            output_idx: u32,
+            fps: u32,
+            duration_secs: u64,
+            stall_cfg: Option<(u64, u64)>,
+            is_manual: bool,
+        ) {
+            let nonce = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let dir = std::env::temp_dir().join(format!("clipper_rc10s_{label}_{nonce}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            let out_mp4 = if is_manual {
+                dir.join("manual.mp4")
+            } else {
+                dir.join("merged.mp4")
+            };
+            let settings = AppSettings {
+                fps,
+                multi_track_audio: true,
+                system_audio_enabled: true,
+                mic_enabled: true,
+                quality_profile: crate::settings::QualityProfile::High,
+                ..Default::default()
+            };
+
+            let session_t0 = Arc::new(AtomicI64::new(0));
+            let video_stop = Arc::new(AtomicBool::new(false));
+            let cfg = crate::native_capture::NativeCaptureConfig {
+                output_idx,
+                fps,
+                segment_duration_secs: SEGMENT_DURATION_SECS,
+                quality_profile: settings.quality_profile,
+                draw_mouse: true,
+            };
+            let mut video_bridge = if let Some((every_n, stall_ms)) = stall_cfg {
+                crate::native_capture::start_native_capture_bridge_with_test_stall(
+                    cfg,
+                    Arc::clone(&video_stop),
+                    Arc::clone(&session_t0),
+                    every_n,
+                    stall_ms,
+                )
+                .expect("start native bridge with stall")
+            } else {
+                crate::native_capture::start_native_capture_bridge(
+                    cfg,
+                    Arc::clone(&video_stop),
+                    Arc::clone(&session_t0),
+                )
+                .expect("start native bridge")
+            };
+
+            let audio_stop = Arc::new(AtomicBool::new(false));
+            let mut audio_bridges = Vec::new();
+            let mut audio_vols = Vec::new();
+            if let Ok(b) =
+                audio::start_system_audio_bridge(Arc::clone(&audio_stop), Arc::clone(&session_t0))
+            {
+                audio_bridges.push(b);
+                audio_vols.push(100);
+            }
+            if let Ok(b) =
+                audio::start_mic_audio_bridge(Arc::clone(&audio_stop), Arc::clone(&session_t0))
+            {
+                audio_bridges.push(b);
+                audio_vols.push(100);
+            }
+            let output_pattern = dir.join("seg_%06d.ts");
+            let args = build_ffmpeg_args_impl(
+                CaptureBackend::NativeWgc,
+                output_idx,
+                Some((video_bridge.width(), video_bridge.height())),
+                EncoderKind::Nvenc,
+                &settings,
+                fps,
+                Some(video_bridge.url()),
+                &audio_bridges,
+                &audio_vols,
+                &output_pattern,
+                0,
+                is_manual.then_some(out_mp4.as_path()),
+            );
+
+            let mut child = Command::new(ffmpeg)
+                .args(&args)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("spawn ffmpeg");
+            let start_wall = Instant::now();
+            let mut last_progress: Option<BufferProgressSnapshot> = None;
+            let mut last_progress_at = Instant::now();
+            let mut watchdog_trips = 0usize;
+            while start_wall.elapsed() < Duration::from_secs(duration_secs) {
+                if !is_manual {
+                    let segs = list_segments_sorted(&dir);
+                    let snap = snapshot_buffer_progress(&segs);
+                    if has_buffer_progressed(last_progress, snap) {
+                        last_progress = Some(snap);
+                        last_progress_at = Instant::now();
+                    } else if start_wall.elapsed() > STALE_STARTUP_GRACE
+                        && is_buffer_stale(last_progress_at.elapsed(), STALE_BUFFER_TIMEOUT)
+                    {
+                        watchdog_trips += 1;
+                    }
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+            // For segmented captures, wait briefly past the next 1s boundary so idle heartbeats
+            // land right at the stop edge instead of leaving a 240 ms trailing gap before stop_qpc.
+            if !is_manual {
+                let target_segs = list_segments_sorted(&dir).len() + 1;
+                let settle_deadline = Instant::now() + Duration::from_millis(350);
+                while list_segments_sorted(&dir).len() < target_segs && Instant::now() < settle_deadline {
+                    thread::sleep(Duration::from_millis(10));
+                }
+            }
+            let stop_qpc = crate::power::qpc_now_100ns();
+            let anchored_t0 = session_t0.load(Ordering::SeqCst);
+            let wall_clock_dur_s = if anchored_t0 > 0 && stop_qpc > anchored_t0 {
+                ((stop_qpc - anchored_t0) as f64) / 10_000_000.0
+            } else {
+                start_wall.elapsed().as_secs_f64()
+            };
+
+            video_stop.store(true, Ordering::SeqCst);
+            audio_stop.store(true, Ordering::SeqCst);
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(b"q\n");
+                let _ = stdin.flush();
+            }
+            let _ = child.wait();
+            video_bridge.stop();
+            for mut ab in audio_bridges {
+                ab.stop();
+            }
+            let native_err = video_bridge.take_error();
+            assert!(native_err.is_none(), "{label}: native error: {native_err:?}");
+
+            let (seg_count, concat_warnings) = if is_manual {
+                (1usize, 0usize)
+            } else {
+                let mut segs = list_segments_sorted(&dir);
+                segs.retain(|(_, sz)| *sz > 0);
+                let seg_paths: Vec<PathBuf> = segs.iter().map(|(p, _)| p.clone()).collect();
+                let stream_ts_path = dir.join("merged_stream.ts");
+                let use_cont_ts = crate::clipper::are_mpegts_segments_continuous(&seg_paths)
+                    && crate::clipper::concat_mpegts_to_temp_file(&seg_paths, &stream_ts_path)
+                        .is_ok();
+                let list_path = dir.join("list.txt");
+                let mut co_cmd = Command::new(ffmpeg);
+                if use_cont_ts {
+                    co_cmd
+                        .args(["-hide_banner", "-loglevel", "warning", "-y", "-f", "mpegts", "-i"])
+                        .arg(&stream_ts_path);
+                } else {
+                    let list_body = segs
+                        .iter()
+                        .map(|(p, _)| format!("file '{}'\n", p.to_string_lossy().replace('\'', "'\\''")))
+                        .collect::<String>();
+                    std::fs::write(&list_path, list_body).unwrap();
+                    co_cmd
+                        .args(["-hide_banner", "-loglevel", "warning", "-y", "-f", "concat", "-safe", "0", "-i"])
+                        .arg(&list_path);
+                }
+                let co = co_cmd
+                    .args(["-map", "0:v:0", "-map", "0:a?", "-c", "copy", "-fflags", "+genpts", "-avoid_negative_ts", "make_zero", "-movflags", "+faststart"])
+                    .arg(&out_mp4)
+                    .output()
+                    .expect("concat");
+                let _ = std::fs::remove_file(&stream_ts_path);
+                let _ = std::fs::remove_file(&list_path);
+                let cerr = String::from_utf8_lossy(&co.stderr);
+                assert!(co.status.success(), "{label}: concat failed (cont_ts={use_cont_ts}): {cerr}");
+                let warns = cerr.lines().filter(|l| !l.trim().is_empty()).count();
+                if warns > 0 {
+                    println!("  [{label}] CONCAT_WARNINGS ({warns}, cont_ts={use_cont_ts}):\n{}", cerr.trim());
+                }
+                (segs.len(), warns)
+            };
+
+            let probe = Command::new(ffmpeg)
+                .args(["-hide_banner", "-i"])
+                .arg(&out_mp4)
+                .args(["-vf", "showinfo", "-an", "-f", "null", "-"])
+                .output()
+                .expect("probe video");
+            let p_err = String::from_utf8_lossy(&probe.stderr);
+            let mut pts_ms = Vec::new();
+            let mut i_frames = 0usize;
+            for line in p_err.lines() {
+                if line.contains("Parsed_showinfo") {
+                    if line.contains("type:I") {
+                        i_frames += 1;
+                    }
+                    if let Some(pos) = line.find("pts_time:") {
+                        let tok = line[pos + 9..].split_whitespace().next().unwrap_or("");
+                        if let Ok(t) = tok.parse::<f64>() {
+                            pts_ms.push(t * 1000.0);
+                        }
+                    }
+                }
+            }
+            let total_frames = pts_ms.len();
+            let mut deltas: Vec<f64> = pts_ms
+                .windows(2)
+                .map(|w| w[1] - w[0])
+                .filter(|d| *d >= 0.0)
+                .collect();
+            deltas.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            let dt_min = deltas.first().copied().unwrap_or(0.0);
+            let dt_med = deltas.get(deltas.len() / 2).copied().unwrap_or(0.0);
+            let dt_p95 = deltas
+                .get(((deltas.len() as f64) * 0.95) as usize)
+                .copied()
+                .unwrap_or(0.0);
+            let dt_max = deltas.last().copied().unwrap_or(0.0);
+            let video_dur_s = match (pts_ms.first(), pts_ms.last()) {
+                (Some(&first), Some(&last)) if total_frames >= 2 => {
+                    ((last - first) + dt_med) / 1000.0
+                }
+                _ => 0.0,
+            };
+            let v_line = p_err
+                .lines()
+                .find(|l| l.contains("Stream #0:0") && l.contains("Video:"))
+                .unwrap_or("");
+            assert!(v_line.contains("yuv420p(tv, bt709"), "{label}: missing BT.709 tag: {v_line}");
+
+            let mut a_durs = Vec::new();
+            for a_idx in 0..3 {
+                let ap = Command::new(ffmpeg)
+                    .args(["-hide_banner", "-i"])
+                    .arg(&out_mp4)
+                    .args(["-map", &format!("0:a:{a_idx}"), "-f", "null", "-"])
+                    .output()
+                    .expect("probe audio");
+                let a_err = String::from_utf8_lossy(&ap.stderr);
+                a_durs.push(parse_last_time_secs(&a_err).unwrap_or(0.0));
+            }
+            let max_av_drift_ms = a_durs
+                .iter()
+                .map(|&ad| ((ad - video_dur_s).abs()) * 1000.0)
+                .fold(0.0f64, f64::max);
+
+            let bytes = std::fs::metadata(&out_mp4).map(|m| m.len()).unwrap_or(0);
+            let bitrate_kbps = if video_dur_s > 0.1 {
+                ((bytes as f64) * 8.0 / 1000.0) / video_dur_s
+            } else {
+                0.0
+            };
+            let avg_fps = if video_dur_s > 0.1 {
+                total_frames as f64 / video_dur_s
+            } else {
+                0.0
+            };
+            let dt_under_2ms = deltas.iter().filter(|&&d| d < 2.0).count();
+            let speed_ratio = if wall_clock_dur_s > 0.1 {
+                video_dur_s / wall_clock_dur_s
+            } else {
+                0.0
+            };
+
+            println!(
+                "SUITE | {label:<16} | wall={wall_clock_dur_s:.2}s vid={video_dur_s:.2}s ratio={speed_ratio:.3} | aud={:.2}/{:.2}/{:.2}s drift={max_av_drift_ms:.0}ms | f={total_frames} I={i_frames} fps={avg_fps:.1} | dt=[{dt_min:.1}, {dt_med:.1}, p95={dt_p95:.1}, max={dt_max:.1}]ms (<2ms={dt_under_2ms}) | {bitrate_kbps:.0}kbps segs={seg_count} warn={concat_warnings} wd={watchdog_trips}",
+                a_durs[0], a_durs[1], a_durs[2],
+            );
+
+            assert_eq!(concat_warnings, 0, "{label}: concat produced {concat_warnings} warnings");
+            assert_eq!(watchdog_trips, 0, "{label}: watchdog tripped {watchdog_trips} times");
+            assert!(
+                (0.985..=1.015).contains(&speed_ratio),
+                "{label}: speed_ratio={speed_ratio:.4} outside [0.985, 1.015] (wall={wall_clock_dur_s:.2}s vid={video_dur_s:.2}s)"
+            );
+            assert!(
+                max_av_drift_ms < 120.0,
+                "{label}: av_drift_ms={max_av_drift_ms:.1} >= 120 ms (vid={video_dur_s:.2}s aud={a_durs:?})"
+            );
+
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+
+        let ffmpeg = crate::ffmpeg::resolve_sidecar_path().expect("sidecar ffmpeg");
+        let monitors = monitor::list_monitors();
+        for m in &monitors {
+            println!("  MON[{}]: {} {}x{} @ {}Hz primary={}", m.output_idx, m.display_name, m.width, m.height, m.refresh_hz, m.is_primary);
+        }
+        {
+            let _anim = AnimatedWindowGuard::start();
+            run_scenario(&ffmpeg, "motion_60", 0, 60, 10, None, false);
+            run_scenario(&ffmpeg, "motion_90", 0, 90, 10, None, false);
+            run_scenario(&ffmpeg, "motion_120", 0, 120, 10, None, false);
+            run_scenario(&ffmpeg, "stall_drop_90", 0, 90, 10, Some((20, 60)), false);
+            run_scenario(&ffmpeg, "stall_drop_120", 0, 120, 10, Some((20, 60)), false);
+            run_scenario(&ffmpeg, "manual_mp4_60", 0, 60, 4, None, true);
+        }
+        // Static desktop (animated window destroyed above).
+        run_scenario(&ffmpeg, "static_60", 0, 60, 10, None, false);
+        // Auto-focus style Display 0 -> Display 1 -> Display 0 switch + idle secondary 10s check.
+        if monitors.len() >= 2 {
+            run_scenario(&ffmpeg, "static_idle_10s", monitors[1].output_idx, 60, 10, None, false);
+            run_scenario(&ffmpeg, "mon1_switch_60", monitors[1].output_idx, 60, 4, None, false);
+            run_scenario(&ffmpeg, "mon0_return_60", monitors[0].output_idx, 60, 4, None, false);
         }
     }
 
