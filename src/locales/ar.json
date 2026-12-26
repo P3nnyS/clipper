@@ -286,7 +286,7 @@
   "editor.reloadVideo": "إعادة التحميل",
   "settings.clipsSubfolder": "مجلد المقاطع الفرعي",
   "settings.screenshotsSubfolder": "مجلد اللقطات الفرعي",
-  "settings.legacyRootNote": "تُحفظ المقاطع الجديدة في clips/ واللقطات في screenshots/. تبقى الملفات السابقة في المجلد الرئيسي مرئية.",
+  "settings.legacyRootNote": "تُحفظ المقاطع في clips/ واللقطات في screenshots/ والتسجيلات اليدوية في recordings/ وملفات GIF في exports/. تبقى الملفات القديمة مرئية.",
   "settings.overlayScale": "حجم الإشعار",
   "settings.overlayCustomImage": "صورة الإشعار",
   "settings.overlayDefaultLogo": "شعار Clipper الافتراضي",
@@ -363,7 +363,7 @@
   "capture.privacyPausedApp": "متوقف أثناء التركيز على {app}",
   "settings.buffer120Note": "يستخدم المخزن المؤقت 120 ثانية مساحة أكبر (~200–450 MB).",
   "settings.manualHotkey": "اختصار التسجيل اليدوي",
-  "settings.manualHotkeyDesc": "اختصار اختياري لبدء أو إيقاف التسجيل مباشرة إلى clips/.",
+  "settings.manualHotkeyDesc": "اختصار اختياري لبدء أو إيقاف التسجيل مباشرة إلى recordings/.",
   "settings.bookmarkHotkey": "اختصار العلامة",
   "settings.bookmarkHotkeyDesc": "اختصار اختياري لإضافة علامات زمنية أثناء التسجيل اليدوي.",
   "settings.unassigned": "غير معيّن",
@@ -372,5 +372,14 @@
   "settings.privacyAdd": "إضافة",
   "settings.fpsExceedsHz": "تتجاوز سرعة {fps} إطارًا/ث معدل تحديث الشاشة ({hz} Hz)؛ سيتم التحديد بأمان.",
   "capture.reconnecting": "جارٍ إعادة توصيل الالتقاط (المحاولة #{count})…",
-  "capture.reconnectingHint": "إذا تكرر ذلك في وضع ملء الشاشة الحصري، جرّب التبديل إلى نافذة بلا حدود."
+  "capture.reconnectingHint": "إذا تكرر ذلك في وضع ملء الشاشة الحصري، جرّب التبديل إلى نافذة بلا حدود.",
+  "clips.tabClips": "المقاطع",
+  "clips.tabRecordings": "التسجيلات",
+  "recordings.summary": "{count} تسجيلات · الإجمالي {bytes}",
+  "recordings.emptyHint": "تُحفظ التسجيلات اليدوية مباشرة في مجلد recordings/.",
+  "recordings.emptyTitle": "لا توجد تسجيلات يدوية بعد",
+  "recordings.emptyDesc": "ابدأ تسجيلاً يدويًا من الشريط الجانبي أو استوديو الالتقاط.",
+  "recordings.searchPlaceholder": "ابحث في التسجيلات…",
+  "settings.recordingsSubfolder": "مجلد التسجيلات الفرعي",
+  "settings.exportsSubfolder": "مجلد التصدير الفرعي"
 }

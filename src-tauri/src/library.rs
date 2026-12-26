@@ -16,6 +16,7 @@ pub const CLIPS_CHANGED_EVENT: &str = "clips-changed";
 pub const CLIP_THUMBNAIL_READY_EVENT: &str = "clip-thumbnail-ready";
 pub const CLIPS_SUBDIR: &str = "clips";
 pub const SCREENSHOTS_SUBDIR: &str = "screenshots";
+pub const RECORDINGS_SUBDIR: &str = "recordings";
 pub const EXPORTS_SUBDIR: &str = "exports";
 pub const THUMBS_DIR_NAME: &str = ".thumbs";
 pub const WAVEFORM_POINTS: usize = 120;
@@ -29,19 +30,40 @@ pub fn screenshots_subdir(root_dir: &Path) -> PathBuf {
     root_dir.join(SCREENSHOTS_SUBDIR)
 }
 
+pub fn recordings_subdir(root_dir: &Path) -> PathBuf {
+    root_dir.join(RECORDINGS_SUBDIR)
+}
+
 pub fn exports_subdir(root_dir: &Path) -> PathBuf {
     root_dir.join(EXPORTS_SUBDIR)
 }
 
-/// Creates the root storage folder alongside `clips/` and `screenshots/` subfolders.
+/// Creates the root storage folder alongside `clips/`, `screenshots/`, `recordings/`, and `exports/`.
 pub fn ensure_media_subdirs(root_dir: &Path) -> Result<(PathBuf, PathBuf), String> {
     let clips = clips_subdir(root_dir);
     let shots = screenshots_subdir(root_dir);
+    let recs = recordings_subdir(root_dir);
+    let exports = exports_subdir(root_dir);
     std::fs::create_dir_all(&clips)
         .map_err(|err| format!("Failed to create clips subfolder: {err}"))?;
     std::fs::create_dir_all(&shots)
         .map_err(|err| format!("Failed to create screenshots subfolder: {err}"))?;
+    std::fs::create_dir_all(&recs)
+        .map_err(|err| format!("Failed to create recordings subfolder: {err}"))?;
+    std::fs::create_dir_all(&exports)
+        .map_err(|err| format!("Failed to create exports subfolder: {err}"))?;
     Ok((clips, shots))
+}
+
+/// Determines whether an MP4 belongs to `recordings/` (`MediaKind::Recording`) or
+/// `clips/` / legacy root (`MediaKind::Video`).
+pub fn video_media_kind_for_path(root_dir: &Path, media_path: &Path) -> MediaKind {
+    let id = media_item_id(root_dir, media_path);
+    if id.starts_with("recordings/") {
+        MediaKind::Recording
+    } else {
+        MediaKind::Video
+    }
 }
 
 fn strip_verbatim_prefix(path: &Path) -> PathBuf {
@@ -114,6 +136,7 @@ struct WaveformCacheFile {
 pub enum MediaKind {
     #[default]
     Video,
+    Recording,
     Screenshot,
 }
 
@@ -934,7 +957,7 @@ pub fn build_clip_item_fast(
         id: media_item_id(clips_dir, clip_path),
         file_name,
         path: clip_path.to_string_lossy().into_owned(),
-        media_kind: MediaKind::Video,
+        media_kind: video_media_kind_for_path(clips_dir, clip_path),
         thumbnail_path: existing_thumb
             .is_file()
             .then(|| existing_thumb.to_string_lossy().into_owned()),
@@ -985,7 +1008,7 @@ pub fn build_clip_item(
         id: media_item_id(clips_dir, clip_path),
         file_name,
         path: clip_path.to_string_lossy().into_owned(),
-        media_kind: MediaKind::Video,
+        media_kind: video_media_kind_for_path(clips_dir, clip_path),
         thumbnail_path: thumb.map(|p| p.to_string_lossy().into_owned()),
         size_bytes,
         duration_secs: media.duration_secs,
@@ -1006,6 +1029,7 @@ pub fn list_clips(ffmpeg_path: Option<&Path>, clips_dir: &Path) -> Vec<ClipItem>
         clips_dir.to_path_buf(),
         clips_subdir(clips_dir),
         screenshots_subdir(clips_dir),
+        recordings_subdir(clips_dir),
     ];
 
     let mut seen_paths = std::collections::HashSet::new();
@@ -1084,7 +1108,7 @@ pub fn list_clips(ffmpeg_path: Option<&Path>, clips_dir: &Path) -> Vec<ClipItem>
                     id: media_item_id(clips_dir, &path),
                     file_name: name.to_string(),
                     path: path.to_string_lossy().into_owned(),
-                    media_kind: MediaKind::Video,
+                    media_kind: video_media_kind_for_path(clips_dir, &path),
                     thumbnail_path: thumb.is_file().then(|| thumb.to_string_lossy().into_owned()),
                     size_bytes: meta.len(),
                     duration_secs: 0.0,
@@ -1149,7 +1173,11 @@ pub fn enforce_storage_limit_bytes_with_ids(
     if !clips_dir.exists() {
         return Vec::new();
     }
-    let scan_dirs = [clips_dir.to_path_buf(), clips_subdir(clips_dir)];
+    let scan_dirs = [
+        clips_dir.to_path_buf(),
+        clips_subdir(clips_dir),
+        recordings_subdir(clips_dir),
+    ];
     let protected_canon = protected_path.and_then(|p| p.canonicalize().ok());
     let mut files: Vec<(PathBuf, u64, std::time::SystemTime)> = Vec::new();
     let mut total_bytes: u64 = 0;
@@ -2265,6 +2293,62 @@ mod tests {
         delete_clip(&root, &new_mp4).unwrap();
         assert!(!new_mp4.exists());
         assert!(!new_thumbs.join("New_2026-01-02_00-00-00.jpg").exists());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn scans_and_prunes_recordings_subdir_with_thumbs_and_kind() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("clipper_recordings_test_{nonce}"));
+        let (clips_dir, shots_dir) = ensure_media_subdirs(&root).unwrap();
+        let recs_dir = recordings_subdir(&root);
+        let exports_dir = exports_subdir(&root);
+        assert!(clips_dir.is_dir() && shots_dir.is_dir() && recs_dir.is_dir() && exports_dir.is_dir());
+
+        let rec_thumbs = recs_dir.join(THUMBS_DIR_NAME);
+        std::fs::create_dir_all(&rec_thumbs).unwrap();
+        let rec_old = recs_dir.join("Manual_2026-01-01_00-00-00.mp4");
+        let rec_old_thumb = rec_thumbs.join("Manual_2026-01-01_00-00-00.jpg");
+        let rec_new = recs_dir.join("Manual_2026-01-02_00-00-00.mp4");
+        let clip_one = clips_dir.join("Clip_2026-01-02_00-00-01.mp4");
+
+        std::fs::write(&rec_old, vec![0u8; 5000]).unwrap();
+        std::fs::write(&rec_old_thumb, vec![0u8; 32]).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        std::fs::write(&rec_new, vec![0u8; 5000]).unwrap();
+        std::fs::write(&clip_one, vec![0u8; 5000]).unwrap();
+
+        let listed = list_clips(None, &root);
+        assert_eq!(listed.len(), 3);
+        let rec_item = listed
+            .iter()
+            .find(|i| i.id == "recordings/Manual_2026-01-02_00-00-00.mp4")
+            .expect("recording item missing");
+        assert_eq!(rec_item.media_kind, MediaKind::Recording);
+        let clip_item = listed
+            .iter()
+            .find(|i| i.id == "clips/Clip_2026-01-02_00-00-01.mp4")
+            .expect("clip item missing");
+        assert_eq!(clip_item.media_kind, MediaKind::Video);
+
+        // Storage limit prunes oldest recording + its recordings/.thumbs file cleanly.
+        let removed_ids = enforce_storage_limit_bytes_with_ids(&root, 10_500, Some(&clip_one));
+        assert_eq!(removed_ids, vec!["recordings/Manual_2026-01-01_00-00-00.mp4".to_string()]);
+        assert!(!rec_old.exists());
+        assert!(!rec_old_thumb.exists());
+        assert!(rec_new.exists());
+        assert!(clip_one.exists());
+
+        // Manual deletion removes sidecar thumbnail inside recordings/.thumbs/.
+        let rec_new_thumb = rec_thumbs.join("Manual_2026-01-02_00-00-00.jpg");
+        std::fs::write(&rec_new_thumb, vec![0u8; 32]).unwrap();
+        delete_clip(&root, &rec_new).unwrap();
+        assert!(!rec_new.exists());
+        assert!(!rec_new_thumb.exists());
 
         let _ = std::fs::remove_dir_all(&root);
     }

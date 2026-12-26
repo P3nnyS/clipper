@@ -1431,11 +1431,11 @@ pub async fn start_manual_recording(app: &AppHandle) -> Result<(), String> {
     }
     let (ffmpeg_path, encoder_kind, settings) = state.capture_launch_params()?;
     let clips_root = PathBuf::from(&settings.clips_dir);
-    let clips_target = crate::library::clips_subdir(&clips_root);
-    std::fs::create_dir_all(&clips_target)
-        .map_err(|err| format!("Failed to create clips folder: {err}"))?;
+    let recordings_target = crate::library::recordings_subdir(&clips_root);
+    std::fs::create_dir_all(&recordings_target)
+        .map_err(|err| format!("Failed to create recordings folder: {err}"))?;
     let app_prefix = crate::clipper::foreground_app_prefix();
-    let final_path = crate::clipper::generate_unique_clip_path(&clips_target, &app_prefix);
+    let final_path = crate::clipper::generate_unique_clip_path(&recordings_target, &app_prefix);
     let part_path = final_path.with_extension("part.mp4");
     let buffer_dir = recorder.temp_buffer_dir().to_path_buf();
 

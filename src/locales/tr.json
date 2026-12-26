@@ -286,7 +286,7 @@
   "editor.reloadVideo": "Yeniden Yükle",
   "settings.clipsSubfolder": "Klipler Alt Klasörü",
   "settings.screenshotsSubfolder": "Ekran Görüntüleri Alt Klasörü",
-  "settings.legacyRootNote": "Yeni klipler clips/, ekran görüntüleri screenshots/ altına kaydedilir. Ana klasör kökündeki eski dosyalar görünür kalır.",
+  "settings.legacyRootNote": "Yeni klipler clips/, ekran görüntüleri screenshots/, manuel kayıtlar recordings/ ve GIF'ler exports/ klasörüne gider. Kök dizindeki eski dosyalar görünür kalır.",
   "settings.overlayScale": "Bildirim Boyutu",
   "settings.overlayCustomImage": "Bildirim Görseli",
   "settings.overlayDefaultLogo": "Varsayılan Clipper logosu",
@@ -363,7 +363,7 @@
   "capture.privacyPausedApp": "{app} odaktayken duraklatıldı",
   "settings.buffer120Note": "120 sn tampon daha fazla disk/temp_buffer alanı kullanır (çözünürlük ve kaliteye göre yaklaşık ~200–450 MB).",
   "settings.manualHotkey": "Manuel Kayıt Kısayolu",
-  "settings.manualHotkeyDesc": "Doğrudan clips/ klasörüne tam kayıt başlat/durdur kısayolu (aktifken döngüsel tampon durur).",
+  "settings.manualHotkeyDesc": "Doğrudan recordings/ klasörüne tam kayıt başlat/durdur kısayolu (aktifken döngüsel tampon durur).",
   "settings.bookmarkHotkey": "Yer İmi Kısayolu",
   "settings.bookmarkHotkeyDesc": "Manuel kayıt sırasında editör zaman çizelgesine işaret bırakma kısayolu.",
   "settings.unassigned": "Atanmadı",
@@ -372,5 +372,14 @@
   "settings.privacyAdd": "Ekle",
   "settings.fpsExceedsHz": "Seçili {fps} FPS bu monitörün {hz} Hz yenileme hızını aşıyor; kayıt güvenle sınırlandırılacak.",
   "capture.reconnecting": "Yakalama yeniden bağlanıyor (deneme #{count})…",
-  "capture.reconnectingHint": "Tam Ekran oyunlarda bu tekrarlıyorsa oyunu Çerçevesiz Pencere moduna almayı deneyin."
+  "capture.reconnectingHint": "Tam Ekran oyunlarda bu tekrarlıyorsa oyunu Çerçevesiz Pencere moduna almayı deneyin.",
+  "clips.tabClips": "Klipler",
+  "clips.tabRecordings": "Kayıtlar",
+  "recordings.summary": "{count} kayıt · toplam {bytes}",
+  "recordings.emptyHint": "Tam manuel kayıtlar doğrudan recordings/ klasörüne kaydedilir.",
+  "recordings.emptyTitle": "Henüz manuel kayıt yok",
+  "recordings.emptyDesc": "Sol menüden veya Kayıt Stüdyosu'ndan manuel kayıt başlatabilirsiniz.",
+  "recordings.searchPlaceholder": "Kayıtlarda ara…",
+  "settings.recordingsSubfolder": "Kayıtlar Alt Klasörü",
+  "settings.exportsSubfolder": "Dışa Aktarmalar Alt Klasörü"
 }

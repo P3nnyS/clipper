@@ -1197,6 +1197,44 @@ export function SettingsPage({
                   {t("common.open")}
                 </button>
               </div>
+
+              <div className="flex items-center justify-between gap-2 rounded-md border border-line/80 bg-surface/70 px-2.5 py-1.5">
+                <div className="min-w-0">
+                  <p className="text-[10px] font-medium uppercase tracking-wider text-ink-subtle">
+                    {t("settings.recordingsSubfolder")}
+                  </p>
+                  <p className="truncate font-mono text-[11px] text-ink-muted">
+                    {settings?.clipsDir ? `${settings.clipsDir}\\recordings` : "recordings"}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void openClipsFolder("recordings")}
+                  className="inline-flex h-6 shrink-0 items-center gap-1 rounded border border-line-strong bg-elevated px-2 text-[10px] font-medium text-ink hover:bg-interactive"
+                >
+                  <FolderOpen className="h-3 w-3" />
+                  {t("common.open")}
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 rounded-md border border-line/80 bg-surface/70 px-2.5 py-1.5">
+                <div className="min-w-0">
+                  <p className="text-[10px] font-medium uppercase tracking-wider text-ink-subtle">
+                    {t("settings.exportsSubfolder")}
+                  </p>
+                  <p className="truncate font-mono text-[11px] text-ink-muted">
+                    {settings?.clipsDir ? `${settings.clipsDir}\\exports` : "exports"}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void openClipsFolder("exports")}
+                  className="inline-flex h-6 shrink-0 items-center gap-1 rounded border border-line-strong bg-elevated px-2 text-[10px] font-medium text-ink hover:bg-interactive"
+                >
+                  <FolderOpen className="h-3 w-3" />
+                  {t("common.open")}
+                </button>
+              </div>
             </div>
 
             <p className="text-[10px] text-ink-subtle">{t("settings.legacyRootNote")}</p>

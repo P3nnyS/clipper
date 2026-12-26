@@ -286,7 +286,7 @@
   "editor.reloadVideo": "再読み込み",
   "settings.clipsSubfolder": "クリップ サブフォルダー",
   "settings.screenshotsSubfolder": "スクリーンショット サブフォルダー",
-  "settings.legacyRootNote": "新しいクリップは clips/、スクリーンショットは screenshots/ に保存されます。ルート内の既存ファイルも引き続き表示されます。",
+  "settings.legacyRootNote": "クリップは clips/、スクショは screenshots/、手動録画は recordings/、GIF は exports/ に保存されます。既存ファイルも表示されます。",
   "settings.overlayScale": "バッジサイズ",
   "settings.overlayCustomImage": "通知画像",
   "settings.overlayDefaultLogo": "デフォルトの Clipper ロゴ",
@@ -363,7 +363,7 @@
   "capture.privacyPausedApp": "{app} 表示中は一時停止",
   "settings.buffer120Note": "120秒バッファはより多くのディスク容量を使用します (~200–450 MB)。",
   "settings.manualHotkey": "手動録画ホットキー",
-  "settings.manualHotkeyDesc": "clips/ へ直接録画を開始/停止する任意のショートカットです。",
+  "settings.manualHotkeyDesc": "recordings/ へ直接録画を開始/停止する任意のショートカットです。",
   "settings.bookmarkHotkey": "ブックマークホットキー",
   "settings.bookmarkHotkeyDesc": "手動録画中にタイムラインへマーカーを打つ任意のショートカットです。",
   "settings.unassigned": "未割り当て",
@@ -372,5 +372,14 @@
   "settings.privacyAdd": "追加",
   "settings.fpsExceedsHz": "選択した {fps} FPS はモニターの {hz} Hz を超えているため、安全に制限されます。",
   "capture.reconnecting": "キャプチャを再接続しています（試行 #{count}）…",
-  "capture.reconnectingHint": "排他フルスクリーンで繰り返す場合は、ボーダーレスウィンドウを試してください。"
+  "capture.reconnectingHint": "排他フルスクリーンで繰り返す場合は、ボーダーレスウィンドウを試してください。",
+  "clips.tabClips": "クリップ",
+  "clips.tabRecordings": "録画",
+  "recordings.summary": "{count} 件の録画 · 合計 {bytes}",
+  "recordings.emptyHint": "手動録画は recordings/ に直接保存されます。",
+  "recordings.emptyTitle": "手動録画はまだありません",
+  "recordings.emptyDesc": "サイドバーまたはキャプチャスタジオから手動録画を開始できます。",
+  "recordings.searchPlaceholder": "録画を検索…",
+  "settings.recordingsSubfolder": "録画サブフォルダー",
+  "settings.exportsSubfolder": "エクスポートサブフォルダー"
 }

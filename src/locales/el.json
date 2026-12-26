@@ -286,7 +286,7 @@
   "editor.reloadVideo": "Επαναφόρτωση",
   "settings.clipsSubfolder": "Υποφάκελος κλιπ",
   "settings.screenshotsSubfolder": "Υποφάκελος στιγμιότυπων",
-  "settings.legacyRootNote": "Τα νέα κλιπ αποθηκεύονται στο clips/ και τα στιγμιότυπα στο screenshots/. Τα παλαιά αρχεία στον ριζικό φάκελο παραμένουν ορατά.",
+  "settings.legacyRootNote": "Τα κλιπ πάνε στο clips/, τα screenshots στο screenshots/, οι εγγραφές στο recordings/ και τα GIF στο exports/. Τα παλιά αρχεία μένουν ορατά.",
   "settings.overlayScale": "Μέγεθος ειδοποίησης",
   "settings.overlayCustomImage": "Εικόνα ειδοποίησης",
   "settings.overlayDefaultLogo": "Προεπιλεγμένο λογότυπο Clipper",
@@ -363,7 +363,7 @@
   "capture.privacyPausedApp": "Σε παύση όσο είναι ενεργό το {app}",
   "settings.buffer120Note": "Το buffer 120 δευτ. χρησιμοποιεί περισσότερο χώρο (~200–450 MB).",
   "settings.manualHotkey": "Πλήκτρο χειροκίνητης εγγραφής",
-  "settings.manualHotkeyDesc": "Προαιρετική συντόμευση για εγγραφή απευθείας στο clips/.",
+  "settings.manualHotkeyDesc": "Προαιρετική συντόμευση για εγγραφή απευθείας στο recordings/.",
   "settings.bookmarkHotkey": "Πλήκτρο σελιδοδείκτη",
   "settings.bookmarkHotkeyDesc": "Προαιρετική συντόμευση για δείκτες κατά τη χειροκίνητη εγγραφή.",
   "settings.unassigned": "Χωρίς ανάθεση",
@@ -372,5 +372,14 @@
   "settings.privacyAdd": "Προσθήκη",
   "settings.fpsExceedsHz": "Τα {fps} FPS υπερβαίνουν τα {hz} Hz αυτής της οθόνης· η εγγραφή θα περιοριστεί με ασφάλεια.",
   "capture.reconnecting": "Επανασύνδεση καταγραφής (προσπάθεια #{count})…",
-  "capture.reconnectingHint": "Αν επαναλαμβάνεται σε αποκλειστική πλήρη οθόνη, δοκιμάστε Borderless Windowed."
+  "capture.reconnectingHint": "Αν επαναλαμβάνεται σε αποκλειστική πλήρη οθόνη, δοκιμάστε Borderless Windowed.",
+  "clips.tabClips": "Κλιπ",
+  "clips.tabRecordings": "Εγγραφές",
+  "recordings.summary": "{count} εγγραφές · σύνολο {bytes}",
+  "recordings.emptyHint": "Οι χειροκίνητες εγγραφές αποθηκεύονται απευθείας στο recordings/.",
+  "recordings.emptyTitle": "Δεν υπάρχουν χειροκίνητες εγγραφές",
+  "recordings.emptyDesc": "Ξεκινήστε χειροκίνητη εγγραφή από την πλαϊνή μπάρα ή το Capture Studio.",
+  "recordings.searchPlaceholder": "Αναζήτηση εγγραφών…",
+  "settings.recordingsSubfolder": "Υποφάκελος εγγραφών",
+  "settings.exportsSubfolder": "Υποφάκελος εξαγωγών"
 }

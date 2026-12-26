@@ -286,7 +286,7 @@
   "editor.reloadVideo": "Reload",
   "settings.clipsSubfolder": "Clips Subfolder",
   "settings.screenshotsSubfolder": "Screenshots Subfolder",
-  "settings.legacyRootNote": "New clips go into clips/ and screenshots into screenshots/. Existing files in the root folder stay visible.",
+  "settings.legacyRootNote": "New clips go into clips/, screenshots into screenshots/, manual recordings into recordings/, and GIFs into exports/. Existing root files stay visible.",
   "settings.overlayScale": "Badge Size",
   "settings.overlayCustomImage": "Notification Image",
   "settings.overlayDefaultLogo": "Default Clipper logo",
@@ -363,7 +363,7 @@
   "capture.privacyPausedApp": "Paused while {app} is focused",
   "settings.buffer120Note": "120 s buffer uses more disk/temp_buffer space (roughly ~200–450 MB depending on resolution and quality).",
   "settings.manualHotkey": "Manual Recording Hotkey",
-  "settings.manualHotkeyDesc": "Optional shortcut to start or stop a full manual recording directly into clips/ (stops ring buffer while active).",
+  "settings.manualHotkeyDesc": "Optional shortcut to start or stop a full manual recording directly into recordings/ (stops ring buffer while active).",
   "settings.bookmarkHotkey": "Bookmark Hotkey",
   "settings.bookmarkHotkeyDesc": "Optional shortcut to drop timeline marker ticks during a manual recording.",
   "settings.unassigned": "Unassigned",
@@ -372,5 +372,14 @@
   "settings.privacyAdd": "Add",
   "settings.fpsExceedsHz": "Selected {fps} FPS exceeds this monitor's {hz} Hz refresh rate; recording will cap safely.",
   "capture.reconnecting": "Capture reconnecting (attempt #{count})…",
-  "capture.reconnectingHint": "If this repeats in Exclusive Fullscreen games, try switching the game to Borderless Windowed."
+  "capture.reconnectingHint": "If this repeats in Exclusive Fullscreen games, try switching the game to Borderless Windowed.",
+  "clips.tabClips": "Clips",
+  "clips.tabRecordings": "Recordings",
+  "recordings.summary": "{count} recordings · {bytes} total",
+  "recordings.emptyHint": "Full manual recordings are saved directly into recordings/.",
+  "recordings.emptyTitle": "No manual recordings yet",
+  "recordings.emptyDesc": "Start a manual recording from the sidebar or Capture Studio.",
+  "recordings.searchPlaceholder": "Search recordings…",
+  "settings.recordingsSubfolder": "Recordings Subfolder",
+  "settings.exportsSubfolder": "Exports Subfolder"
 }

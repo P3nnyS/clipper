@@ -380,6 +380,7 @@ pub fn open_clips_folder(app: AppHandle, subfolder: Option<String>) -> Result<()
     let target = match subfolder.as_deref() {
         Some(library::CLIPS_SUBDIR) => library::clips_subdir(&root_dir),
         Some(library::SCREENSHOTS_SUBDIR) => library::screenshots_subdir(&root_dir),
+        Some(library::RECORDINGS_SUBDIR) => library::recordings_subdir(&root_dir),
         Some(library::EXPORTS_SUBDIR) => library::exports_subdir(&root_dir),
         None | Some("") => root_dir,
         Some(_) => return Err(AppError::Clip("Invalid subfolder.".to_string())),

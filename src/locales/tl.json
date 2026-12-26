@@ -286,7 +286,7 @@
   "editor.reloadVideo": "I-reload",
   "settings.clipsSubfolder": "Subfolder ng Clips",
   "settings.screenshotsSubfolder": "Subfolder ng Screenshots",
-  "settings.legacyRootNote": "Napupunta ang bagong clips sa clips/ at screenshots sa screenshots/. Nakikita pa rin ang lumang file sa root folder.",
+  "settings.legacyRootNote": "Napupunta ang clips sa clips/, screenshots sa screenshots/, manual recordings sa recordings/, at GIF sa exports/. Makikita pa rin ang lumang files.",
   "settings.overlayScale": "Laki ng Badge",
   "settings.overlayCustomImage": "Larawan ng Notipikasyon",
   "settings.overlayDefaultLogo": "Default na logo ng Clipper",
@@ -363,7 +363,7 @@
   "capture.privacyPausedApp": "Naka-pause habang bukas ang {app}",
   "settings.buffer120Note": "Mas malaki ang gamit na disk ng 120 s buffer (~200–450 MB).",
   "settings.manualHotkey": "Manual Recording Hotkey",
-  "settings.manualHotkeyDesc": "Opsyonal na shortcut para simulan/ihinto ang manual recording sa clips/.",
+  "settings.manualHotkeyDesc": "Opsyonal na shortcut para simulan/ihinto ang manual recording sa recordings/.",
   "settings.bookmarkHotkey": "Bookmark Hotkey",
   "settings.bookmarkHotkeyDesc": "Opsyonal na shortcut para maglagay ng marker habang nagre-record.",
   "settings.unassigned": "Walang nakatakda",
@@ -372,5 +372,14 @@
   "settings.privacyAdd": "Idagdag",
   "settings.fpsExceedsHz": "Lumampas ang {fps} FPS sa {hz} Hz na refresh rate ng monitor; ligtas itong lilimitahan.",
   "capture.reconnecting": "Muling kumokonekta ang capture (pagsubok #{count})…",
-  "capture.reconnectingHint": "Kung umuulit ito sa exclusive fullscreen, subukan ang Borderless Windowed."
+  "capture.reconnectingHint": "Kung umuulit ito sa exclusive fullscreen, subukan ang Borderless Windowed.",
+  "clips.tabClips": "Mga Clip",
+  "clips.tabRecordings": "Mga Recording",
+  "recordings.summary": "{count} recording · kabuuan {bytes}",
+  "recordings.emptyHint": "Direktang sine-save sa recordings/ ang manual na recording.",
+  "recordings.emptyTitle": "Wala pang manual na recording",
+  "recordings.emptyDesc": "Mag-start ng manual recording sa sidebar o Capture Studio.",
+  "recordings.searchPlaceholder": "Maghanap ng recording…",
+  "settings.recordingsSubfolder": "Subfolder ng Recordings",
+  "settings.exportsSubfolder": "Subfolder ng Exports"
 }

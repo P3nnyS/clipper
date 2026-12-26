@@ -286,7 +286,7 @@
   "editor.reloadVideo": "Перезагрузить",
   "settings.clipsSubfolder": "Подпапка клипов",
   "settings.screenshotsSubfolder": "Подпапка скриншотов",
-  "settings.legacyRootNote": "Новые клипы сохраняются в clips/, скриншоты — в screenshots/. Старые файлы в корневой папке остаются видимыми.",
+  "settings.legacyRootNote": "Клипы сохраняются в clips/, скриншоты в screenshots/, ручные записи в recordings/, GIF в exports/. Старые файлы остаются видимыми.",
   "settings.overlayScale": "Размер уведомления",
   "settings.overlayCustomImage": "Изображение уведомления",
   "settings.overlayDefaultLogo": "Логотип Clipper по умолчанию",
@@ -363,7 +363,7 @@
   "capture.privacyPausedApp": "Пауза пока активно {app}",
   "settings.buffer120Note": "Буфер 120 с занимает больше места (~200–450 МБ).",
   "settings.manualHotkey": "Клавиша ручной записи",
-  "settings.manualHotkeyDesc": "Необязательное сочетание для записи напрямую в clips/.",
+  "settings.manualHotkeyDesc": "Необязательное сочетание для записи напрямую в recordings/.",
   "settings.bookmarkHotkey": "Клавиша закладки",
   "settings.bookmarkHotkeyDesc": "Необязательное сочетание для меток во время записи.",
   "settings.unassigned": "Не задано",
@@ -372,5 +372,14 @@
   "settings.privacyAdd": "Добавить",
   "settings.fpsExceedsHz": "{fps} FPS превышает частоту {hz} Гц этого монитора; запись будет безопасно ограничена.",
   "capture.reconnecting": "Переподключение захвата (попытка #{count})…",
-  "capture.reconnectingHint": "Если это повторяется в полноэкранном режиме, переключите игру в окно без рамки."
+  "capture.reconnectingHint": "Если это повторяется в полноэкранном режиме, переключите игру в окно без рамки.",
+  "clips.tabClips": "Клипы",
+  "clips.tabRecordings": "Записи",
+  "recordings.summary": "{count} записей · всего {bytes}",
+  "recordings.emptyHint": "Полные ручные записи сохраняются прямо в recordings/.",
+  "recordings.emptyTitle": "Ручных записей пока нет",
+  "recordings.emptyDesc": "Запустите ручную запись с боковой панели или из Capture Studio.",
+  "recordings.searchPlaceholder": "Поиск записей…",
+  "settings.recordingsSubfolder": "Подпапка записей",
+  "settings.exportsSubfolder": "Подпапка экспортов"
 }

@@ -286,7 +286,7 @@
   "editor.reloadVideo": "重新載入",
   "settings.clipsSubfolder": "剪輯子資料夾",
   "settings.screenshotsSubfolder": "截圖子資料夾",
-  "settings.legacyRootNote": "新剪輯會儲存在 clips/，新截圖會儲存在 screenshots/。根目錄中的舊檔案仍會顯示。",
+  "settings.legacyRootNote": "剪輯儲存至 clips/，截圖至 screenshots/，手動錄製至 recordings/，GIF 至 exports/。根目錄舊檔案仍可見。",
   "settings.overlayScale": "角標大小",
   "settings.overlayCustomImage": "通知圖片",
   "settings.overlayDefaultLogo": "預設 Clipper 標誌",
@@ -363,7 +363,7 @@
   "capture.privacyPausedApp": "{app} 位於前景時已暫停",
   "settings.buffer120Note": "120 秒緩衝會佔用更多磁碟空間（約 200–450 MB）。",
   "settings.manualHotkey": "手動錄製快速鍵",
-  "settings.manualHotkeyDesc": "選用快速鍵，直接開始/停止錄製至 clips/。",
+  "settings.manualHotkeyDesc": "選用快速鍵，直接開始/停止錄製至 recordings/。",
   "settings.bookmarkHotkey": "書籤快速鍵",
   "settings.bookmarkHotkeyDesc": "選用快速鍵，於手動錄製時新增時間軸標記。",
   "settings.unassigned": "未指定",
@@ -372,5 +372,14 @@
   "settings.privacyAdd": "新增",
   "settings.fpsExceedsHz": "所選 {fps} FPS 超過此顯示器 {hz} Hz 更新率，錄製將安全限制。",
   "capture.reconnecting": "正在重新連線擷取（第 #{count} 次嘗試）…",
-  "capture.reconnectingHint": "如果在獨佔全螢幕遊戲中反覆出現，請嘗試切換為無邊框視窗模式。"
+  "capture.reconnectingHint": "如果在獨佔全螢幕遊戲中反覆出現，請嘗試切換為無邊框視窗模式。",
+  "clips.tabClips": "剪輯",
+  "clips.tabRecordings": "錄製",
+  "recordings.summary": "{count} 個錄製 · 共 {bytes}",
+  "recordings.emptyHint": "完整手動錄製會直接儲存至 recordings/ 資料夾。",
+  "recordings.emptyTitle": "尚無手動錄製",
+  "recordings.emptyDesc": "可從側邊欄或擷取工作室開始手動錄製。",
+  "recordings.searchPlaceholder": "搜尋錄製…",
+  "settings.recordingsSubfolder": "錄製子資料夾",
+  "settings.exportsSubfolder": "匯出子資料夾"
 }

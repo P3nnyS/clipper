@@ -286,7 +286,7 @@
   "editor.reloadVideo": "Reîncarcă",
   "settings.clipsSubfolder": "Subfolder clipuri",
   "settings.screenshotsSubfolder": "Subfolder capturi",
-  "settings.legacyRootNote": "Clipurile noi merg în clips/, iar capturile în screenshots/. Fișierele existente din rădăcină rămân vizibile.",
+  "settings.legacyRootNote": "Clipurile merg în clips/, capturile în screenshots/, înregistrările manuale în recordings/, iar GIF-urile în exports/. Fișierele vechi rămân vizibile.",
   "settings.overlayScale": "Dimensiune notificare",
   "settings.overlayCustomImage": "Imagine notificare",
   "settings.overlayDefaultLogo": "Sigla Clipper implicită",
@@ -363,7 +363,7 @@
   "capture.privacyPausedApp": "Pauză cât timp {app} este activ",
   "settings.buffer120Note": "Buffer-ul de 120 s ocupă mai mult spațiu (~200–450 MB).",
   "settings.manualHotkey": "Scurtătură înregistrare manuală",
-  "settings.manualHotkeyDesc": "Scurtătură opțională pentru pornirea/oprirea înregistrării în clips/.",
+  "settings.manualHotkeyDesc": "Scurtătură opțională pentru pornirea/oprirea înregistrării în recordings/.",
   "settings.bookmarkHotkey": "Scurtătură marcaj",
   "settings.bookmarkHotkeyDesc": "Scurtătură opțională pentru marcaje în timpul înregistrării.",
   "settings.unassigned": "Neatribuit",
@@ -372,5 +372,14 @@
   "settings.privacyAdd": "Adaugă",
   "settings.fpsExceedsHz": "{fps} FPS depășește rata de {hz} Hz a acestui monitor; înregistrarea va fi limitată în siguranță.",
   "capture.reconnecting": "Se reconectează captura (încercarea #{count})…",
-  "capture.reconnectingHint": "Dacă se repetă în ecran complet exclusiv, încearcă modul Fereastră fără margini."
+  "capture.reconnectingHint": "Dacă se repetă în ecran complet exclusiv, încearcă modul Fereastră fără margini.",
+  "clips.tabClips": "Clipuri",
+  "clips.tabRecordings": "Înregistrări",
+  "recordings.summary": "{count} înregistrări · {bytes} total",
+  "recordings.emptyHint": "Înregistrările manuale se salvează direct în recordings/.",
+  "recordings.emptyTitle": "Nicio înregistrare manuală încă",
+  "recordings.emptyDesc": "Pornește o înregistrare manuală din bara laterală sau Capture Studio.",
+  "recordings.searchPlaceholder": "Caută înregistrări…",
+  "settings.recordingsSubfolder": "Subfolder înregistrări",
+  "settings.exportsSubfolder": "Subfolder exporturi"
 }

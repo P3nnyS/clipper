@@ -286,7 +286,7 @@
   "editor.reloadVideo": "Recargar",
   "settings.clipsSubfolder": "Subcarpeta de clips",
   "settings.screenshotsSubfolder": "Subcarpeta de capturas",
-  "settings.legacyRootNote": "Los nuevos clips van a clips/ y las capturas a screenshots/. Los archivos antiguos en la raíz siguen visibles.",
+  "settings.legacyRootNote": "Los clips van a clips/, capturas a screenshots/, grabaciones manuales a recordings/ y GIFs a exports/. Los archivos antiguos siguen visibles.",
   "settings.overlayScale": "Tamaño del aviso",
   "settings.overlayCustomImage": "Imagen del aviso",
   "settings.overlayDefaultLogo": "Logotipo predeterminado de Clipper",
@@ -363,7 +363,7 @@
   "capture.privacyPausedApp": "Pausado mientras {app} está activo",
   "settings.buffer120Note": "El búfer de 120 s usa más espacio en temp_buffer (~200–450 MB).",
   "settings.manualHotkey": "Atajo de grabación manual",
-  "settings.manualHotkeyDesc": "Atajo opcional para iniciar o detener grabación manual en clips/.",
+  "settings.manualHotkeyDesc": "Atajo opcional para iniciar o detener grabación manual en recordings/.",
   "settings.bookmarkHotkey": "Atajo de marcador",
   "settings.bookmarkHotkeyDesc": "Atajo opcional para añadir marcadores durante la grabación manual.",
   "settings.unassigned": "Sin asignar",
@@ -372,5 +372,14 @@
   "settings.privacyAdd": "Añadir",
   "settings.fpsExceedsHz": "{fps} FPS supera la tasa de {hz} Hz de este monitor; la grabación se limitará de forma segura.",
   "capture.reconnecting": "Reconectando captura (intento #{count})…",
-  "capture.reconnectingHint": "Si se repite en pantalla completa exclusiva, prueba cambiar el juego a Ventana sin bordes."
+  "capture.reconnectingHint": "Si se repite en pantalla completa exclusiva, prueba cambiar el juego a Ventana sin bordes.",
+  "clips.tabClips": "Clips",
+  "clips.tabRecordings": "Grabaciones",
+  "recordings.summary": "{count} grabaciones · {bytes} en total",
+  "recordings.emptyHint": "Las grabaciones manuales se guardan directamente en recordings/.",
+  "recordings.emptyTitle": "Aún no hay grabaciones manuales",
+  "recordings.emptyDesc": "Inicia una grabación manual desde la barra lateral o Capture Studio.",
+  "recordings.searchPlaceholder": "Buscar grabaciones…",
+  "settings.recordingsSubfolder": "Subcarpeta de grabaciones",
+  "settings.exportsSubfolder": "Subcarpeta de exportaciones"
 }

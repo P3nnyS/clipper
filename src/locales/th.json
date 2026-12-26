@@ -286,7 +286,7 @@
   "editor.reloadVideo": "โหลดใหม่",
   "settings.clipsSubfolder": "โฟลเดอร์ย่อยคลิป",
   "settings.screenshotsSubfolder": "โฟลเดอร์ย่อยภาพหน้าจอ",
-  "settings.legacyRootNote": "คลิปใหม่จะถูกบันทึกใน clips/ และภาพหน้าจอใน screenshots/ ไฟล์เดิมในโฟลเดอร์หลักจะยังแสดงอยู่",
+  "settings.legacyRootNote": "คลิปจะอยู่ใน clips/ ภาพหน้าจอใน screenshots/ บันทึกด้วยตนเองใน recordings/ และ GIF ใน exports/ ไฟล์เดิมยังแสดงอยู่",
   "settings.overlayScale": "ขนาดป้ายแจ้งเตือน",
   "settings.overlayCustomImage": "รูปภาพแจ้งเตือน",
   "settings.overlayDefaultLogo": "โลโก้ Clipper เริ่มต้น",
@@ -363,7 +363,7 @@
   "capture.privacyPausedApp": "หยุดชั่วคราวขณะใช้งาน {app}",
   "settings.buffer120Note": "บัฟเฟอร์ 120 วินาทีใช้พื้นที่ดิสก์มากขึ้น (~200–450 MB)",
   "settings.manualHotkey": "คีย์ลัดบันทึกเอง",
-  "settings.manualHotkeyDesc": "คีย์ลัดสำหรับเริ่มหรือหยุดการบันทึกลง clips/ โดยตรง",
+  "settings.manualHotkeyDesc": "คีย์ลัดสำหรับเริ่มหรือหยุดการบันทึกลง recordings/ โดยตรง",
   "settings.bookmarkHotkey": "คีย์ลัดบุ๊กมาร์ก",
   "settings.bookmarkHotkeyDesc": "คีย์ลัดสำหรับปักหมุดเวลาระหว่างการบันทึกเอง",
   "settings.unassigned": "ยังไม่กำหนด",
@@ -372,5 +372,14 @@
   "settings.privacyAdd": "เพิ่ม",
   "settings.fpsExceedsHz": "{fps} FPS เกินรีเฟรชเรต {hz} Hz ของจอภาพนี้ ระบบจะจำกัดค่าอย่างปลอดภัย",
   "capture.reconnecting": "กำลังเชื่อมต่อการจับภาพใหม่ (ครั้งที่ #{count})…",
-  "capture.reconnectingHint": "หากเกิดขึ้นซ้ำในเกมเต็มจอ ให้ลองเปลี่ยนเป็นโหมด Borderless Windowed"
+  "capture.reconnectingHint": "หากเกิดขึ้นซ้ำในเกมเต็มจอ ให้ลองเปลี่ยนเป็นโหมด Borderless Windowed",
+  "clips.tabClips": "คลิป",
+  "clips.tabRecordings": "การบันทึก",
+  "recordings.summary": "{count} การบันทึก · รวม {bytes}",
+  "recordings.emptyHint": "การบันทึกด้วยตนเองจะถูกบันทึกใน recordings/ โดยตรง",
+  "recordings.emptyTitle": "ยังไม่มีการบันทึกด้วยตนเอง",
+  "recordings.emptyDesc": "เริ่มบันทึกด้วยตนเองได้จากแถบด้านข้างหรือ Capture Studio",
+  "recordings.searchPlaceholder": "ค้นหาการบันทึก…",
+  "settings.recordingsSubfolder": "โฟลเดอร์ย่อยการบันทึก",
+  "settings.exportsSubfolder": "โฟลเดอร์ย่อยส่งออก"
 }

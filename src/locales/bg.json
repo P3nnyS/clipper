@@ -286,7 +286,7 @@
   "editor.reloadVideo": "Презареди",
   "settings.clipsSubfolder": "Подпапка за клипове",
   "settings.screenshotsSubfolder": "Подпапка за снимки",
-  "settings.legacyRootNote": "Новите клипове отиват в clips/, а снимките в screenshots/. Старите файлове в основната папка остават видими.",
+  "settings.legacyRootNote": "Клиповете отиват в clips/, снимките в screenshots/, ръчните записи в recordings/, а GIF в exports/. Старите файлове остават видими.",
   "settings.overlayScale": "Размер на известието",
   "settings.overlayCustomImage": "Изображение за известие",
   "settings.overlayDefaultLogo": "Лого по подразбиране на Clipper",
@@ -363,7 +363,7 @@
   "capture.privacyPausedApp": "Пауза докато {app} е активен",
   "settings.buffer120Note": "Буферът от 120 сек. използва повече място (~200–450 MB).",
   "settings.manualHotkey": "Клавиш за ръчен запис",
-  "settings.manualHotkeyDesc": "Незадължителен клавиш за директен запис в clips/.",
+  "settings.manualHotkeyDesc": "Незадължителен клавиш за директен запис в recordings/.",
   "settings.bookmarkHotkey": "Клавиш за отметка",
   "settings.bookmarkHotkeyDesc": "Незадължителен клавиш за маркери при ръчен запис.",
   "settings.unassigned": "Неназначен",
@@ -372,5 +372,14 @@
   "settings.privacyAdd": "Добави",
   "settings.fpsExceedsHz": "{fps} FPS надвишава опресняването {hz} Hz на този монитор; записът ще бъде безопасно ограничен.",
   "capture.reconnecting": "Повторно свързване на заснемането (опит #{count})…",
-  "capture.reconnectingHint": "Ако се повтаря в цял екран, опитайте режим Безрамков прозорец."
+  "capture.reconnectingHint": "Ако се повтаря в цял екран, опитайте режим Безрамков прозорец.",
+  "clips.tabClips": "Клипове",
+  "clips.tabRecordings": "Записи",
+  "recordings.summary": "{count} записа · общо {bytes}",
+  "recordings.emptyHint": "Ръчните записи се запазват директно в recordings/.",
+  "recordings.emptyTitle": "Все още няма ръчни записи",
+  "recordings.emptyDesc": "Стартирайте ръчен запис от страничната лента или Capture Studio.",
+  "recordings.searchPlaceholder": "Търсене на записи…",
+  "settings.recordingsSubfolder": "Подпапка за записи",
+  "settings.exportsSubfolder": "Подпапка за експорт"
 }

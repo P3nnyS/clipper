@@ -286,7 +286,7 @@
   "editor.reloadVideo": "Przeładuj",
   "settings.clipsSubfolder": "Podfolder klipów",
   "settings.screenshotsSubfolder": "Podfolder zrzutów",
-  "settings.legacyRootNote": "Nowe klipy trafiają do clips/, a zrzuty do screenshots/. Istniejące pliki w folderze głównym pozostają widoczne.",
+  "settings.legacyRootNote": "Klipy trafiają do clips/, zrzuty do screenshots/, ręczne nagrania do recordings/, a GIF-y do exports/. Stare pliki pozostają widoczne.",
   "settings.overlayScale": "Rozmiar powiadomienia",
   "settings.overlayCustomImage": "Obraz powiadomienia",
   "settings.overlayDefaultLogo": "Domyślne logo Clipper",
@@ -363,7 +363,7 @@
   "capture.privacyPausedApp": "Wstrzymano dla {app}",
   "settings.buffer120Note": "Bufor 120 s zajmuje więcej miejsca (~200–450 MB).",
   "settings.manualHotkey": "Skrót nagrywania ręcznego",
-  "settings.manualHotkeyDesc": "Opcjonalny skrót uruchamiający/zatrzymujący zapis do clips/.",
+  "settings.manualHotkeyDesc": "Opcjonalny skrót uruchamiający/zatrzymujący zapis do recordings/.",
   "settings.bookmarkHotkey": "Skrót zakładki",
   "settings.bookmarkHotkeyDesc": "Opcjonalny skrót dodający znacznik czasu podczas nagrywania.",
   "settings.unassigned": "Nieprzypisany",
@@ -372,5 +372,14 @@
   "settings.privacyAdd": "Dodaj",
   "settings.fpsExceedsHz": "{fps} FPS przekracza odświeżanie monitora ({hz} Hz); nagrywanie zostanie bezpiecznie ograniczone.",
   "capture.reconnecting": "Ponowne łączenie przechwytywania (próba #{count})…",
-  "capture.reconnectingHint": "Jeśli problem powtarza się w trybie pełnoekranowym, przełącz grę na okno bez ramek."
+  "capture.reconnectingHint": "Jeśli problem powtarza się w trybie pełnoekranowym, przełącz grę na okno bez ramek.",
+  "clips.tabClips": "Klipy",
+  "clips.tabRecordings": "Nagrania",
+  "recordings.summary": "{count} nagrań · łącznie {bytes}",
+  "recordings.emptyHint": "Ręczne nagrania zapisują się bezpośrednio w recordings/.",
+  "recordings.emptyTitle": "Brak ręcznych nagrań",
+  "recordings.emptyDesc": "Rozpocznij ręczne nagrywanie z paska bocznego lub Capture Studio.",
+  "recordings.searchPlaceholder": "Szukaj nagrań…",
+  "settings.recordingsSubfolder": "Podfolder nagrań",
+  "settings.exportsSubfolder": "Podfolder eksportów"
 }

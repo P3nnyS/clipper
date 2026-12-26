@@ -23,7 +23,7 @@ export interface MonitorInfo {
 export type QualityProfile = "balanced" | "high" | "ultra";
 export type OverlayCorner = "top-right" | "top-left";
 
-export type MediaKind = "video" | "screenshot";
+export type MediaKind = "video" | "recording" | "screenshot";
 export type TrimMode = "lossless_copy" | "frame_accurate";
 
 export type CropEffect = "crop" | "spotlight";

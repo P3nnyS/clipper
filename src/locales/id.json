@@ -286,7 +286,7 @@
   "editor.reloadVideo": "Muat Ulang",
   "settings.clipsSubfolder": "Subfolder Klip",
   "settings.screenshotsSubfolder": "Subfolder Screenshot",
-  "settings.legacyRootNote": "Klip baru disimpan di clips/ dan screenshot di screenshots/. Berkas lama di folder utama tetap terlihat.",
+  "settings.legacyRootNote": "Klip masuk ke clips/, screenshot ke screenshots/, rekaman manual ke recordings/, dan GIF ke exports/. File lama tetap terlihat.",
   "settings.overlayScale": "Ukuran Lencana",
   "settings.overlayCustomImage": "Gambar Notifikasi",
   "settings.overlayDefaultLogo": "Logo default Clipper",
@@ -363,7 +363,7 @@
   "capture.privacyPausedApp": "Dijeda saat {app} aktif",
   "settings.buffer120Note": "Buffer 120 dtk memakai ruang disk lebih besar (~200–450 MB).",
   "settings.manualHotkey": "Hotkey Rekam Manual",
-  "settings.manualHotkeyDesc": "Pintasan opsional untuk mulai/henti rekam manual ke clips/.",
+  "settings.manualHotkeyDesc": "Pintasan opsional untuk mulai/henti rekam manual ke recordings/.",
   "settings.bookmarkHotkey": "Hotkey Markah",
   "settings.bookmarkHotkeyDesc": "Pintasan opsional untuk menandai momen saat rekam manual.",
   "settings.unassigned": "Belum diatur",
@@ -372,5 +372,14 @@
   "settings.privacyAdd": "Tambah",
   "settings.fpsExceedsHz": "{fps} FPS melebihi refresh rate {hz} Hz monitor ini; perekaman akan dibatasi dengan aman.",
   "capture.reconnecting": "Menyambungkan ulang tangkapan (percobaan #{count})…",
-  "capture.reconnectingHint": "Jika berulang di game layar penuh eksklusif, coba mode Borderless Windowed."
+  "capture.reconnectingHint": "Jika berulang di game layar penuh eksklusif, coba mode Borderless Windowed.",
+  "clips.tabClips": "Klip",
+  "clips.tabRecordings": "Rekaman",
+  "recordings.summary": "{count} rekaman · total {bytes}",
+  "recordings.emptyHint": "Rekaman manual disimpan langsung ke folder recordings/.",
+  "recordings.emptyTitle": "Belum ada rekaman manual",
+  "recordings.emptyDesc": "Mulai rekaman manual dari bilah samping atau Capture Studio.",
+  "recordings.searchPlaceholder": "Cari rekaman…",
+  "settings.recordingsSubfolder": "Subfolder Rekaman",
+  "settings.exportsSubfolder": "Subfolder Ekspor"
 }

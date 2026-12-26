@@ -286,7 +286,7 @@
   "editor.reloadVideo": "Neu laden",
   "settings.clipsSubfolder": "Clips-Unterordner",
   "settings.screenshotsSubfolder": "Screenshots-Unterordner",
-  "settings.legacyRootNote": "Neue Clips werden in clips/ und Screenshots in screenshots/ gespeichert. Alte Dateien im Hauptordner bleiben sichtbar.",
+  "settings.legacyRootNote": "Clips landen in clips/, Screenshots in screenshots/, manuelle Aufnahmen in recordings/ und GIFs in exports/. Alte Dateien bleiben sichtbar.",
   "settings.overlayScale": "Größe der Einblendung",
   "settings.overlayCustomImage": "Benachrichtigungsbild",
   "settings.overlayDefaultLogo": "Standard-Clipper-Logo",
@@ -363,7 +363,7 @@
   "capture.privacyPausedApp": "Pausiert solange {app} aktiv ist",
   "settings.buffer120Note": "120-s-Puffer benötigt mehr Speicherplatz (~200–450 MB).",
   "settings.manualHotkey": "Manuelle Aufnahme-Taste",
-  "settings.manualHotkeyDesc": "Optionales Kürzel zum Starten/Stoppen direkter Aufnahmen nach clips/.",
+  "settings.manualHotkeyDesc": "Optionales Kürzel zum Starten/Stoppen direkter Aufnahmen nach recordings/.",
   "settings.bookmarkHotkey": "Lesezeichen-Taste",
   "settings.bookmarkHotkeyDesc": "Optionales Kürzel für Zeitmarken während manueller Aufnahmen.",
   "settings.unassigned": "Nicht belegt",
@@ -372,5 +372,14 @@
   "settings.privacyAdd": "Hinzufügen",
   "settings.fpsExceedsHz": "{fps} FPS überschreitet die {hz}-Hz-Bildwiederholrate; die Aufnahme wird sicher begrenzt.",
   "capture.reconnecting": "Aufnahme wird neu verbunden (Versuch #{count})…",
-  "capture.reconnectingHint": "Wenn dies im exklusiven Vollbild auftritt, versuche rahmenloses Fenster."
+  "capture.reconnectingHint": "Wenn dies im exklusiven Vollbild auftritt, versuche rahmenloses Fenster.",
+  "clips.tabClips": "Clips",
+  "clips.tabRecordings": "Aufnahmen",
+  "recordings.summary": "{count} Aufnahmen · {bytes} gesamt",
+  "recordings.emptyHint": "Manuelle Aufnahmen werden direkt in recordings/ gespeichert.",
+  "recordings.emptyTitle": "Noch keine manuellen Aufnahmen",
+  "recordings.emptyDesc": "Starte eine manuelle Aufnahme in der Seitenleiste oder im Capture Studio.",
+  "recordings.searchPlaceholder": "Aufnahmen suchen…",
+  "settings.recordingsSubfolder": "Aufnahmen-Unterordner",
+  "settings.exportsSubfolder": "Export-Unterordner"
 }

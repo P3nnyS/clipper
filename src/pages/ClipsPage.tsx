@@ -60,6 +60,7 @@ export function ClipsPage({
   onNavigate,
 }: ClipsPageProps) {
   const { t, lang } = useI18n();
+  const [activeTab, setActiveTab] = useState<"clips" | "recordings">("clips");
   const [query, setQuery] = useState("");
   const [sortMode, setSortMode] = useState<SortMode>("newest");
   const [favoritesOnly, setFavoritesOnly] = useState(false);
@@ -80,28 +81,38 @@ export function ClipsPage({
   const completedCount = snapshot?.recorder.completedSegmentCount ?? 0;
   const hotkey = snapshot?.settings.hotkey ?? "Ctrl+Shift+F10";
 
+  const clipItems = useMemo(
+    () => clips.filter((c) => c.mediaKind !== "recording"),
+    [clips],
+  );
+  const recordingItems = useMemo(
+    () => clips.filter((c) => c.mediaKind === "recording"),
+    [clips],
+  );
+  const activeItems = activeTab === "recordings" ? recordingItems : clipItems;
+
   const appChips = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const c of clips) {
+    for (const c of activeItems) {
       const prefix = extractAppPrefix(c.fileName);
       counts.set(prefix, (counts.get(prefix) ?? 0) + 1);
     }
     return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 10);
-  }, [clips]);
+  }, [activeItems]);
 
   const allTags = useMemo(() => {
     const set = new Map<string, number>();
-    for (const c of clips) {
+    for (const c of activeItems) {
       for (const tg of libraryMeta[c.id]?.tags ?? []) {
         set.set(tg, (set.get(tg) ?? 0) + 1);
       }
     }
     return [...set.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 12);
-  }, [clips, libraryMeta]);
+  }, [activeItems, libraryMeta]);
 
   const filteredClips = useMemo(() => {
     const q = query.trim().toLocaleLowerCase(lang);
-    const list = clips.filter((clip) => {
+    const list = activeItems.filter((clip) => {
       const meta = libraryMeta[clip.id];
       if (favoritesOnly && !meta?.favorite) return false;
       if (appFilter && extractAppPrefix(clip.fileName) !== appFilter) return false;
@@ -123,7 +134,7 @@ export function ClipsPage({
       );
     }
     return list;
-  }, [clips, libraryMeta, favoritesOnly, appFilter, tagFilter, query, sortMode, lang]);
+  }, [activeItems, libraryMeta, favoritesOnly, appFilter, tagFilter, query, sortMode, lang]);
 
   const toggleSelected = (id: string) => {
     setSelectedIds((prev) => {
@@ -142,8 +153,8 @@ export function ClipsPage({
     filteredClips.length > 0 && filteredClips.every((c) => selectedIds.has(c.id));
 
   const totalSizeBytes = useMemo(
-    () => clips.reduce((sum, clip) => sum + clip.sizeBytes, 0),
-    [clips],
+    () => activeItems.reduce((sum, clip) => sum + clip.sizeBytes, 0),
+    [activeItems],
   );
 
   const handleDelete = async (clip: ClipItem) => {
@@ -188,23 +199,32 @@ export function ClipsPage({
             />
           </div>
           <p className="mt-1 text-xs text-ink-muted">
-            {clips.length > 0
-              ? t("clips.summary", {
-                  count: clips.length,
-                  bytes: formatBytes(totalSizeBytes),
-                  hotkey,
-                })
-              : t("clips.emptyHint", {
-                  hotkey,
-                  secs: snapshot?.settings.clipDurationSecs ?? 30,
-                })}
+            {activeTab === "recordings"
+              ? activeItems.length > 0
+                ? t("recordings.summary", {
+                    count: activeItems.length,
+                    bytes: formatBytes(totalSizeBytes),
+                  })
+                : t("recordings.emptyHint")
+              : activeItems.length > 0
+                ? t("clips.summary", {
+                    count: activeItems.length,
+                    bytes: formatBytes(totalSizeBytes),
+                    hotkey,
+                  })
+                : t("clips.emptyHint", {
+                    hotkey,
+                    secs: snapshot?.settings.clipDurationSecs ?? 30,
+                  })}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => void openClipsFolder("clips")}
+            onClick={() =>
+              void openClipsFolder(activeTab === "recordings" ? "recordings" : "clips")
+            }
             title={t("common.revealInFolder")}
             className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line-strong bg-elevated px-3 text-xs font-medium text-ink transition-colors hover:bg-interactive"
           >
@@ -242,6 +262,61 @@ export function ClipsPage({
       </div>
 
       <div className="space-y-2.5">
+        <div className="flex items-center gap-1 self-start rounded-xl border border-line bg-surface p-1 w-fit">
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab("clips");
+              setAppFilter(null);
+              setTagFilter(null);
+              setSelectedIds(new Set());
+              setConfirmBulkDelete(false);
+            }}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors",
+              activeTab === "clips"
+                ? "bg-accent text-[#141008]"
+                : "text-ink-muted hover:bg-elevated hover:text-ink",
+            )}
+          >
+            <span>{t("clips.tabClips")}</span>
+            <span
+              className={cn(
+                "rounded px-1.5 py-0.5 font-mono text-[10px]",
+                activeTab === "clips" ? "bg-[#141008]/15" : "bg-canvas text-ink-subtle",
+              )}
+            >
+              {clipItems.length}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab("recordings");
+              setAppFilter(null);
+              setTagFilter(null);
+              setSelectedIds(new Set());
+              setConfirmBulkDelete(false);
+            }}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors",
+              activeTab === "recordings"
+                ? "bg-accent text-[#141008]"
+                : "text-ink-muted hover:bg-elevated hover:text-ink",
+            )}
+          >
+            <span>{t("clips.tabRecordings")}</span>
+            <span
+              className={cn(
+                "rounded px-1.5 py-0.5 font-mono text-[10px]",
+                activeTab === "recordings" ? "bg-[#141008]/15" : "bg-canvas text-ink-subtle",
+              )}
+            >
+              {recordingItems.length}
+            </span>
+          </button>
+        </div>
+
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="relative min-w-[200px] max-w-sm flex-1">
             <Search className="pointer-events-none absolute start-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-subtle" />
@@ -249,7 +324,11 @@ export function ClipsPage({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder={t("clips.searchPlaceholder")}
+              placeholder={
+                activeTab === "recordings"
+                  ? t("recordings.searchPlaceholder")
+                  : t("clips.searchPlaceholder")
+              }
               className="h-9 w-full rounded-lg border border-line bg-surface ps-9 pe-3 text-xs text-ink placeholder:text-ink-subtle/75 focus:border-accent/60 focus:outline-none"
             />
           </div>
@@ -389,12 +468,20 @@ export function ClipsPage({
             <Film className="h-7 w-7" />
           </div>
           <h2 className="text-lg font-semibold tracking-tight text-ink">
-            {query ? t("clips.noMatch") : t("clips.emptyTitle")}
+            {query
+              ? t("clips.noMatch")
+              : activeTab === "recordings"
+                ? t("recordings.emptyTitle")
+                : t("clips.emptyTitle")}
           </h2>
           <p className="mt-2 max-w-md text-xs leading-relaxed text-ink-muted">
-            {query ? t("clips.noMatchDesc") : t("clips.emptyDesc", { hotkey })}
+            {query
+              ? t("clips.noMatchDesc")
+              : activeTab === "recordings"
+                ? t("recordings.emptyDesc")
+                : t("clips.emptyDesc", { hotkey })}
           </p>
-          {!query && (
+          {!query && activeTab === "clips" && (
             <div className="mt-5 flex items-center gap-2.5">
               <button
                 type="button"
@@ -414,6 +501,17 @@ export function ClipsPage({
                   count: completedCount,
                   max: snapshot?.recorder.maxSegments ?? 30,
                 })}
+              </button>
+            </div>
+          )}
+          {!query && activeTab === "recordings" && (
+            <div className="mt-5 flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => onNavigate("capture")}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line-strong bg-elevated px-4 text-xs font-medium text-ink transition-colors hover:bg-interactive"
+              >
+                {t("nav.capture")}
               </button>
             </div>
           )}

@@ -70,6 +70,7 @@ interface EditorPageProps {
   selectedScreenshot: ClipItem | null;
   libraryMeta: LibraryMetaMap;
   mediaVersions: Record<string, number>;
+  clipsDir?: string;
   activeEncoderName?: string;
   onToggleFavorite: (id: string) => void;
   onUpdateTags: (id: string, tags: string[]) => void;
@@ -141,6 +142,7 @@ export function EditorPage({
   selectedScreenshot,
   libraryMeta,
   mediaVersions,
+  clipsDir = "",
   activeEncoderName,
   onToggleFavorite,
   onUpdateTags,
@@ -2479,9 +2481,25 @@ export function EditorPage({
 
                 {/* Short GIF Export */}
                 <div className="space-y-2.5 rounded-xl border border-line bg-canvas/70 p-3">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-medium text-ink">{t("editor.gifTitle")}</span>
-                    <span className="text-[10px] text-ink-subtle">exports/</span>
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="shrink-0 font-medium text-ink">{t("editor.gifTitle")}</span>
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span
+                        title={clipsDir ? `${clipsDir}\\exports\\` : "exports/"}
+                        className="truncate font-mono text-[10px] text-ink-subtle"
+                      >
+                        {clipsDir ? `${clipsDir}\\exports\\` : "exports/"}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void openClipsFolder("exports")}
+                        title={t("editor.openExportsFolder")}
+                        aria-label={t("editor.openExportsFolder")}
+                        className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-line-strong bg-elevated text-ink-muted hover:bg-interactive hover:text-ink"
+                      >
+                        <FolderOpen className="h-3 w-3" />
+                      </button>
+                    </div>
                   </div>
                   {outputDurationSecs > 20 && (
                     <p className="text-[11px] text-[#ffd98a]">{t("editor.gifDurationWarn")}</p>

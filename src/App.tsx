@@ -186,6 +186,7 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
               selectedScreenshot={editingScreenshot}
               libraryMeta={libraryMeta}
               mediaVersions={mediaVersions}
+              clipsDir={snapshot?.settings.clipsDir ?? ""}
               activeEncoderName={snapshot?.encoderReport.active?.ffmpegName}
               onToggleFavorite={(id) => void toggleFavorite(id)}
               onUpdateTags={(id, tags) => void updateMediaTags(id, tags)}

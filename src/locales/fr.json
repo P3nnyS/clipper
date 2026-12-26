@@ -286,7 +286,7 @@
   "editor.reloadVideo": "Recharger",
   "settings.clipsSubfolder": "Sous-dossier clips",
   "settings.screenshotsSubfolder": "Sous-dossier captures",
-  "settings.legacyRootNote": "Les nouveaux clips vont dans clips/ et les captures dans screenshots/. Les anciens fichiers à la racine restent visibles.",
+  "settings.legacyRootNote": "Les clips vont dans clips/, les captures dans screenshots/, les enregistrements manuels dans recordings/ et les GIF dans exports/. Les anciens fichiers restent visibles.",
   "settings.overlayScale": "Taille du badge",
   "settings.overlayCustomImage": "Image de notification",
   "settings.overlayDefaultLogo": "Logo Clipper par défaut",
@@ -363,7 +363,7 @@
   "capture.privacyPausedApp": "En pause tant que {app} est actif",
   "settings.buffer120Note": "Le tampon 120 s utilise plus d'espace disque (~200–450 Mo).",
   "settings.manualHotkey": "Raccourci d'enregistrement manuel",
-  "settings.manualHotkeyDesc": "Raccourci optionnel pour démarrer/arrêter un enregistrement direct dans clips/.",
+  "settings.manualHotkeyDesc": "Raccourci optionnel pour démarrer/arrêter un enregistrement direct dans recordings/.",
   "settings.bookmarkHotkey": "Raccourci marqueur",
   "settings.bookmarkHotkeyDesc": "Raccourci optionnel pour placer un repère pendant l'enregistrement manuel.",
   "settings.unassigned": "Non assigné",
@@ -372,5 +372,14 @@
   "settings.privacyAdd": "Ajouter",
   "settings.fpsExceedsHz": "{fps} FPS dépasse les {hz} Hz de ce moniteur ; l'enregistrement sera limité en toute sécurité.",
   "capture.reconnecting": "Reconnexion de la capture (tentative #{count})…",
-  "capture.reconnectingHint": "Si cela se répète en plein écran exclusif, essayez le mode Fenêtré sans bordure."
+  "capture.reconnectingHint": "Si cela se répète en plein écran exclusif, essayez le mode Fenêtré sans bordure.",
+  "clips.tabClips": "Clips",
+  "clips.tabRecordings": "Enregistrements",
+  "recordings.summary": "{count} enregistrements · {bytes} au total",
+  "recordings.emptyHint": "Les enregistrements manuels sont enregistrés dans recordings/.",
+  "recordings.emptyTitle": "Aucun enregistrement manuel",
+  "recordings.emptyDesc": "Lancez un enregistrement manuel depuis la barre latérale ou Capture Studio.",
+  "recordings.searchPlaceholder": "Rechercher des enregistrements…",
+  "settings.recordingsSubfolder": "Sous-dossier enregistrements",
+  "settings.exportsSubfolder": "Sous-dossier exports"
 }

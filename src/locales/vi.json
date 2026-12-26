@@ -286,7 +286,7 @@
   "editor.reloadVideo": "Tải lại",
   "settings.clipsSubfolder": "Thư mục con clip",
   "settings.screenshotsSubfolder": "Thư mục con ảnh chụp",
-  "settings.legacyRootNote": "Clip mới lưu vào clips/ và ảnh chụp vào screenshots/. Tệp cũ ở thư mục gốc vẫn hiển thị.",
+  "settings.legacyRootNote": "Clip vào clips/, ảnh chụp vào screenshots/, quay thủ công vào recordings/, GIF vào exports/. Tệp cũ vẫn hiển thị.",
   "settings.overlayScale": "Kích thước thông báo",
   "settings.overlayCustomImage": "Ảnh thông báo",
   "settings.overlayDefaultLogo": "Logo Clipper mặc định",
@@ -363,7 +363,7 @@
   "capture.privacyPausedApp": "Đã tạm dừng khi mở {app}",
   "settings.buffer120Note": "Bộ đệm 120 giây tốn nhiều dung lượng đĩa hơn (~200–450 MB).",
   "settings.manualHotkey": "Phím tắt quay thủ công",
-  "settings.manualHotkeyDesc": "Phím tắt tùy chọn để bắt đầu/dừng quay trực tiếp vào clips/.",
+  "settings.manualHotkeyDesc": "Phím tắt tùy chọn để bắt đầu/dừng quay trực tiếp vào recordings/.",
   "settings.bookmarkHotkey": "Phím tắt đánh dấu",
   "settings.bookmarkHotkeyDesc": "Phím tắt tùy chọn để thêm mốc thời gian khi quay thủ công.",
   "settings.unassigned": "Chưa gán",
@@ -372,5 +372,14 @@
   "settings.privacyAdd": "Thêm",
   "settings.fpsExceedsHz": "{fps} FPS vượt quá tần số quét {hz} Hz của màn hình này; bản ghi sẽ được giới hạn an toàn.",
   "capture.reconnecting": "Đang kết nối lại quay hình (lần thử #{count})…",
-  "capture.reconnectingHint": "Nếu lặp lại ở chế độ toàn màn hình, hãy thử chuyển sang Borderless Windowed."
+  "capture.reconnectingHint": "Nếu lặp lại ở chế độ toàn màn hình, hãy thử chuyển sang Borderless Windowed.",
+  "clips.tabClips": "Clip",
+  "clips.tabRecordings": "Bản quay",
+  "recordings.summary": "{count} bản quay · tổng {bytes}",
+  "recordings.emptyHint": "Bản quay thủ công được lưu trực tiếp trong recordings/.",
+  "recordings.emptyTitle": "Chưa có bản quay thủ công nào",
+  "recordings.emptyDesc": "Bắt đầu quay thủ công từ thanh bên hoặc Capture Studio.",
+  "recordings.searchPlaceholder": "Tìm bản quay…",
+  "settings.recordingsSubfolder": "Thư mục con bản quay",
+  "settings.exportsSubfolder": "Thư mục con xuất"
 }
