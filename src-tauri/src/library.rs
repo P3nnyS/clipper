@@ -1109,18 +1109,30 @@ pub fn trim_clip_with_mode(
         let _ = clipper::resolve_even_crop_pixels(region, sw, sh)?;
     }
 
+    let is_single_whole_spotlight = !is_multi_segment
+        && crop_region.is_some_and(|r| {
+            matches!(r.effect, crate::clipper::CropEffect::Spotlight)
+                && matches!(r.scope, crate::clipper::CropScope::WholeClip)
+        });
+
     let candidates = clipper::trim_encoder_candidates(effective_mode, encoder_kind);
     let mut last_err: Option<String> = None;
     let mut succeeded = false;
 
     'enc_loop: for candidate in candidates {
-        let hw_options = if matches!(effective_mode, TrimMode::FrameAccurate) {
-            clipper::hwaccel_decode_candidates(candidate)
+        let mut attempts: Vec<(Option<&'static str>, clipper::FilterAccel)> = Vec::new();
+        if matches!(effective_mode, TrimMode::FrameAccurate) {
+            if is_single_whole_spotlight && matches!(candidate, EncoderKind::Nvenc) {
+                attempts.push((Some("cuda"), clipper::FilterAccel::CudaHybrid4Strip));
+            }
+            for hw in clipper::hwaccel_decode_candidates(candidate) {
+                attempts.push((hw, clipper::FilterAccel::Cpu));
+            }
         } else {
-            vec![None]
-        };
+            attempts.push((None, clipper::FilterAccel::Cpu));
+        }
 
-        for hwaccel in hw_options {
+        for (hwaccel, filter_accel) in attempts {
             let args = if let Some(ref segs) = valid_segments {
                 if segs.len() > 1 {
                     clipper::build_multi_segment_trim_ffmpeg_args_with_hwaccel(
@@ -1137,7 +1149,7 @@ pub fn trim_clip_with_mode(
                         hwaccel,
                     )
                 } else {
-                    clipper::build_trim_ffmpeg_args_with_hwaccel(
+                    clipper::build_trim_ffmpeg_args_with_accel(
                         &canonical_source,
                         &tmp_output,
                         single_start,
@@ -1150,10 +1162,11 @@ pub fn trim_clip_with_mode(
                         resolution,
                         crop_region,
                         hwaccel,
+                        filter_accel,
                     )
                 }
             } else {
-                clipper::build_trim_ffmpeg_args_with_hwaccel(
+                clipper::build_trim_ffmpeg_args_with_accel(
                     &canonical_source,
                     &tmp_output,
                     single_start,
@@ -1166,6 +1179,7 @@ pub fn trim_clip_with_mode(
                     resolution,
                     crop_region,
                     hwaccel,
+                    filter_accel,
                 )
             };
 
