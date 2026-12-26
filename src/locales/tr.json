@@ -280,5 +280,8 @@
   "screenshots.copyFailed": "Görüntü kopyalanamadı",
   "screenshots.zoomFit": "Sığdır",
   "screenshots.zoomActual": "100%",
-  "viewer.showInFolder": "Klasörde göster"
+  "viewer.showInFolder": "Klasörde göster",
+  "editor.videoLoading": "Video yükleniyor…",
+  "editor.videoError": "Video önizlemesi yüklenemedi.",
+  "editor.reloadVideo": "Yeniden Yükle"
 }

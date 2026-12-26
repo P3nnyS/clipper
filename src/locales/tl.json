@@ -280,5 +280,8 @@
   "screenshots.copyFailed": "Hindi nakopya ang larawan",
   "screenshots.zoomFit": "Fit",
   "screenshots.zoomActual": "100%",
-  "viewer.showInFolder": "Ipakita sa folder"
+  "viewer.showInFolder": "Ipakita sa folder",
+  "editor.videoLoading": "Nilo-load ang video…",
+  "editor.videoError": "Hindi ma-load ang preview ng video.",
+  "editor.reloadVideo": "I-reload"
 }

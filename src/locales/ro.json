@@ -280,5 +280,8 @@
   "screenshots.copyFailed": "Copiere eșuată",
   "screenshots.zoomFit": "Potrivire",
   "screenshots.zoomActual": "100%",
-  "viewer.showInFolder": "Afișează în folder"
+  "viewer.showInFolder": "Afișează în folder",
+  "editor.videoLoading": "Se încarcă videoclipul…",
+  "editor.videoError": "Nu s-a putut încărca previzualizarea video.",
+  "editor.reloadVideo": "Reîncarcă"
 }

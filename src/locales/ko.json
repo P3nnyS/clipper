@@ -280,5 +280,8 @@
   "screenshots.copyFailed": "이미지 복사 실패",
   "screenshots.zoomFit": "맞춤",
   "screenshots.zoomActual": "100%",
-  "viewer.showInFolder": "폴더에서 보기"
+  "viewer.showInFolder": "폴더에서 보기",
+  "editor.videoLoading": "동영상 불러오는 중…",
+  "editor.videoError": "동영상 미리보기를 불러올 수 없습니다.",
+  "editor.reloadVideo": "다시 로드"
 }

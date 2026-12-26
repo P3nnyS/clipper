@@ -280,5 +280,8 @@
   "screenshots.copyFailed": "Не удалось скопировать",
   "screenshots.zoomFit": "По размеру",
   "screenshots.zoomActual": "100%",
-  "viewer.showInFolder": "Показать в папке"
+  "viewer.showInFolder": "Показать в папке",
+  "editor.videoLoading": "Загрузка видео…",
+  "editor.videoError": "Не удалось загрузить предпросмотр видео.",
+  "editor.reloadVideo": "Перезагрузить"
 }

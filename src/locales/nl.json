@@ -280,5 +280,8 @@
   "screenshots.copyFailed": "Kopiëren mislukt",
   "screenshots.zoomFit": "Passend",
   "screenshots.zoomActual": "100%",
-  "viewer.showInFolder": "Tonen in map"
+  "viewer.showInFolder": "Tonen in map",
+  "editor.videoLoading": "Video laden…",
+  "editor.videoError": "Kan videovoorbeeld niet laden.",
+  "editor.reloadVideo": "Herladen"
 }

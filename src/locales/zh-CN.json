@@ -280,5 +280,8 @@
   "screenshots.copyFailed": "复制图像失败",
   "screenshots.zoomFit": "适应",
   "screenshots.zoomActual": "100%",
-  "viewer.showInFolder": "在文件夹中显示"
+  "viewer.showInFolder": "在文件夹中显示",
+  "editor.videoLoading": "正在加载视频…",
+  "editor.videoError": "无法加载视频预览。",
+  "editor.reloadVideo": "重新加载"
 }

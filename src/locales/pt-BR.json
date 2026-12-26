@@ -280,5 +280,8 @@
   "screenshots.copyFailed": "Falha ao copiar imagem",
   "screenshots.zoomFit": "Ajustar",
   "screenshots.zoomActual": "100%",
-  "viewer.showInFolder": "Mostrar na pasta"
+  "viewer.showInFolder": "Mostrar na pasta",
+  "editor.videoLoading": "Carregando vídeo…",
+  "editor.videoError": "Não foi possível carregar a prévia do vídeo.",
+  "editor.reloadVideo": "Recarregar"
 }

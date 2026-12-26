@@ -280,5 +280,8 @@
   "screenshots.copyFailed": "Failed to copy image",
   "screenshots.zoomFit": "Fit",
   "screenshots.zoomActual": "100%",
-  "viewer.showInFolder": "Show in folder"
+  "viewer.showInFolder": "Show in folder",
+  "editor.videoLoading": "Loading video…",
+  "editor.videoError": "Could not load video preview.",
+  "editor.reloadVideo": "Reload"
 }

@@ -280,5 +280,8 @@
   "screenshots.copyFailed": "Gagal menyalin gambar",
   "screenshots.zoomFit": "Pas",
   "screenshots.zoomActual": "100%",
-  "viewer.showInFolder": "Tampilkan di folder"
+  "viewer.showInFolder": "Tampilkan di folder",
+  "editor.videoLoading": "Memuat video…",
+  "editor.videoError": "Tidak dapat memuat pratinjau video.",
+  "editor.reloadVideo": "Muat Ulang"
 }

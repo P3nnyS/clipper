@@ -280,5 +280,8 @@
   "screenshots.copyFailed": "فشل نسخ الصورة",
   "screenshots.zoomFit": "ملاءمة",
   "screenshots.zoomActual": "100%",
-  "viewer.showInFolder": "إظهار في المجلد"
+  "viewer.showInFolder": "إظهار في المجلد",
+  "editor.videoLoading": "جارٍ تحميل الفيديو…",
+  "editor.videoError": "تعذّر تحميل معاينة الفيديو.",
+  "editor.reloadVideo": "إعادة التحميل"
 }

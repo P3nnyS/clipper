@@ -280,5 +280,8 @@
   "screenshots.copyFailed": "Грешка при копиране",
   "screenshots.zoomFit": "Побиране",
   "screenshots.zoomActual": "100%",
-  "viewer.showInFolder": "Покажи в папката"
+  "viewer.showInFolder": "Покажи в папката",
+  "editor.videoLoading": "Зареждане на видео…",
+  "editor.videoError": "Неуспешно зареждане на видео прегледа.",
+  "editor.reloadVideo": "Презареди"
 }

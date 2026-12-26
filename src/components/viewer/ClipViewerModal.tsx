@@ -71,6 +71,9 @@ export function ClipViewerModal({
   const [isSavingFrame, setIsSavingFrame] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [reloadNonce, setReloadNonce] = useState(0);
+  const [videoReady, setVideoReady] = useState(false);
+  const [videoError, setVideoError] = useState<string | null>(null);
   const [filmstripUrl, setFilmstripUrl] = useState<string | null>(null);
   const [hoverTime, setHoverTime] = useState<number | null>(null);
   const [hoverPct, setHoverPct] = useState<number>(0);
@@ -130,23 +133,32 @@ export function ClipViewerModal({
     if (el) el.playbackRate = playbackRate;
   }, [playbackRate, clip.path]);
 
-  // Bind seek listeners and release WebView2 handle cleanly when switching clip or unmounting
+  const activeVideoKey = `${clip.path}:${reloadNonce}`;
+
+  // Reset per-clip metadata without tearing down the mounted <video> node.
+  useEffect(() => {
+    setDuration(clip.durationSecs || 0);
+    setCurrentTime(0);
+    setNotice(null);
+    setError(null);
+    setReloadNonce(0);
+    setControlsVisible(true);
+  }, [clip.path, setCurrentTime]);
+
+  // Bind seek listeners and release only the unmounting `<video>` node when switching clips or closing.
   useEffect(() => {
     const el = videoRef.current;
     const unbind = bindSeekListeners(el);
     resetSeekState();
-    setDuration(clip.durationSecs || 0);
-    setCurrentTime(0);
+    setVideoReady(false);
+    setVideoError(null);
     setIsPlaying(false);
-    setNotice(null);
-    setError(null);
-    setControlsVisible(true);
 
     return () => {
       unbind();
       releaseVideoElement(el);
     };
-  }, [bindSeekListeners, clip.durationSecs, clip.path, resetSeekState, setCurrentTime, setIsPlaying]);
+  }, [activeVideoKey, bindSeekListeners, resetSeekState, setIsPlaying]);
 
   // Opportunistically fetch cached `_strip.jpg` filmstrip for seek bar hover preview frames.
   useEffect(() => {
@@ -201,7 +213,6 @@ export function ClipViewerModal({
   const handleSwitchClip = useCallback(
     (target: ClipItem | null) => {
       if (!target) return;
-      releaseVideoElement(videoRef.current);
       onSelectClip(target);
     },
     [onSelectClip],
@@ -407,9 +418,10 @@ export function ClipViewerModal({
       {/* Video Canvas */}
       <div className="relative flex flex-1 items-center justify-center overflow-hidden">
         <video
-          key={clip.path}
+          key={activeVideoKey}
           ref={videoRef}
           src={videoSrc}
+          preload="auto"
           autoPlay
           playsInline
           onClick={togglePlay}
@@ -423,6 +435,18 @@ export function ClipViewerModal({
               setDuration(dur);
             }
           }}
+          onLoadedData={() => {
+            setVideoReady(true);
+            setVideoError(null);
+          }}
+          onCanPlay={() => {
+            setVideoReady(true);
+            setVideoError(null);
+          }}
+          onError={() => {
+            setVideoReady(false);
+            setVideoError(t("editor.videoError"));
+          }}
           onPlay={() => setIsPlaying(true)}
           onPause={() => setIsPlaying(false)}
           onEnded={() => {
@@ -435,6 +459,32 @@ export function ClipViewerModal({
           }}
           className="h-full w-full cursor-pointer object-contain"
         />
+
+        {!videoReady && !videoError && (
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[#050608]/75">
+            <div className="flex items-center gap-2 rounded-lg border border-white/10 bg-black/75 px-3 py-1.5 text-xs text-white/80">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-accent-bright" />
+              <span>{t("editor.videoLoading")}</span>
+            </div>
+          </div>
+        )}
+
+        {videoError && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-[#050608]/90 px-4 text-center">
+            <p className="text-xs text-[#ff9aa4]">{videoError}</p>
+            <button
+              type="button"
+              onClick={() => {
+                setVideoError(null);
+                setVideoReady(false);
+                setReloadNonce((n) => n + 1);
+              }}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/20 bg-black/70 px-3 text-xs font-medium text-white hover:bg-white/15"
+            >
+              {t("editor.reloadVideo")}
+            </button>
+          </div>
+        )}
 
         {/* Side Prev / Next navigation buttons */}
         {prevClip && (

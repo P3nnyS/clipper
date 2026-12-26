@@ -131,6 +131,9 @@ export function EditorPage({
   const [isTrimming, setIsTrimming] = useState(false);
   const [isSavingFrame, setIsSavingFrame] = useState(false);
   const [cacheBust, setCacheBust] = useState(0);
+  const [reloadNonce, setReloadNonce] = useState(0);
+  const [videoReady, setVideoReady] = useState(false);
+  const [videoError, setVideoError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [releaseVideoForOverwrite, setReleaseVideoForOverwrite] = useState(false);
@@ -220,12 +223,11 @@ export function EditorPage({
     resetSeekState,
   } = useVideoPlayback(videoRef, duration, constraintRef);
 
-  // Reset editor state & bind seek coalescing listeners when switching clips.
-  useEffect(() => {
-    const el = videoRef.current;
-    const unbind = bindSeekListeners(el);
-    resetSeekState();
+  const activeVideoPath = clip?.path ?? "";
+  const activeVideoKey = `${activeVideoPath}:${cacheBust}:${reloadNonce}`;
 
+  // Reset editor metadata/trim state when switching clips (never touches <video>.src).
+  useEffect(() => {
     const initDur = clip?.durationSecs ?? 0;
     setDuration(initDur);
     setCurrentTime(0);
@@ -244,12 +246,37 @@ export function EditorPage({
     setPreviewingRange(false);
     setStatusMessage(null);
     setErrorMessage(null);
+    setCacheBust(0);
+    setReloadNonce(0);
+  }, [activeVideoPath, setCurrentTime, setIsPlaying]);
+
+  // Bind seek listeners and release only the unmounting <video> node when key/mount changes.
+  // Because `<video>` is keyed by `activeVideoKey`, React always swaps in a fresh DOM node
+  // before this cleanup runs, so `releaseVideoElement(el)` can never wipe the new clip's `src`.
+  useEffect(() => {
+    if (releaseVideoForOverwrite || !activeVideoPath) {
+      setVideoReady(false);
+      return;
+    }
+    const el = videoRef.current;
+    const unbind = bindSeekListeners(el);
+    resetSeekState();
+    setVideoReady(false);
+    setVideoError(null);
+    setIsPlaying(false);
 
     return () => {
       unbind();
       releaseVideoElement(el);
     };
-  }, [bindSeekListeners, clip?.path, clip?.durationSecs, resetSeekState, setCurrentTime, setIsPlaying]);
+  }, [
+    activeVideoKey,
+    activeVideoPath,
+    bindSeekListeners,
+    releaseVideoForOverwrite,
+    resetSeekState,
+    setIsPlaying,
+  ]);
 
   // Fetch cached or newly built 10-frame filmstrip + 120-point audio waveform
   useEffect(() => {
@@ -720,48 +747,92 @@ export function EditorPage({
       >
         {/* Maximized Video Viewport */}
         <div className="relative flex min-h-[210px] flex-1 items-center justify-center overflow-hidden bg-[#06080b]">
-          <video
-            ref={videoRef}
-            src={videoSrc}
-            playsInline
-            onClick={togglePlay}
-            onDoubleClick={() => void handleToggleFullscreen()}
-            onLoadedMetadata={(e) => {
-              const dur = e.currentTarget.duration;
-              e.currentTarget.volume = volume;
-              e.currentTarget.muted = muted || volume === 0;
-              e.currentTarget.playbackRate = playbackRate;
-              if (Number.isFinite(dur) && dur > 0) {
-                setDuration(dur);
-                setTrimStart(0);
-                setTrimEnd(dur);
-                setSegments([{ id: 1, start: 0, end: dur, removed: false }]);
-                nextSegIdRef.current = 2;
-                setSelectedSegmentId(null);
-                setUndoStack([]);
-              }
-              if (e.currentTarget.videoWidth > 0 && e.currentTarget.videoHeight > 0) {
-                setVideoNaturalSize({
-                  w: e.currentTarget.videoWidth,
-                  h: e.currentTarget.videoHeight,
-                });
-              }
-            }}
-            onPlay={() => setIsPlaying(true)}
-            onPause={() => setIsPlaying(false)}
-            onEnded={() => {
-              if (loopRange && videoRef.current) {
-                videoRef.current.currentTime = trimStart;
-                void videoRef.current.play();
-              } else {
-                setIsPlaying(false);
-                setPreviewingRange(false);
-              }
-            }}
-            className="h-full w-full cursor-pointer object-contain"
-          />
+          {!releaseVideoForOverwrite && (
+            <video
+              key={activeVideoKey}
+              ref={videoRef}
+              src={videoSrc}
+              preload="auto"
+              playsInline
+              onClick={togglePlay}
+              onDoubleClick={() => void handleToggleFullscreen()}
+              onLoadedMetadata={(e) => {
+                const dur = e.currentTarget.duration;
+                e.currentTarget.volume = volume;
+                e.currentTarget.muted = muted || volume === 0;
+                e.currentTarget.playbackRate = playbackRate;
+                if (Number.isFinite(dur) && dur > 0) {
+                  setDuration(dur);
+                  setTrimStart(0);
+                  setTrimEnd(dur);
+                  setSegments([{ id: 1, start: 0, end: dur, removed: false }]);
+                  nextSegIdRef.current = 2;
+                  setSelectedSegmentId(null);
+                  setUndoStack([]);
+                }
+                if (e.currentTarget.videoWidth > 0 && e.currentTarget.videoHeight > 0) {
+                  setVideoNaturalSize({
+                    w: e.currentTarget.videoWidth,
+                    h: e.currentTarget.videoHeight,
+                  });
+                }
+              }}
+              onLoadedData={() => {
+                setVideoReady(true);
+                setVideoError(null);
+              }}
+              onCanPlay={() => {
+                setVideoReady(true);
+                setVideoError(null);
+              }}
+              onError={() => {
+                setVideoReady(false);
+                setVideoError(t("editor.videoError"));
+              }}
+              onPlay={() => setIsPlaying(true)}
+              onPause={() => setIsPlaying(false)}
+              onEnded={() => {
+                if (loopRange && videoRef.current) {
+                  videoRef.current.currentTime = trimStart;
+                  void videoRef.current.play();
+                } else {
+                  setIsPlaying(false);
+                  setPreviewingRange(false);
+                }
+              }}
+              className="h-full w-full cursor-pointer object-contain"
+            />
+          )}
 
-          {cropEnabled && (
+          {!releaseVideoForOverwrite && !videoReady && !videoError && (
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[#06080b]/80">
+              <div className="flex items-center gap-2 rounded-lg border border-white/10 bg-black/70 px-3 py-1.5 text-xs text-ink-muted">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-accent-bright" />
+                <span>{t("editor.videoLoading")}</span>
+              </div>
+            </div>
+          )}
+
+          {videoError && (
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-[#06080b]/90 px-4 text-center">
+              <AlertTriangle className="h-6 w-6 text-[#ff8a96]" />
+              <p className="text-xs text-[#ff9aa4]">{videoError}</p>
+              <button
+                type="button"
+                onClick={() => {
+                  setVideoError(null);
+                  setVideoReady(false);
+                  setReloadNonce((n) => n + 1);
+                }}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line-strong bg-elevated px-3 text-xs font-medium text-ink hover:bg-interactive"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                {t("editor.reloadVideo")}
+              </button>
+            </div>
+          )}
+
+          {cropEnabled && !releaseVideoForOverwrite && !videoError && (
             <CropOverlay
               videoRef={videoRef}
               sourceWidth={videoNaturalSize.w || clip.width || 1920}

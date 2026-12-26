@@ -280,5 +280,8 @@
   "screenshots.copyFailed": "Nie udało się skopiować obrazu",
   "screenshots.zoomFit": "Dopasuj",
   "screenshots.zoomActual": "100%",
-  "viewer.showInFolder": "Pokaż w folderze"
+  "viewer.showInFolder": "Pokaż w folderze",
+  "editor.videoLoading": "Ładowanie wideo…",
+  "editor.videoError": "Nie udało się załadować podglądu wideo.",
+  "editor.reloadVideo": "Przeładuj"
 }

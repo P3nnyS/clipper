@@ -280,5 +280,8 @@
   "screenshots.copyFailed": "ไม่สามารถคัดลอกรูปภาพได้",
   "screenshots.zoomFit": "พอดี",
   "screenshots.zoomActual": "100%",
-  "viewer.showInFolder": "แสดงในโฟลเดอร์"
+  "viewer.showInFolder": "แสดงในโฟลเดอร์",
+  "editor.videoLoading": "กำลังโหลดวิดีโอ…",
+  "editor.videoError": "ไม่สามารถโหลดตัวอย่างวิดีโอได้",
+  "editor.reloadVideo": "โหลดใหม่"
 }

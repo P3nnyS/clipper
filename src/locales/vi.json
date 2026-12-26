@@ -280,5 +280,8 @@
   "screenshots.copyFailed": "Sao chép ảnh thất bại",
   "screenshots.zoomFit": "Vừa khung",
   "screenshots.zoomActual": "100%",
-  "viewer.showInFolder": "Hiển thị trong thư mục"
+  "viewer.showInFolder": "Hiển thị trong thư mục",
+  "editor.videoLoading": "Đang tải video…",
+  "editor.videoError": "Không thể tải bản xem trước video.",
+  "editor.reloadVideo": "Tải lại"
 }

@@ -280,5 +280,8 @@
   "screenshots.copyFailed": "Échec de la copie",
   "screenshots.zoomFit": "Ajuster",
   "screenshots.zoomActual": "100%",
-  "viewer.showInFolder": "Afficher dans le dossier"
+  "viewer.showInFolder": "Afficher dans le dossier",
+  "editor.videoLoading": "Chargement de la vidéo…",
+  "editor.videoError": "Impossible de charger l’aperçu vidéo.",
+  "editor.reloadVideo": "Recharger"
 }

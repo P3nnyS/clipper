@@ -280,5 +280,8 @@
   "screenshots.copyFailed": "Αποτυχία αντιγραφής",
   "screenshots.zoomFit": "Προσαρμογή",
   "screenshots.zoomActual": "100%",
-  "viewer.showInFolder": "Εμφάνιση σε φάκελο"
+  "viewer.showInFolder": "Εμφάνιση σε φάκελο",
+  "editor.videoLoading": "Φόρτωση βίντεο…",
+  "editor.videoError": "Δεν ήταν δυνατή η φόρτωση της προεπισκόπησης βίντεο.",
+  "editor.reloadVideo": "Επαναφόρτωση"
 }
