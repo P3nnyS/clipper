@@ -10,6 +10,7 @@ mod library;
 mod library_meta;
 mod logger;
 mod monitor;
+mod native_capture;
 mod overlay;
 mod power;
 mod recorder;

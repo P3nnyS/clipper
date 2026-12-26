@@ -207,6 +207,7 @@ pub fn flush_stale_buffer_sync(dir: &Path) -> (usize, u64) {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CaptureBackend {
+    NativeWgc,
     Ddagrab,
     Gdigrab,
 }
@@ -214,6 +215,7 @@ pub enum CaptureBackend {
 impl CaptureBackend {
     pub fn display_label(self) -> &'static str {
         match self {
+            Self::NativeWgc => "WGC (DX11 · HW)",
             Self::Ddagrab => "ddagrab (DXGI)",
             Self::Gdigrab => "gdigrab (Fallback)",
         }
@@ -282,6 +284,8 @@ struct RunningSession {
     backend: CaptureBackend,
     output_idx: u32,
     audio_mode: AudioMode,
+    video_stop: Arc<AtomicBool>,
+    video_bridge: Option<crate::native_capture::NativeVideoBridge>,
     audio_stop: Arc<AtomicBool>,
     audio_bridges: Vec<AudioBridge>,
     pruner_stop_tx: watch::Sender<bool>,
@@ -296,6 +300,7 @@ struct RunningSession {
 impl RunningSession {
     fn terminate_gracefully(mut self) {
         let _ = self.pruner_stop_tx.send(true);
+        self.video_stop.store(true, Ordering::SeqCst);
         self.audio_stop.store(true, Ordering::SeqCst);
 
         if let Some(mut stdin) = self.child.stdin.take() {
@@ -318,6 +323,10 @@ impl RunningSession {
         if !exited {
             let _ = self.child.kill();
             let _ = self.child.wait();
+        }
+
+        if let Some(mut bridge) = self.video_bridge.take() {
+            bridge.stop();
         }
 
         for bridge in &mut self.audio_bridges {
@@ -774,6 +783,7 @@ fn build_ffmpeg_args_impl(
     encoder_kind: EncoderKind,
     settings: &AppSettings,
     capture_fps: u32,
+    native_video_url: Option<&str>,
     audio_bridges: &[AudioBridge],
     audio_volume_pcts: &[u32],
     output_pattern: &Path,
@@ -788,7 +798,22 @@ fn build_ffmpeg_args_impl(
         "-y".to_string(),
     ];
 
+    let is_native_wgc = matches!(backend, CaptureBackend::NativeWgc);
+
     match backend {
+        CaptureBackend::NativeWgc => {
+            let url = native_video_url.unwrap_or("tcp://127.0.0.1:0");
+            args.extend([
+                "-analyzeduration".to_string(),
+                "200000".to_string(),
+                "-probesize".to_string(),
+                "524288".to_string(),
+                "-f".to_string(),
+                "mpegts".to_string(),
+                "-i".to_string(),
+                url.to_string(),
+            ]);
+        }
         CaptureBackend::Ddagrab => {
             let dda_spec = format!(
                 "ddagrab=framerate={fps}:draw_mouse=1:dup_frames=1:output_idx={output_idx}"
@@ -832,7 +857,7 @@ fn build_ffmpeg_args_impl(
         matches!(backend, CaptureBackend::Ddagrab) && matches!(encoder_kind, EncoderKind::Nvenc);
 
     let mut filter_chains = Vec::new();
-    let video_map = if zero_copy_d3d11 {
+    let video_map = if is_native_wgc || zero_copy_d3d11 {
         "0:v".to_string()
     } else {
         let target_pix = if matches!(encoder_kind, EncoderKind::Libx264) {
@@ -841,6 +866,7 @@ fn build_ffmpeg_args_impl(
             "nv12"
         };
         let vf = match backend {
+            CaptureBackend::NativeWgc => unreachable!(),
             CaptureBackend::Ddagrab => {
                 format!("[0:v]hwdownload,format=bgra,fps={fps},format={target_pix}[vout]")
             }
@@ -866,21 +892,32 @@ fn build_ffmpeg_args_impl(
         args.extend(["-map".to_string(), a_map.clone()]);
     }
 
-    // Lock strict constant frame rate across ALL capture backends (including zero-copy D3D11 NVENC).
-    args.extend([
-        "-fps_mode".to_string(),
-        "cfr".to_string(),
-        "-r".to_string(),
-        fps.to_string(),
-    ]);
+    if is_native_wgc {
+        // Native WGC MFT already outputs locked-CFR H.264 wrapped in MPEG-TS with exact 90 kHz
+        // PTS/PCR timestamps and 1s IDR keyframes. Stream-copy with lossless BT.709 VUI + AUD tagging.
+        args.extend([
+            "-c:v".to_string(),
+            "copy".to_string(),
+            "-bsf:v".to_string(),
+            "h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1:video_full_range_flag=0:aud=insert".to_string(),
+        ]);
+    } else {
+        // Lock strict constant frame rate across FFmpeg capture backends (including zero-copy D3D11 NVENC).
+        args.extend([
+            "-fps_mode".to_string(),
+            "cfr".to_string(),
+            "-r".to_string(),
+            fps.to_string(),
+        ]);
 
-    args.extend(encoder::build_encoder_args(
-        encoder_kind,
-        fps,
-        SEGMENT_DURATION_SECS,
-        settings.quality_profile,
-        monitor_resolution,
-    ));
+        args.extend(encoder::build_encoder_args(
+            encoder_kind,
+            fps,
+            SEGMENT_DURATION_SECS,
+            settings.quality_profile,
+            monitor_resolution,
+        ));
+    }
 
     if !audio_maps.is_empty() {
         args.extend([
@@ -958,6 +995,25 @@ fn spawn_session_target(
         next_segment_start_number(temp_buffer_dir)
     };
 
+    let video_stop = Arc::new(AtomicBool::new(false));
+    let mut video_bridge: Option<crate::native_capture::NativeVideoBridge> = None;
+    let mut effective_res = monitor_resolution;
+
+    if matches!(backend, CaptureBackend::NativeWgc) {
+        let bridge = crate::native_capture::start_native_capture_bridge(
+            crate::native_capture::NativeCaptureConfig {
+                output_idx,
+                fps: capture_fps.clamp(15, 120),
+                segment_duration_secs: SEGMENT_DURATION_SECS,
+                quality_profile: settings.quality_profile,
+                draw_mouse: true,
+            },
+            Arc::clone(&video_stop),
+        )?;
+        effective_res = Some((bridge.width(), bridge.height()));
+        video_bridge = Some(bridge);
+    }
+
     let audio_stop = Arc::new(AtomicBool::new(false));
     let mut audio_bridges = Vec::new();
     let mut audio_volume_pcts = Vec::new();
@@ -983,10 +1039,11 @@ fn spawn_session_target(
     let args = build_ffmpeg_args_impl(
         backend,
         output_idx,
-        monitor_resolution,
+        effective_res,
         encoder_kind,
         settings,
         capture_fps,
+        video_bridge.as_ref().map(|b| b.url()),
         &audio_bridges,
         &audio_volume_pcts,
         &output_pattern,
@@ -1005,6 +1062,10 @@ fn spawn_session_target(
     let mut child = match cmd.spawn() {
         Ok(child) => child,
         Err(err) => {
+            video_stop.store(true, Ordering::SeqCst);
+            if let Some(mut bridge) = video_bridge {
+                bridge.stop();
+            }
             audio_stop.store(true, Ordering::SeqCst);
             for bridge in &mut audio_bridges {
                 bridge.stop();
@@ -1014,8 +1075,12 @@ fn spawn_session_target(
     };
 
     let pid = child.id();
+    let native_info = video_bridge
+        .as_ref()
+        .map(|b| format!(" native_enc='{}' {}x{}@{}fps", b.encoder_name(), b.width(), b.height(), b.fps()))
+        .unwrap_or_default();
     crate::logger::info(&format!(
-        "Capture started: pid={pid} backend={:?} output_idx={output_idx} res={monitor_resolution:?} fps={capture_fps} encoder={:?} multi_track={} manual={} seg_start={segment_start_number}",
+        "Capture started: pid={pid} backend={:?} output_idx={output_idx} res={effective_res:?} fps={capture_fps} encoder={:?}{native_info} multi_track={} manual={} seg_start={segment_start_number}",
         backend,
         encoder_kind,
         settings.multi_track_audio,
@@ -1057,6 +1122,8 @@ fn spawn_session_target(
         backend,
         output_idx,
         audio_mode: AudioMode::from_channels(has_system, has_mic),
+        video_stop,
+        video_bridge,
         audio_stop,
         audio_bridges,
         pruner_stop_tx,
@@ -1132,19 +1199,39 @@ fn spawn_pruner_task(
                     if let Ok(mut session_guard) = recorder.session.lock() {
                         if let Some(session) = session_guard.as_mut() {
                             let fatal_hit = session.fatal_stderr_hit.load(Ordering::SeqCst);
+                            let native_err = session.video_bridge.as_ref().and_then(|b| b.take_error());
+                            let native_died = session.video_bridge.as_ref().is_some_and(|b| !b.is_alive());
                             let in_grace = session.started_instant.elapsed() < STALE_STARTUP_GRACE;
                             let stale_hit = !in_grace
                                 && is_buffer_stale(last_progress_at.elapsed(), STALE_BUFFER_TIMEOUT);
 
                             if let Ok(Some(exit_status)) = session.child.try_wait() {
-                                let detail = session.format_stderr_tail();
+                                let detail = session.format_stderr_tail().or(native_err);
                                 let msg = match detail {
                                     Some(tail) => format!("FFmpeg exited unexpectedly ({exit_status}): {tail}"),
                                     None => format!("FFmpeg exited unexpectedly ({exit_status})."),
                                 };
-                                let should_recover = fatal_hit || !state.is_quitting();
+                                let should_recover = fatal_hit || native_died || !state.is_quitting();
                                 if let Some(dead) = session_guard.take() {
                                     crashed_session = Some((dead, msg, should_recover, true));
+                                }
+                            } else if let Some(err_msg) = native_err {
+                                let observed = format!(
+                                    "observed=(count={}, max_idx={:?}, total_bytes={}, elapsed_ms={elapsed_ms})",
+                                    progress.count, progress.max_idx, progress.total_bytes
+                                );
+                                let reason = format!("Native capture error ({err_msg}) {observed}");
+                                if let Some(stuck) = session_guard.take() {
+                                    crashed_session = Some((stuck, reason, true, true));
+                                }
+                            } else if native_died {
+                                let observed = format!(
+                                    "observed=(count={}, max_idx={:?}, total_bytes={}, elapsed_ms={elapsed_ms})",
+                                    progress.count, progress.max_idx, progress.total_bytes
+                                );
+                                let reason = format!("Native capture thread stopped unexpectedly {observed}");
+                                if let Some(stuck) = session_guard.take() {
+                                    crashed_session = Some((stuck, reason, true, true));
                                 }
                             } else if fatal_hit || stale_hit {
                                 let detail = session.format_stderr_tail().unwrap_or_default();
@@ -1402,7 +1489,11 @@ async fn start_recording_internal(
     let max_completed = max_completed_segments_for(clip_duration_secs) as usize;
 
     let start_result = tokio::task::spawn_blocking(move || -> Result<RunningSession, String> {
-        let backends = [CaptureBackend::Ddagrab, CaptureBackend::Gdigrab];
+        let backends = [
+            CaptureBackend::NativeWgc,
+            CaptureBackend::Ddagrab,
+            CaptureBackend::Gdigrab,
+        ];
         let mut last_err = String::from("Failed to start capture.");
 
         for backend in backends {
@@ -1420,6 +1511,20 @@ async fn start_recording_internal(
             ) {
                 Ok(mut session) => {
                     thread::sleep(STARTUP_HEALTH_CHECK);
+                    let native_err = session.video_bridge.as_ref().and_then(|b| b.take_error());
+                    let native_died = session.video_bridge.as_ref().is_some_and(|b| !b.is_alive());
+                    if let Some(nerr) = native_err {
+                        session.terminate_gracefully();
+                        last_err = format!("{}: {nerr}", backend.display_label());
+                        crate::logger::warn(&format!("Backend fallback after startup error: {last_err}"));
+                        continue;
+                    }
+                    if native_died {
+                        session.terminate_gracefully();
+                        last_err = format!("{}: native capture thread exited early", backend.display_label());
+                        crate::logger::warn(&format!("Backend fallback after startup error: {last_err}"));
+                        continue;
+                    }
                     match session.child.try_wait() {
                         Ok(None) => return Ok(session),
                         Ok(Some(status)) => {
@@ -1430,6 +1535,7 @@ async fn start_recording_internal(
                             } else {
                                 format!("{}: {detail}", backend.display_label())
                             };
+                            crate::logger::warn(&format!("Backend fallback after exit: {last_err}"));
                         }
                         Err(err) => {
                             session.terminate_gracefully();
@@ -1439,6 +1545,7 @@ async fn start_recording_internal(
                 }
                 Err(err) => {
                     last_err = format!("{}: {err}", backend.display_label());
+                    crate::logger::warn(&format!("Backend unavailable, falling back: {last_err}"));
                 }
             }
         }
@@ -1655,7 +1762,11 @@ pub async fn start_manual_recording(app: &AppHandle) -> Result<(), String> {
 
     let part_clone = part_path.clone();
     let start_result = tokio::task::spawn_blocking(move || -> Result<RunningSession, String> {
-        let backends = [CaptureBackend::Ddagrab, CaptureBackend::Gdigrab];
+        let backends = [
+            CaptureBackend::NativeWgc,
+            CaptureBackend::Ddagrab,
+            CaptureBackend::Gdigrab,
+        ];
         let mut last_err = String::from("Failed to start manual recording.");
         for backend in backends {
             match spawn_session_target(
@@ -1672,6 +1783,22 @@ pub async fn start_manual_recording(app: &AppHandle) -> Result<(), String> {
             ) {
                 Ok(mut session) => {
                     thread::sleep(STARTUP_HEALTH_CHECK);
+                    let native_err = session.video_bridge.as_ref().and_then(|b| b.take_error());
+                    let native_died = session.video_bridge.as_ref().is_some_and(|b| !b.is_alive());
+                    if let Some(nerr) = native_err {
+                        session.terminate_gracefully();
+                        let _ = std::fs::remove_file(&part_clone);
+                        last_err = format!("{}: {nerr}", backend.display_label());
+                        crate::logger::warn(&format!("Manual backend fallback after startup error: {last_err}"));
+                        continue;
+                    }
+                    if native_died {
+                        session.terminate_gracefully();
+                        let _ = std::fs::remove_file(&part_clone);
+                        last_err = format!("{}: native capture thread exited early", backend.display_label());
+                        crate::logger::warn(&format!("Manual backend fallback after startup error: {last_err}"));
+                        continue;
+                    }
                     match session.child.try_wait() {
                         Ok(None) => return Ok(session),
                         Ok(Some(status)) => {
@@ -1683,6 +1810,7 @@ pub async fn start_manual_recording(app: &AppHandle) -> Result<(), String> {
                             } else {
                                 format!("{}: {detail}", backend.display_label())
                             };
+                            crate::logger::warn(&format!("Manual backend fallback after exit: {last_err}"));
                         }
                         Err(err) => {
                             session.terminate_gracefully();
@@ -1693,6 +1821,7 @@ pub async fn start_manual_recording(app: &AppHandle) -> Result<(), String> {
                 }
                 Err(err) => {
                     last_err = format!("{}: {err}", backend.display_label());
+                    crate::logger::warn(&format!("Manual backend unavailable, falling back: {last_err}"));
                 }
             }
         }
@@ -1993,6 +2122,7 @@ fn build_ffmpeg_args(
         encoder_kind,
         settings,
         settings.fps,
+        None,
         audio_bridges,
         audio_volume_pcts,
         output_pattern,
@@ -2036,6 +2166,42 @@ mod tests {
 
         clear_buffer_dir_sync(&dir, true);
         assert!(!dir.exists());
+    }
+
+    #[test]
+    fn builds_native_wgc_stream_copy_args_with_bt709_and_multitrack_audio() {
+        let settings = AppSettings {
+            fps: 90,
+            multi_track_audio: true,
+            ..Default::default()
+        };
+        let out = PathBuf::from("C:\\temp\\seg_%06d.ts");
+        let args = build_ffmpeg_args_impl(
+            CaptureBackend::NativeWgc,
+            0,
+            Some((2560, 1440)),
+            EncoderKind::Nvenc,
+            &settings,
+            90,
+            Some("tcp://127.0.0.1:41234"),
+            &[],
+            &[100, 100],
+            &out,
+            7,
+            None,
+        );
+        assert!(args.windows(2).any(|w| w == ["-f", "mpegts"]));
+        assert!(args.windows(2).any(|w| w == ["-i", "tcp://127.0.0.1:41234"]));
+        assert!(args.windows(2).any(|w| w == ["-c:v", "copy"]));
+        assert!(args.iter().any(|a| a.contains("h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1:video_full_range_flag=0:aud=insert")));
+        assert!(!args.iter().any(|a| a.starts_with("ddagrab=")));
+        assert!(!args.contains(&"h264_nvenc".to_string()));
+        assert!(!args.contains(&"-fps_mode".to_string()));
+        assert!(args.windows(2).any(|w| w == ["-metadata:s:a:0", "title=Mix"]));
+        assert!(args.windows(2).any(|w| w == ["-metadata:s:a:1", "title=System"]));
+        assert!(args.windows(2).any(|w| w == ["-metadata:s:a:2", "title=Microphone"]));
+        assert!(args.windows(2).any(|w| w == ["-segment_start_number", "7"]));
+        assert!(args.windows(2).any(|w| w == ["-reset_timestamps", "0"]));
     }
 
     #[test]
@@ -2372,6 +2538,156 @@ mod tests {
         assert!(list_segments_sorted(&dir).is_empty());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "Live end-to-end NativeWgc + 1s MPEG-TS + 3-track audio + concat -c copy verification"]
+    fn live_native_wgc_segmented_multitrack_concat_verify() {
+        let ffmpeg = crate::ffmpeg::resolve_sidecar_path().expect("sidecar ffmpeg");
+        for fps in [60u32, 90, 120] {
+            let nonce = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let dir = std::env::temp_dir().join(format!("clipper_live_wgc_seg_{fps}_{nonce}"));
+            let out_mp4 = dir.join("merged.mp4");
+            let settings = AppSettings {
+                fps,
+                multi_track_audio: true,
+                system_audio_enabled: true,
+                mic_enabled: true,
+                quality_profile: crate::settings::QualityProfile::High,
+                ..Default::default()
+            };
+
+            let session = spawn_session_target(
+                &ffmpeg,
+                CaptureBackend::NativeWgc,
+                0,
+                Some((2560, 1440)),
+                EncoderKind::Nvenc,
+                &settings,
+                fps,
+                &dir,
+                true,
+                None,
+            )
+            .expect("spawn NativeWgc session");
+
+            thread::sleep(Duration::from_secs(6));
+            let stderr_snapshot = session.format_stderr_tail();
+            let audio_mode = session.audio_mode;
+            let native_err = session.video_bridge.as_ref().and_then(|b| b.take_error());
+            let enc_name = session
+                .video_bridge
+                .as_ref()
+                .map(|b| b.encoder_name().to_string())
+                .unwrap_or_default();
+            session.terminate_gracefully();
+
+            let mut segs = list_segments_sorted(&dir);
+            if !segs.is_empty() {
+                segs.pop();
+            }
+            segs.retain(|(_, sz)| *sz > 0);
+            assert!(segs.len() >= 4, "fps={fps} produced too few segments: {}", segs.len());
+
+            let list_path = dir.join("list.txt");
+            let mut list_content = String::new();
+            for (p, _) in &segs {
+                let escaped = p.to_string_lossy().replace('\'', "'\\''");
+                list_content.push_str(&format!("file '{}'\n", escaped));
+            }
+            std::fs::write(&list_path, list_content).expect("write concat list");
+            let concat_out = Command::new(&ffmpeg)
+                .args(["-hide_banner", "-loglevel", "warning", "-y", "-f", "concat", "-safe", "0", "-i"])
+                .arg(&list_path)
+                .args(["-map", "0:v:0", "-map", "0:a?", "-c", "copy", "-fflags", "+genpts", "-avoid_negative_ts", "make_zero", "-movflags", "+faststart"])
+                .arg(&out_mp4)
+                .output()
+                .expect("concat mp4");
+            let concat_stderr = String::from_utf8_lossy(&concat_out.stderr);
+            assert!(concat_out.status.success(), "concat failed fps={fps}: {concat_stderr}");
+            assert!(
+                concat_stderr.trim().is_empty(),
+                "unexpected concat warnings fps={fps}: {concat_stderr}"
+            );
+
+            let probe = Command::new(&ffmpeg)
+                .args(["-hide_banner", "-i"])
+                .arg(&out_mp4)
+                .args(["-vf", "showinfo", "-an", "-f", "null", "-"])
+                .output()
+                .expect("probe video");
+            let p_err = String::from_utf8_lossy(&probe.stderr);
+            let mut pts_ms = Vec::new();
+            let mut i_frames = 0usize;
+            let mut p_frames = 0usize;
+            for line in p_err.lines() {
+                if line.contains("Parsed_showinfo") {
+                    if line.contains("type:I") {
+                        i_frames += 1;
+                    } else if line.contains("type:P") {
+                        p_frames += 1;
+                    }
+                    if let Some(pos) = line.find("pts_time:") {
+                        let tok = line[pos + 9..].split_whitespace().next().unwrap_or("");
+                        if let Ok(t) = tok.parse::<f64>() {
+                            pts_ms.push(t * 1000.0);
+                        }
+                    }
+                }
+            }
+            let mut deltas: Vec<f64> = pts_ms
+                .windows(2)
+                .map(|w| w[1] - w[0])
+                .filter(|d| *d >= 0.0)
+                .collect();
+            deltas.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            let min_d = deltas.first().copied().unwrap_or(0.0);
+            let med_d = deltas.get(deltas.len() / 2).copied().unwrap_or(0.0);
+            let max_d = deltas.last().copied().unwrap_or(0.0);
+            let v_line = p_err
+                .lines()
+                .find(|l| l.contains("Stream #0:0") && l.contains("Video:"))
+                .unwrap_or("");
+            assert!(v_line.contains("yuv420p(tv, bt709"), "missing BT.709 tag: {v_line}");
+
+            let mut audio_durs = Vec::new();
+            for a_idx in 0..3 {
+                let ap = Command::new(&ffmpeg)
+                    .args(["-hide_banner", "-i"])
+                    .arg(&out_mp4)
+                    .args(["-map", &format!("0:a:{a_idx}"), "-f", "null", "-"])
+                    .output()
+                    .expect("probe audio");
+                let s = String::from_utf8_lossy(&ap.stderr);
+                let last_time = s
+                    .lines()
+                    .filter_map(|l| {
+                        l.find("time=").map(|i| {
+                            l[i + 5..].split_whitespace().next().unwrap_or("").to_string()
+                        })
+                    })
+                    .next_back()
+                    .unwrap_or_else(|| "MISSING".to_string());
+                assert!(
+                    !last_time.starts_with("00:00:00") && !last_time.starts_with("00:00:01"),
+                    "fps={fps} a:{a_idx} too short: {last_time}"
+                );
+                audio_durs.push(format!("a:{a_idx}={last_time}"));
+            }
+
+            let file_mb = std::fs::metadata(&out_mp4).map(|m| m.len()).unwrap_or(0) as f64 / 1_048_576.0;
+            println!(
+                "LIVE_WGC_OK fps={fps} enc='{enc_name}' audio={audio_mode:?} segs={} frames={} (I={i_frames}, P={p_frames}) size={file_mb:.2}MB delta_ms=[{min_d:.2}, {med_d:.2}, {max_d:.2}] {} rec_stderr={stderr_snapshot:?} native_err={native_err:?}\n  {v_line}",
+                segs.len(),
+                i_frames + p_frames,
+                audio_durs.join(" "),
+            );
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     #[test]

@@ -333,6 +333,36 @@ mod imp {
                 let _ = stream.set_nodelay(false);
                 let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
 
+                let write_pcm_resilient = |s: &mut std::net::TcpStream, data: &[u8]| -> bool {
+                    let mut written = 0usize;
+                    while written < data.len() {
+                        if thread_stop.load(Ordering::Relaxed) {
+                            return false;
+                        }
+                        match s.write(&data[written..]) {
+                            Ok(0) => return false,
+                            Ok(n) => written += n,
+                            Err(e)
+                                if matches!(
+                                    e.kind(),
+                                    std::io::ErrorKind::WouldBlock
+                                        | std::io::ErrorKind::TimedOut
+                                        | std::io::ErrorKind::Interrupted
+                                ) =>
+                            {
+                                continue;
+                            }
+                            Err(e) => {
+                                crate::logger::warn(&format!(
+                                    "Audio bridge ({thread_name}) stopped on write error: {e}"
+                                ));
+                                return false;
+                            }
+                        }
+                    }
+                    true
+                };
+
                 let Ok((client, raw_fmt)) = (unsafe { open_default_client(loopback) }) else {
                     return;
                 };
@@ -425,7 +455,7 @@ mod imp {
                     // Flush in larger 30 ms chunks to cut TCP syscall and FFmpeg demuxer overhead.
                     if send_buf.len() >= batch_bytes {
                         let frames_in_chunk = (send_buf.len() / frame_bytes) as u64;
-                        if stream.write_all(&send_buf).is_err() {
+                        if !write_pcm_resilient(&mut stream, &send_buf) {
                             let _ = unsafe { client.Stop() };
                             return;
                         }

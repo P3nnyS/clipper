@@ -289,9 +289,11 @@ export function CapturePage({
               value={
                 recorder?.captureBackend
                   ? `${
-                      recorder.captureBackend === "ddagrab"
-                        ? t("capture.backendDxgi")
-                        : t("capture.backendFallback")
+                      recorder.captureBackend === "native_wgc"
+                        ? "WGC (DX11 · HW)"
+                        : recorder.captureBackend === "ddagrab"
+                          ? t("capture.backendDxgi")
+                          : t("capture.backendFallback")
                     } · ${t("common.display", { index: recorder.activeOutputIdx })}`
                   : t("capture.standby")
               }

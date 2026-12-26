@@ -179,7 +179,7 @@ export interface AudioAvailability {
 export type AudioMode = "preparing" | "system_mic" | "system_only" | "mic_only" | "muted";
 
 export interface RecorderSnapshot {
-  captureBackend: "ddagrab" | "gdigrab" | null;
+  captureBackend: "native_wgc" | "ddagrab" | "gdigrab" | null;
   captureBackendLabel: string | null;
   activeOutputIdx: number;
   monitorNotice: string | null;

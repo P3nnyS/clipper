@@ -677,6 +677,7 @@ pub fn format_capture_backend(
     output_idx: u32,
 ) -> String {
     let label = match backend {
+        crate::recorder::CaptureBackend::NativeWgc => "WGC (DX11 · HW)",
         crate::recorder::CaptureBackend::Ddagrab => "ddagrab (DXGI)",
         crate::recorder::CaptureBackend::Gdigrab => strings(code).backend_fallback,
     };
