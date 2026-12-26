@@ -319,6 +319,13 @@ pub fn compute_spotlight_4strips(
     out
 }
 
+/// Returns `true` when both dimensions are exact multiples of 16 (no NVDEC coded-height padding,
+/// e.g. 720p, 1440p, 4K) so `-hwaccel_output_format cuda` chains multiple `overlay_cuda` stages cleanly.
+/// Non-16-aligned frames (like 1080p → coded 1088) use `hwupload_cuda` to create an exact `hw_frames_ctx`.
+pub fn supports_direct_cuda_overlay(src_w: u32, src_h: u32) -> bool {
+    src_w % 16 == 0 && src_h % 16 == 0
+}
+
 /// Builds the zero-copy CUDA 4-strip hybrid Spotlight graph: keeps `[base]` in VRAM, downloads
 /// only the tiny 1/8 (or 1/4 for Soft) frame for `gblur` + `lutyuv`, then uploads and upscales
 /// only the 4 non-overlapping outer strips back onto VRAM via `overlay_cuda`.
@@ -340,8 +347,14 @@ pub fn build_cuda_4strip_spotlight_chain(
 
     let n = strips.len();
     let split_labels: Vec<String> = (0..n).map(|i| format!("[cs{i}]")).collect();
+    let base_split = if supports_direct_cuda_overlay(src_w, src_h) {
+        format!("[{input_label}]split=2[base0][sm0]")
+    } else {
+        // Avoid FFmpeg 9.1 overlay_cuda coded_height mismatch on non-16-aligned frames (e.g. 1080p/1088).
+        format!("[{input_label}]hwupload_cuda,split=2[base0][sm0]")
+    };
     let mut parts = vec![
-        format!("[{input_label}]split=2[base0][sm0]"),
+        base_split,
         format!(
             "[sm0]scale_cuda={bw}:{bh}:interp_algo=bilinear:format=nv12,hwdownload,format=nv12,gblur=sigma={sigma:.2},{lutyuv},format=nv12,split={n}{}",
             split_labels.join("")
@@ -586,12 +599,16 @@ pub fn build_trim_ffmpeg_args_with_accel(
                     matches!(r.effect, CropEffect::Spotlight)
                         && matches!(r.scope, CropScope::WholeClip)
                 });
-            if use_cuda_4strip {
+            let direct_cuda_output = use_cuda_4strip
+                && resolution.is_some_and(|(sw, sh)| supports_direct_cuda_overlay(sw, sh));
+            if direct_cuda_output {
                 args.extend(
                     ["-hwaccel", "cuda", "-hwaccel_output_format", "cuda"]
                         .into_iter()
                         .map(str::to_string),
                 );
+            } else if use_cuda_4strip {
+                args.extend(["-hwaccel", "cuda"].into_iter().map(str::to_string));
             } else if let Some(hw) = hwaccel {
                 args.push("-hwaccel".to_string());
                 args.push(hw.to_string());
@@ -2677,6 +2694,35 @@ mod tests {
         assert!(cfc.contains("overlay_cuda="));
         assert!(cfc.contains("lutyuv="));
         assert!(!cuda_args.windows(2).any(|w| w == ["-pix_fmt", "nv12"]));
+
+        // 1080p (coded 1088) must use `hwupload_cuda,split=2` instead of `-hwaccel_output_format cuda`.
+        let cuda_1080 = build_trim_ffmpeg_args_with_accel(
+            Path::new("C:/Clips/Game.mp4"),
+            Path::new("C:/Clips/Game_1080.mp4"),
+            0.0,
+            10.0,
+            TrimMode::FrameAccurate,
+            false,
+            EncoderKind::Nvenc,
+            60,
+            QualityProfile::High,
+            Some((1920, 1080)),
+            Some(CropRegion {
+                x: 0.2,
+                y: 0.2,
+                width: 0.5,
+                height: 0.5,
+                effect: CropEffect::Spotlight,
+                strength: SpotlightStrength::Balanced,
+                scope: CropScope::WholeClip,
+                ..Default::default()
+            }),
+            Some("cuda"),
+            FilterAccel::CudaHybrid4Strip,
+        );
+        assert!(!cuda_1080.windows(2).any(|w| w == ["-hwaccel_output_format", "cuda"]));
+        let cfc1080 = &cuda_1080[cuda_1080.iter().position(|a| a == "-filter_complex").unwrap() + 1];
+        assert!(cfc1080.contains("[0:v]hwupload_cuda,split=2[base0][sm0]"));
 
         // Verify sliced Selected Range Spotlight graph blurs only the selected slice.
         let slice_args = build_trim_ffmpeg_args_with_accel(
