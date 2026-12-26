@@ -309,5 +309,7 @@
   "editor.spotlightSoft": "Sanft",
   "editor.spotlightBalanced": "Ausgewogen",
   "editor.spotlightStrong": "Stark",
-  "editor.focusZoomHint": "Der Auswahlbereich zoomt im Originalbild."
+  "editor.focusZoomHint": "Der Auswahlbereich zoomt im Originalbild.",
+  "editor.effectStartAria": "Effektbereich Start",
+  "editor.effectEndAria": "Effektbereich Ende"
 }

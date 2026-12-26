@@ -309,5 +309,7 @@
   "editor.spotlightSoft": "Меко",
   "editor.spotlightBalanced": "Балансирано",
   "editor.spotlightStrong": "Силно",
-  "editor.focusZoomHint": "Избраният диапазон се увеличава в оригиналния кадър."
+  "editor.focusZoomHint": "Избраният диапазон се увеличава в оригиналния кадър.",
+  "editor.effectStartAria": "Начало на диапазона на ефекта",
+  "editor.effectEndAria": "Край на диапазона на ефекта"
 }

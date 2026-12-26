@@ -309,5 +309,7 @@
   "editor.spotlightSoft": "Lembut",
   "editor.spotlightBalanced": "Seimbang",
   "editor.spotlightStrong": "Kuat",
-  "editor.focusZoomHint": "Rentang terpilih melakukan zoom di dalam bingkai asli."
+  "editor.focusZoomHint": "Rentang terpilih melakukan zoom di dalam bingkai asli.",
+  "editor.effectStartAria": "Awal rentang efek",
+  "editor.effectEndAria": "Akhir rentang efek"
 }

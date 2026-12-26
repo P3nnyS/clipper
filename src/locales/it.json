@@ -309,5 +309,7 @@
   "editor.spotlightSoft": "Leggero",
   "editor.spotlightBalanced": "Bilanciato",
   "editor.spotlightStrong": "Forte",
-  "editor.focusZoomHint": "L’intervallo selezionato esegue lo zoom nel fotogramma originale."
+  "editor.focusZoomHint": "L’intervallo selezionato esegue lo zoom nel fotogramma originale.",
+  "editor.effectStartAria": "Inizio intervallo effetto",
+  "editor.effectEndAria": "Fine intervallo effetto"
 }

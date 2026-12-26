@@ -309,5 +309,7 @@
   "editor.spotlightSoft": "Hafif",
   "editor.spotlightBalanced": "Dengeli",
   "editor.spotlightStrong": "Güçlü",
-  "editor.focusZoomHint": "Seçili aralık orijinal kadraj içinde yakınlaşır."
+  "editor.focusZoomHint": "Seçili aralık orijinal kadraj içinde yakınlaşır.",
+  "editor.effectStartAria": "Efekt aralığı başlangıcı",
+  "editor.effectEndAria": "Efekt aralığı bitişi"
 }

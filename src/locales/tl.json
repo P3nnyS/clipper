@@ -309,5 +309,7 @@
   "editor.spotlightSoft": "Banayad",
   "editor.spotlightBalanced": "Balanse",
   "editor.spotlightStrong": "Malakas",
-  "editor.focusZoomHint": "Nag-zoom ang napiling saklaw sa loob ng orihinal na frame."
+  "editor.focusZoomHint": "Nag-zoom ang napiling saklaw sa loob ng orihinal na frame.",
+  "editor.effectStartAria": "Simula ng saklaw ng epekto",
+  "editor.effectEndAria": "Dulo ng saklaw ng epekto"
 }

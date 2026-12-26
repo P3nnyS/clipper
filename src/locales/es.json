@@ -309,5 +309,7 @@
   "editor.spotlightSoft": "Suave",
   "editor.spotlightBalanced": "Equilibrado",
   "editor.spotlightStrong": "Fuerte",
-  "editor.focusZoomHint": "El rango seleccionado hace zoom dentro del encuadre original."
+  "editor.focusZoomHint": "El rango seleccionado hace zoom dentro del encuadre original.",
+  "editor.effectStartAria": "Inicio del rango de efecto",
+  "editor.effectEndAria": "Fin del rango de efecto"
 }

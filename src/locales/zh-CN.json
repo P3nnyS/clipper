@@ -309,5 +309,7 @@
   "editor.spotlightSoft": "柔和",
   "editor.spotlightBalanced": "均衡",
   "editor.spotlightStrong": "强力",
-  "editor.focusZoomHint": "所选范围将在原始画面内放大显示。"
+  "editor.focusZoomHint": "所选范围将在原始画面内放大显示。",
+  "editor.effectStartAria": "效果范围起点",
+  "editor.effectEndAria": "效果范围终点"
 }

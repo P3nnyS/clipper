@@ -309,5 +309,7 @@
   "editor.spotlightSoft": "Zacht",
   "editor.spotlightBalanced": "Gebalanceerd",
   "editor.spotlightStrong": "Sterk",
-  "editor.focusZoomHint": "Het geselecteerde bereik zoomt in binnen het originele kader."
+  "editor.focusZoomHint": "Het geselecteerde bereik zoomt in binnen het originele kader.",
+  "editor.effectStartAria": "Begin effectbereik",
+  "editor.effectEndAria": "Einde effectbereik"
 }

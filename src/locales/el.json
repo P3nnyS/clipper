@@ -309,5 +309,7 @@
   "editor.spotlightSoft": "Ήπιο",
   "editor.spotlightBalanced": "Ισορροπημένο",
   "editor.spotlightStrong": "Έντονο",
-  "editor.focusZoomHint": "Το επιλεγμένο εύρος μεγεθύνεται μέσα στο αρχικό κάδρο."
+  "editor.focusZoomHint": "Το επιλεγμένο εύρος μεγεθύνεται μέσα στο αρχικό κάδρο.",
+  "editor.effectStartAria": "Αρχή εύρους εφέ",
+  "editor.effectEndAria": "Τέλος εύρους εφέ"
 }

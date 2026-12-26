@@ -309,5 +309,7 @@
   "editor.spotlightSoft": "ناعم",
   "editor.spotlightBalanced": "متوازن",
   "editor.spotlightStrong": "قوي",
-  "editor.focusZoomHint": "يتم التكبير على النطاق المحدد داخل الإطار الأصلي."
+  "editor.focusZoomHint": "يتم التكبير على النطاق المحدد داخل الإطار الأصلي.",
+  "editor.effectStartAria": "بداية نطاق التأثير",
+  "editor.effectEndAria": "نهاية نطاق التأثير"
 }

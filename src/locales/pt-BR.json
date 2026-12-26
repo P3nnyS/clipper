@@ -309,5 +309,7 @@
   "editor.spotlightSoft": "Suave",
   "editor.spotlightBalanced": "Equilibrado",
   "editor.spotlightStrong": "Forte",
-  "editor.focusZoomHint": "O intervalo selecionado aplica zoom dentro do quadro original."
+  "editor.focusZoomHint": "O intervalo selecionado aplica zoom dentro do quadro original.",
+  "editor.effectStartAria": "Início do intervalo do efeito",
+  "editor.effectEndAria": "Fim do intervalo do efeito"
 }

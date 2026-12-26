@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { SPOTLIGHT_PRESETS } from "../../lib/spotlight";
 import type { CropRegion } from "../../types/app";
 
 interface CropOverlayProps {
@@ -9,6 +10,7 @@ interface CropOverlayProps {
   aspectRatio: number | null;
   snapEven?: boolean;
   minPixels?: number;
+  effectActive?: boolean;
   onChange: (next: CropRegion) => void;
 }
 
@@ -68,6 +70,7 @@ export function CropOverlay({
   aspectRatio,
   snapEven = true,
   minPixels = 16,
+  effectActive = true,
   onChange,
 }: CropOverlayProps) {
   const boxRef = useRef<HTMLDivElement | null>(null);
@@ -229,13 +232,15 @@ export function CropOverlay({
     : Math.max(Math.min(minPixels, srcH), Math.min(srcH, Math.round(region.height * srcH)));
 
   const isSpotlight = region.effect === "spotlight";
-  const backdropStyle = isSpotlight
-    ? region.strength === "soft"
-      ? { backdropFilter: "blur(4px) brightness(0.84) saturate(0.88)", backgroundColor: "rgba(0,0,0,0.08)" }
-      : region.strength === "strong"
-        ? { backdropFilter: "blur(12px) brightness(0.45) saturate(0.48)", backgroundColor: "rgba(0,0,0,0.28)" }
-        : { backdropFilter: "blur(8px) brightness(0.66) saturate(0.68)", backgroundColor: "rgba(0,0,0,0.16)" }
-    : null;
+  const showMask = effectActive || isDragging;
+  const preset = SPOTLIGHT_PRESETS[region.strength ?? "balanced"];
+  const previewBlurPx = Math.max(0.5, preset.blurPx * (rendered.height / 1080));
+  const backdropStyle =
+    isSpotlight && showMask
+      ? {
+          backdropFilter: `blur(${previewBlurPx.toFixed(2)}px) brightness(${preset.brightness}) saturate(${preset.saturation})`,
+        }
+      : null;
 
   const topPct = region.y * 100;
   const leftPct = region.x * 100;
@@ -255,7 +260,7 @@ export function CropOverlay({
       }}
       className="pointer-events-none absolute overflow-hidden"
     >
-      {/* Live CSS backdrop-filter preview matching Soft / Balanced / Strong Spotlight presets */}
+      {/* Live CSS backdrop-filter preview matched to FFmpeg lutyuv + scaled gblur */}
       {backdropStyle && (
         <>
           <div
@@ -287,9 +292,14 @@ export function CropOverlay({
           top: `${topPct}%`,
           width: `${widthPct}%`,
           height: `${heightPct}%`,
-          boxShadow: isSpotlight ? undefined : "0 0 0 9999px rgba(0, 0, 0, 0.62)",
+          boxShadow:
+            !isSpotlight && showMask ? "0 0 0 9999px rgba(0, 0, 0, 0.62)" : undefined,
         }}
-        className="pointer-events-auto absolute cursor-move border-2 border-accent"
+        className={
+          showMask
+            ? "pointer-events-auto absolute cursor-move border-2 border-accent"
+            : "pointer-events-auto absolute cursor-move border-2 border-dashed border-sky-400/55"
+        }
       >
         {/* Live even-pixel badge */}
         <span className="pointer-events-none absolute start-1.5 top-1.5 rounded bg-black/80 px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-accent-bright shadow">

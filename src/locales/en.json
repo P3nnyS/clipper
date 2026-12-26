@@ -309,5 +309,7 @@
   "editor.spotlightSoft": "Soft",
   "editor.spotlightBalanced": "Balanced",
   "editor.spotlightStrong": "Strong",
-  "editor.focusZoomHint": "Selected range zooms inside original frame."
+  "editor.focusZoomHint": "Selected range zooms inside original frame.",
+  "editor.effectStartAria": "Effect range start",
+  "editor.effectEndAria": "Effect range end"
 }

@@ -123,7 +123,10 @@ export function EditorPage({
   const timelineRef = useRef<HTMLDivElement | null>(null);
   const stripScrollRef = useRef<HTMLDivElement | null>(null);
   const shortcutsRef = useRef<HTMLDivElement | null>(null);
-  const activeDragRef = useRef<"start" | "end" | "playhead" | null>(null);
+  const activeDragRef = useRef<
+    "start" | "end" | "playhead" | "effect-start" | "effect-end" | "effect-band" | null
+  >(null);
+  const effectBandOriginRef = useRef<{ start: number; end: number; anchor: number } | null>(null);
   const nextSegIdRef = useRef(2);
 
   const [duration, setDuration] = useState(0);
@@ -135,6 +138,9 @@ export function EditorPage({
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [trimStart, setTrimStart] = useState(0);
   const [trimEnd, setTrimEnd] = useState(0);
+  const [effectStart, setEffectStart] = useState(0);
+  const [effectEnd, setEffectEnd] = useState(0);
+  const [isDraggingEffect, setIsDraggingEffect] = useState(false);
   const [trimMode, setTrimMode] = useState<TrimMode>("lossless_copy");
   const [autoModeWarning, setAutoModeWarning] = useState(false);
   const [cropEnabled, setCropEnabled] = useState(false);
@@ -581,8 +587,41 @@ export function EditorPage({
     return ratio * duration;
   };
 
+  const clampEffectRangeToTrim = useCallback(
+    (s: number, e: number, tStart: number, tEnd: number): [number, number] => {
+      const span = Math.max(0, tEnd - tStart);
+      if (span <= MIN_TRIM_GAP_SECS) return [tStart, tEnd];
+      const nextS = Math.max(tStart, Math.min(s, tEnd - MIN_TRIM_GAP_SECS));
+      const nextE = Math.min(tEnd, Math.max(e, nextS + MIN_TRIM_GAP_SECS));
+      return [nextS, nextE];
+    },
+    [],
+  );
+
+  // Keep independent `[effectStart, effectEnd]` clamped inside `[trimStart, trimEnd]`.
+  useEffect(() => {
+    if (trimEnd <= trimStart) return;
+    setEffectStart((prevS) => Math.max(trimStart, Math.min(prevS, trimEnd - MIN_TRIM_GAP_SECS)));
+    setEffectEnd((prevE) => Math.min(trimEnd, Math.max(prevE, trimStart + MIN_TRIM_GAP_SECS)));
+  }, [trimStart, trimEnd]);
+
+  const initDefaultEffectRange = useCallback(() => {
+    if (trimEnd <= trimStart) return;
+    let s = Math.max(trimStart, currentTime - 2);
+    let e = Math.min(trimEnd, currentTime + 3);
+    if (e - s < MIN_TRIM_GAP_SECS) {
+      const mid = (trimStart + trimEnd) / 2;
+      const half = Math.min(2.5, (trimEnd - trimStart) / 2);
+      s = Math.max(trimStart, mid - half);
+      e = Math.min(trimEnd, mid + half);
+    }
+    const [cs, ce] = clampEffectRangeToTrim(s, e, trimStart, trimEnd);
+    setEffectStart(cs);
+    setEffectEnd(ce);
+  }, [clampEffectRangeToTrim, currentTime, trimEnd, trimStart]);
+
   const handlePointerDown = (
-    handle: "start" | "end" | "playhead",
+    handle: "start" | "end" | "playhead" | "effect-start" | "effect-end" | "effect-band",
     event: React.PointerEvent,
   ) => {
     event.preventDefault();
@@ -598,6 +637,19 @@ export function EditorPage({
       const next = Math.min(duration, Math.max(pointTime, trimStart + MIN_TRIM_GAP_SECS));
       setTrimEnd(next);
       seekTo(next);
+    } else if (handle === "effect-start") {
+      setIsDraggingEffect(true);
+      const next = Math.max(trimStart, Math.min(pointTime, effectEnd - MIN_TRIM_GAP_SECS));
+      setEffectStart(next);
+      seekTo(next);
+    } else if (handle === "effect-end") {
+      setIsDraggingEffect(true);
+      const next = Math.min(trimEnd, Math.max(pointTime, effectStart + MIN_TRIM_GAP_SECS));
+      setEffectEnd(next);
+      seekTo(next);
+    } else if (handle === "effect-band") {
+      setIsDraggingEffect(true);
+      effectBandOriginRef.current = { start: effectStart, end: effectEnd, anchor: pointTime };
     } else {
       seekTo(pointTime);
       if (segments.length > 1) {
@@ -619,6 +671,23 @@ export function EditorPage({
       const next = Math.min(duration, Math.max(pointTime, trimStart + MIN_TRIM_GAP_SECS));
       setTrimEnd(next);
       seekTo(next);
+    } else if (mode === "effect-start") {
+      const next = Math.max(trimStart, Math.min(pointTime, effectEnd - MIN_TRIM_GAP_SECS));
+      setEffectStart(next);
+      seekTo(next);
+    } else if (mode === "effect-end") {
+      const next = Math.min(trimEnd, Math.max(pointTime, effectStart + MIN_TRIM_GAP_SECS));
+      setEffectEnd(next);
+      seekTo(next);
+    } else if (mode === "effect-band" && effectBandOriginRef.current) {
+      const origin = effectBandOriginRef.current;
+      const len = origin.end - origin.start;
+      const delta = pointTime - origin.anchor;
+      const nextStart = Math.max(trimStart, Math.min(trimEnd - len, origin.start + delta));
+      const nextEnd = nextStart + len;
+      setEffectStart(nextStart);
+      setEffectEnd(nextEnd);
+      seekTo(nextStart);
     } else {
       seekTo(pointTime);
     }
@@ -626,6 +695,8 @@ export function EditorPage({
 
   const handlePointerUp = () => {
     activeDragRef.current = null;
+    effectBandOriginRef.current = null;
+    setIsDraggingEffect(false);
   };
 
   const handleTrimSave = async () => {
@@ -645,19 +716,13 @@ export function EditorPage({
       const effectiveMode: TrimMode = requiresFrameAccurate ? "frame_accurate" : trimMode;
       const exportStart = keptRanges[0]?.startSecs ?? trimStart;
       const exportEnd = keptRanges[keptRanges.length - 1]?.endSecs ?? trimEnd;
-      const activeSeg =
-        segments.length > 1
-          ? segments.find((s) => s.id === selectedSegmentId && !s.removed) ?? null
-          : null;
-      const scopeStart = activeSeg ? Math.max(trimStart, activeSeg.start) : trimStart;
-      const scopeEnd = activeSeg ? Math.min(trimEnd, activeSeg.end) : trimEnd;
       const exportCrop: CropRegion | undefined = cropEnabled
         ? {
             ...cropRegion,
             strength: cropRegion.strength ?? "balanced",
             scope: cropRegion.scope ?? "whole_clip",
             ...(cropRegion.scope === "selected_range"
-              ? { rangeStartSecs: scopeStart, rangeEndSecs: scopeEnd }
+              ? { rangeStartSecs: effectStart, rangeEndSecs: effectEnd }
               : {}),
           }
         : undefined;
@@ -924,6 +989,11 @@ export function EditorPage({
               sourceHeight={videoNaturalSize.h || clip.height || 1080}
               region={cropRegion}
               aspectRatio={cropAspect}
+              effectActive={
+                (cropRegion.scope ?? "whole_clip") === "whole_clip" ||
+                isDraggingEffect ||
+                (currentTime >= effectStart - 0.02 && currentTime <= effectEnd + 0.02)
+              }
               onChange={setCropRegion}
             />
           )}
@@ -1303,6 +1373,51 @@ export function EditorPage({
                 style={{ left: `${startPct}%`, width: `${Math.max(0, endPct - startPct)}%` }}
               />
 
+              {/* Independent cyan Selected Range band & handles for Spotlight / Focus Zoom */}
+              {cropEnabled &&
+                (cropRegion.scope ?? "whole_clip") === "selected_range" &&
+                duration > 0 && (
+                  <>
+                    <div
+                      onPointerDown={(e) => handlePointerDown("effect-band", e)}
+                      style={{
+                        left: `${(effectStart / duration) * 100}%`,
+                        width: `${Math.max(0, ((effectEnd - effectStart) / duration) * 100)}%`,
+                      }}
+                      title={`${formatTimePrecise(effectStart)} – ${formatTimePrecise(effectEnd)}`}
+                      className="absolute inset-y-1 z-15 cursor-grab rounded border-y-2 border-sky-400/90 bg-sky-400/20 active:cursor-grabbing"
+                    />
+                    <div
+                      role="slider"
+                      tabIndex={0}
+                      aria-label={t("editor.effectStartAria")}
+                      aria-valuemin={trimStart}
+                      aria-valuemax={trimEnd}
+                      aria-valuenow={effectStart}
+                      onPointerDown={(e) => handlePointerDown("effect-start", e)}
+                      style={{ left: `${(effectStart / duration) * 100}%` }}
+                      className="absolute inset-y-0 z-30 flex w-2.5 -translate-x-1/2 cursor-ew-resize flex-col items-center justify-center rounded-sm bg-sky-400 shadow-lg hover:bg-sky-300"
+                    >
+                      <span className="h-2 w-3.5 -mt-1 rounded-t-sm bg-sky-300 shadow" />
+                      <span className="my-auto h-4 w-0.5 rounded-full bg-[#082f49]/75" />
+                    </div>
+                    <div
+                      role="slider"
+                      tabIndex={0}
+                      aria-label={t("editor.effectEndAria")}
+                      aria-valuemin={trimStart}
+                      aria-valuemax={trimEnd}
+                      aria-valuenow={effectEnd}
+                      onPointerDown={(e) => handlePointerDown("effect-end", e)}
+                      style={{ left: `${(effectEnd / duration) * 100}%` }}
+                      className="absolute inset-y-0 z-30 flex w-2.5 -translate-x-1/2 cursor-ew-resize flex-col items-center justify-center rounded-sm bg-sky-400 shadow-lg hover:bg-sky-300"
+                    >
+                      <span className="h-2 w-3.5 -mt-1 rounded-t-sm bg-sky-300 shadow" />
+                      <span className="my-auto h-4 w-0.5 rounded-full bg-[#082f49]/75" />
+                    </div>
+                  </>
+                )}
+
               {/* Start handle with double vertical grip lines (||) */}
               <div
                 role="slider"
@@ -1355,15 +1470,10 @@ export function EditorPage({
           </div>
 
           {cropEnabled && (() => {
-            const activeSeg =
-              segments.length > 1
-                ? segments.find((s) => s.id === selectedSegmentId && !s.removed) ?? null
-                : null;
-            const targetStart = activeSeg ? Math.max(trimStart, activeSeg.start) : trimStart;
-            const targetEnd = activeSeg ? Math.min(trimEnd, activeSeg.end) : trimEnd;
             const currentScope: CropScope = cropRegion.scope ?? "whole_clip";
             const currentStrength: SpotlightStrength = cropRegion.strength ?? "balanced";
             const isZoomScope = cropRegion.effect === "crop" && currentScope === "selected_range";
+            const effectLen = Math.max(0, effectEnd - effectStart);
 
             return (
               <div className="space-y-1.5 rounded-lg border border-accent/30 bg-canvas/85 px-2.5 py-2">
@@ -1396,11 +1506,16 @@ export function EditorPage({
                         <button
                           key={sc}
                           type="button"
-                          onClick={() => setCropRegion((prev) => ({ ...prev, scope: sc }))}
+                          onClick={() => {
+                            if (sc === "selected_range" && currentScope !== "selected_range") {
+                              initDefaultEffectRange();
+                            }
+                            setCropRegion((prev) => ({ ...prev, scope: sc }));
+                          }}
                           className={cn(
                             "rounded px-2 py-0.5 text-[10px] font-medium transition-colors",
                             currentScope === sc
-                              ? "bg-interactive text-accent-bright"
+                              ? "bg-interactive text-sky-300"
                               : "text-ink-muted hover:text-ink",
                           )}
                         >
@@ -1499,9 +1614,32 @@ export function EditorPage({
 
                 {currentScope === "selected_range" && (
                   <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line/70 pt-1 text-[10px] text-ink-muted">
-                    <span className="font-mono tabular-nums text-accent-bright">
-                      {formatTimePrecise(targetStart)} – {formatTimePrecise(targetEnd)}
-                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono tabular-nums text-sky-300">
+                        {formatTimePrecise(effectStart)} – {formatTimePrecise(effectEnd)} ·{" "}
+                        {effectLen.toFixed(2)}s
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = Math.max(trimStart, Math.min(currentTime, effectEnd - MIN_TRIM_GAP_SECS));
+                          setEffectStart(next);
+                        }}
+                        className="rounded border border-sky-400/40 bg-sky-400/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-300 hover:bg-sky-400/20"
+                      >
+                        In
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = Math.min(trimEnd, Math.max(currentTime, effectStart + MIN_TRIM_GAP_SECS));
+                          setEffectEnd(next);
+                        }}
+                        className="rounded border border-sky-400/40 bg-sky-400/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-300 hover:bg-sky-400/20"
+                      >
+                        Out
+                      </button>
+                    </div>
                     {isZoomScope && <span>{t("editor.focusZoomHint")}</span>}
                   </div>
                 )}

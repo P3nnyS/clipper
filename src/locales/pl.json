@@ -309,5 +309,7 @@
   "editor.spotlightSoft": "Delikatny",
   "editor.spotlightBalanced": "Zbalansowany",
   "editor.spotlightStrong": "Mocny",
-  "editor.focusZoomHint": "Wybrany zakres przybliża się wewnątrz oryginalnego kadru."
+  "editor.focusZoomHint": "Wybrany zakres przybliża się wewnątrz oryginalnego kadru.",
+  "editor.effectStartAria": "Początek zakresu efektu",
+  "editor.effectEndAria": "Koniec zakresu efektu"
 }

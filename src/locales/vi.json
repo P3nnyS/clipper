@@ -309,5 +309,7 @@
   "editor.spotlightSoft": "Nhẹ",
   "editor.spotlightBalanced": "Cân bằng",
   "editor.spotlightStrong": "Mạnh",
-  "editor.focusZoomHint": "Đoạn đã chọn sẽ phóng to trong khung hình gốc."
+  "editor.focusZoomHint": "Đoạn đã chọn sẽ phóng to trong khung hình gốc.",
+  "editor.effectStartAria": "Bắt đầu đoạn hiệu ứng",
+  "editor.effectEndAria": "Kết thúc đoạn hiệu ứng"
 }

@@ -309,5 +309,7 @@
   "editor.spotlightSoft": "부드럽게",
   "editor.spotlightBalanced": "균형",
   "editor.spotlightStrong": "강하게",
-  "editor.focusZoomHint": "선택 구간이 원본 프레임 안에서 확대됩니다."
+  "editor.focusZoomHint": "선택 구간이 원본 프레임 안에서 확대됩니다.",
+  "editor.effectStartAria": "효과 구간 시작",
+  "editor.effectEndAria": "효과 구간 끝"
 }

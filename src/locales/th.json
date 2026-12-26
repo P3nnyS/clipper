@@ -309,5 +309,7 @@
   "editor.spotlightSoft": "อ่อน",
   "editor.spotlightBalanced": "สมดุล",
   "editor.spotlightStrong": "เข้ม",
-  "editor.focusZoomHint": "ช่วงที่เลือกจะซูมภายในเฟรมต้นฉบับ"
+  "editor.focusZoomHint": "ช่วงที่เลือกจะซูมภายในเฟรมต้นฉบับ",
+  "editor.effectStartAria": "จุดเริ่มช่วงเอฟเฟกต์",
+  "editor.effectEndAria": "จุดสิ้นสุดช่วงเอฟเฟกต์"
 }

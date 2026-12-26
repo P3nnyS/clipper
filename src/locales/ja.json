@@ -309,5 +309,7 @@
   "editor.spotlightSoft": "弱",
   "editor.spotlightBalanced": "標準",
   "editor.spotlightStrong": "強",
-  "editor.focusZoomHint": "選択範囲は元のフレーム内でズーム表示されます。"
+  "editor.focusZoomHint": "選択範囲は元のフレーム内でズーム表示されます。",
+  "editor.effectStartAria": "エフェクト範囲の開始",
+  "editor.effectEndAria": "エフェクト範囲の終了"
 }

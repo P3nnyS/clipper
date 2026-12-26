@@ -309,5 +309,7 @@
   "editor.spotlightSoft": "Doux",
   "editor.spotlightBalanced": "Équilibré",
   "editor.spotlightStrong": "Fort",
-  "editor.focusZoomHint": "La plage sélectionnée zoome dans le cadre d’origine."
+  "editor.focusZoomHint": "La plage sélectionnée zoome dans le cadre d’origine.",
+  "editor.effectStartAria": "Début de la plage d’effet",
+  "editor.effectEndAria": "Fin de la plage d’effet"
 }

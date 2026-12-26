@@ -309,5 +309,7 @@
   "editor.spotlightSoft": "Мягкий",
   "editor.spotlightBalanced": "Сбалансированный",
   "editor.spotlightStrong": "Сильный",
-  "editor.focusZoomHint": "Выбранный диапазон приближается внутри исходного кадра."
+  "editor.focusZoomHint": "Выбранный диапазон приближается внутри исходного кадра.",
+  "editor.effectStartAria": "Начало диапазона эффекта",
+  "editor.effectEndAria": "Конец диапазона эффекта"
 }

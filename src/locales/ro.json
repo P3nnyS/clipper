@@ -309,5 +309,7 @@
   "editor.spotlightSoft": "Ușor",
   "editor.spotlightBalanced": "Echilibrat",
   "editor.spotlightStrong": "Puternic",
-  "editor.focusZoomHint": "Intervalul selectat face zoom în cadrul original."
+  "editor.focusZoomHint": "Intervalul selectat face zoom în cadrul original.",
+  "editor.effectStartAria": "Început interval efect",
+  "editor.effectEndAria": "Sfârșit interval efect"
 }
