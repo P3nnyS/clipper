@@ -1113,23 +1113,47 @@ pub fn trim_clip_with_mode(
     let mut last_err: Option<String> = None;
     let mut succeeded = false;
 
-    for candidate in candidates {
-        let args = if let Some(ref segs) = valid_segments {
-            if segs.len() > 1 {
-                clipper::build_multi_segment_trim_ffmpeg_args(
-                    &canonical_source,
-                    &tmp_output,
-                    segs,
-                    has_audio,
-                    mute_audio,
-                    candidate,
-                    fps,
-                    profile,
-                    resolution,
-                    crop_region,
-                )
+    'enc_loop: for candidate in candidates {
+        let hw_options = if matches!(effective_mode, TrimMode::FrameAccurate) {
+            clipper::hwaccel_decode_candidates(candidate)
+        } else {
+            vec![None]
+        };
+
+        for hwaccel in hw_options {
+            let args = if let Some(ref segs) = valid_segments {
+                if segs.len() > 1 {
+                    clipper::build_multi_segment_trim_ffmpeg_args_with_hwaccel(
+                        &canonical_source,
+                        &tmp_output,
+                        segs,
+                        has_audio,
+                        mute_audio,
+                        candidate,
+                        fps,
+                        profile,
+                        resolution,
+                        crop_region,
+                        hwaccel,
+                    )
+                } else {
+                    clipper::build_trim_ffmpeg_args_with_hwaccel(
+                        &canonical_source,
+                        &tmp_output,
+                        single_start,
+                        single_end,
+                        effective_mode,
+                        mute_audio || !has_audio,
+                        candidate,
+                        fps,
+                        profile,
+                        resolution,
+                        crop_region,
+                        hwaccel,
+                    )
+                }
             } else {
-                clipper::build_trim_ffmpeg_args(
+                clipper::build_trim_ffmpeg_args_with_hwaccel(
                     &canonical_source,
                     &tmp_output,
                     single_start,
@@ -1141,49 +1165,37 @@ pub fn trim_clip_with_mode(
                     profile,
                     resolution,
                     crop_region,
+                    hwaccel,
                 )
-            }
-        } else {
-            clipper::build_trim_ffmpeg_args(
-                &canonical_source,
-                &tmp_output,
-                single_start,
-                single_end,
-                effective_mode,
-                mute_audio || !has_audio,
-                candidate,
-                fps,
-                profile,
-                resolution,
-                crop_region,
-            )
-        };
+            };
 
-        let mut cmd = Command::new(ffmpeg_path);
-        cmd.args(&args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped());
-        configure_background_command(&mut cmd);
+            let mut cmd = Command::new(ffmpeg_path);
+            cmd.args(&args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped());
+            // Keep exports at BELOW_NORMAL_PRIORITY_CLASS so desktop/UI stay responsive.
+            crate::ffmpeg::configure_recorder_command(&mut cmd);
 
-        match cmd.output() {
-            Ok(output) if output.status.success() => {
-                succeeded = true;
-                break;
-            }
-            Ok(output) => {
-                let _ = std::fs::remove_file(&tmp_output);
-                let stderr = String::from_utf8_lossy(&output.stderr);
-                let detail = stderr.trim();
-                last_err = Some(if detail.is_empty() {
-                    format!("FFmpeg trim error: {}", output.status)
-                } else {
-                    format!("FFmpeg trim error: {detail}")
-                });
-            }
-            Err(err) => {
-                let _ = std::fs::remove_file(&tmp_output);
-                return Err(format!("Failed to start trim: {err}"));
+            match cmd.output() {
+                Ok(output) if output.status.success() => {
+                    succeeded = true;
+                    break 'enc_loop;
+                }
+                Ok(output) => {
+                    let _ = std::fs::remove_file(&tmp_output);
+                    let stderr = String::from_utf8_lossy(&output.stderr);
+                    let detail = stderr.trim();
+                    last_err = Some(if detail.is_empty() {
+                        format!("FFmpeg trim error: {}", output.status)
+                    } else {
+                        format!("FFmpeg trim error: {detail}")
+                    });
+                }
+                Err(err) => {
+                    let _ = std::fs::remove_file(&tmp_output);
+                    return Err(format!("Failed to start trim: {err}"));
+                }
             }
         }
     }
@@ -1652,6 +1664,69 @@ mod tests {
         assert_eq!(focus_zoom.height, Some(180));
         assert!(focus_zoom.duration_secs >= 2.7 && focus_zoom.duration_secs <= 3.3);
         assert!(probe_media_metadata(&ffmpeg_path, Path::new(&focus_zoom.path)).has_audio);
+
+        // Verify Spotlight outer area Y luma matches multiplicative brightness (~0.72, NOT crushed to black!).
+        let dark_mp4 = dir.join("DarkSource.mp4");
+        assert!(Command::new(&ffmpeg_path)
+            .args([
+                "-hide_banner", "-loglevel", "error", "-y",
+                "-f", "lavfi", "-i", "color=c=#383838:s=320x180:r=15:d=1",
+                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "0", "-pix_fmt", "yuv420p",
+                "-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+            ])
+            .arg(&dark_mp4)
+            .status()
+            .unwrap()
+            .success());
+
+        let dark_spot = trim_clip_with_mode(
+            &ffmpeg_path,
+            &dir,
+            &dark_mp4,
+            0.0,
+            1.0,
+            false,
+            TrimMode::FrameAccurate,
+            EncoderKind::Libx264,
+            15,
+            QualityProfile::Ultra,
+            None,
+            true,
+            Some(CropRegion {
+                x: 0.4,
+                y: 0.4,
+                width: 0.2,
+                height: 0.2,
+                effect: crate::clipper::CropEffect::Spotlight,
+                strength: crate::clipper::SpotlightStrength::Balanced,
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+
+        let y_out = Command::new(&ffmpeg_path)
+            .args([
+                "-hide_banner", "-loglevel", "info", "-i", &dark_spot.path,
+                "-vf", "crop=80:80:0:0,signalstats,metadata=print:file=-",
+                "-frames:v", "1", "-f", "null", "-",
+            ])
+            .output()
+            .unwrap();
+        let combined = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&y_out.stdout),
+            String::from_utf8_lossy(&y_out.stderr)
+        );
+        let y_avg: f64 = combined
+            .lines()
+            .find_map(|line| line.split("YAVG=").nth(1))
+            .and_then(|rest| rest.trim().parse().ok())
+            .expect("expected YAVG from signalstats");
+        // Original #383838 TV-range Y≈63 -> 16 + (63-16)*0.72 ≈ 49.8 (eq crushed it to ~1!).
+        assert!(
+            (40.0..=58.0).contains(&y_avg),
+            "expected multiplicative lutyuv luma near ~50, got {y_avg}"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

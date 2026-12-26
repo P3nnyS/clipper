@@ -493,9 +493,9 @@ pub fn build_export_encoder_args(
     match kind {
         EncoderKind::Nvenc => {
             let (preset, cq, base_maxrate, base_bufsize) = match profile {
-                QualityProfile::Balanced => ("p5", "26", 8_000, 16_000),
-                QualityProfile::High => ("p5", "23", 14_000, 28_000),
-                QualityProfile::Ultra => ("p6", "19", 24_000, 48_000),
+                QualityProfile::Balanced => ("p4", "25", 8_000, 16_000),
+                QualityProfile::High => ("p4", "22", 14_000, 28_000),
+                QualityProfile::Ultra => ("p5", "19", 24_000, 48_000),
             };
             let maxrate = format_scaled_bitrate(base_maxrate, scale);
             let bufsize = format_scaled_bitrate(base_bufsize, scale);
@@ -580,8 +580,8 @@ pub fn build_export_encoder_args(
         }
         EncoderKind::Libx264 => {
             let (preset, crf, base_maxrate, base_bufsize) = match profile {
-                QualityProfile::Balanced => ("veryfast", "24", 8_000, 16_000),
-                QualityProfile::High => ("fast", "21", 14_000, 28_000),
+                QualityProfile::Balanced => ("veryfast", "23", 8_000, 16_000),
+                QualityProfile::High => ("faster", "20", 14_000, 28_000),
                 QualityProfile::Ultra => ("fast", "18", 24_000, 48_000),
             };
             let maxrate = format_scaled_bitrate(base_maxrate, scale);
@@ -745,7 +745,7 @@ mod tests {
             Some((1920, 1080)),
         );
         assert!(nvenc.windows(2).any(|w| w == ["-b:v", "0"]));
-        assert!(nvenc.windows(2).any(|w| w == ["-cq", "23"]));
+        assert!(nvenc.windows(2).any(|w| w == ["-cq", "22"]));
         assert!(nvenc.windows(2).any(|w| w == ["-g", "120"]));
         assert!(!nvenc.windows(2).any(|w| w == ["-tune", "ll"]));
         assert!(!nvenc.windows(2).any(|w| w == ["-bf", "0"]));
@@ -756,7 +756,7 @@ mod tests {
             QualityProfile::High,
             Some((1920, 1080)),
         );
-        assert!(x264.windows(2).any(|w| w == ["-crf", "21"]));
+        assert!(x264.windows(2).any(|w| w == ["-crf", "20"]));
         assert!(x264.windows(2).any(|w| w == ["-pix_fmt", "yuv420p"]));
         assert!(!x264.windows(2).any(|w| w == ["-tune", "zerolatency"]));
     }

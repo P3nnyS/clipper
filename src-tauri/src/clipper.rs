@@ -61,6 +61,17 @@ pub fn trim_encoder_candidates(mode: TrimMode, preferred: EncoderKind) -> Vec<En
     }
 }
 
+/// Returns ordered hardware decode attempts for offline `Frame-Accurate` exports,
+/// always falling back cleanly to CPU decode (`None`) if hardware decode fails.
+pub fn hwaccel_decode_candidates(encoder: EncoderKind) -> Vec<Option<&'static str>> {
+    match encoder {
+        EncoderKind::Nvenc => vec![Some("cuda"), None],
+        EncoderKind::Amf => vec![Some("d3d11va"), None],
+        EncoderKind::Qsv => vec![Some("qsv"), None],
+        EncoderKind::Libx264 => vec![None],
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CropEffect {
@@ -79,14 +90,34 @@ pub enum SpotlightStrength {
 }
 
 impl SpotlightStrength {
-    /// Returns `(gblur_sigma, eq_brightness, eq_saturation)` for downscale blur background.
-    pub fn filter_params(self) -> (f64, f64, f64) {
+    /// Returns `(blur_px_1080p, brightness, saturation, downscale_div)` matching
+    /// frontend `src/lib/spotlight.ts` (`SPOTLIGHT_PRESETS`).
+    pub fn params(self) -> (f64, f64, f64, u32) {
         match self {
-            Self::Soft => (5.0, -0.12, 0.85),
-            Self::Balanced => (9.0, -0.24, 0.65),
-            Self::Strong => (15.0, -0.40, 0.45),
+            // Soft uses 1/4 downscale to avoid blockiness on mild blur; Balanced/Strong use 1/8.
+            Self::Soft => (5.0, 0.86, 0.88, 4),
+            Self::Balanced => (9.0, 0.72, 0.72, 8),
+            Self::Strong => (15.0, 0.56, 0.55, 8),
         }
     }
+}
+
+/// Computes `(blur_w, blur_h, gblur_sigma)` scaled for both source resolution and downscale factor
+/// so output matches CSS `backdrop-filter: blur(blurPx * (renderH / 1080))` consistently.
+pub fn compute_spotlight_blur(strength: SpotlightStrength, src_w: u32, src_h: u32) -> (u32, u32, f64) {
+    let (blur_px, _, _, div) = strength.params();
+    let bw = ((src_w / div) & !1).max(16);
+    let bh = ((src_h / div) & !1).max(16);
+    let sigma = ((blur_px * (src_h as f64 / 1080.0)) / div as f64).max(0.5);
+    (bw, bh, sigma)
+}
+
+/// Builds a TV-range BT.709 multiplicative `lutyuv` filter matching CSS `brightness()` and
+/// `saturate()` without crushing dark scenes to pure black.
+pub fn build_spotlight_lutyuv_filter(brightness: f64, saturation: f64) -> String {
+    format!(
+        "lutyuv=y='clip(16+(val-16)*{brightness:.2},16,235)':u='clip(128+(val-128)*{saturation:.2},16,240)':v='clip(128+(val-128)*{saturation:.2},16,240)'"
+    )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -257,11 +288,11 @@ pub fn build_crop_filter_chain_with_ranges(
             }
         }
         CropEffect::Spotlight => {
-            // Downscale -> Gaussian blur -> upscale gives clean bokeh and ~2x faster processing
-            // than full-resolution boxblur.
-            let bw = ((src_w / 4) & !1).max(16);
-            let bh = ((src_h / 4) & !1).max(16);
-            let (sigma, brightness, saturation) = region.strength.filter_params();
+            // Downscale -> Gaussian blur -> multiplicative lutyuv -> upscale.
+            // Keeps Whole Clip pure yuv420p + `eval=init` (zero fade/yuva420p overhead).
+            let (bw, bh, sigma) = compute_spotlight_blur(region.strength, src_w, src_h);
+            let (_, brightness, saturation, _) = region.strength.params();
+            let lutyuv = build_spotlight_lutyuv_filter(brightness, saturation);
 
             if let Some(ranges) = scoped_ranges {
                 let enable = format_enable_between_expr(ranges);
@@ -281,17 +312,17 @@ pub fn build_crop_filter_chain_with_ranges(
                 };
                 format!(
                     "[{input_label}]split=3[sp_raw][sp_bg][sp_fg];\
-                     [sp_bg]scale={bw}:{bh}:flags=bilinear,gblur=sigma={sigma:.1},scale={src_w}:{src_h}:flags=bilinear,eq=brightness={brightness:.2}:saturation={saturation:.2}[sp_dim];\
+                     [sp_bg]scale={bw}:{bh}:flags=bilinear,gblur=sigma={sigma:.2},{lutyuv},scale={src_w}:{src_h}:flags=bilinear[sp_dim];\
                      [sp_fg]crop={w}:{h}:{x}:{y}[sp_hi];\
-                     [sp_dim][sp_hi]overlay={x}:{y}[sp_full];\
+                     [sp_dim][sp_hi]overlay={x}:{y}:eval=init[sp_full];\
                      {fade_chain}"
                 )
             } else {
                 format!(
                     "[{input_label}]split=2[sp_bg][sp_fg];\
-                     [sp_bg]scale={bw}:{bh}:flags=bilinear,gblur=sigma={sigma:.1},scale={src_w}:{src_h}:flags=bilinear,eq=brightness={brightness:.2}:saturation={saturation:.2}[sp_dim];\
+                     [sp_bg]scale={bw}:{bh}:flags=bilinear,gblur=sigma={sigma:.2},{lutyuv},scale={src_w}:{src_h}:flags=bilinear[sp_dim];\
                      [sp_fg]crop={w}:{h}:{x}:{y}[sp_hi];\
-                     [sp_dim][sp_hi]overlay={x}:{y},setsar=1[{output_label}]"
+                     [sp_dim][sp_hi]overlay={x}:{y}:eval=init,setsar=1[{output_label}]"
                 )
             }
         }
@@ -313,7 +344,7 @@ pub fn build_crop_filter_chain(
 /// re-encoded trimming (active GPU encoder with `libx264` fallback), optional `-an`,
 /// and optional `CropRegion` (`Crop` or `Spotlight`).
 #[allow(clippy::too_many_arguments)]
-pub fn build_trim_ffmpeg_args(
+pub fn build_trim_ffmpeg_args_with_hwaccel(
     source_path: &Path,
     output_path: &Path,
     start_secs: f64,
@@ -325,6 +356,7 @@ pub fn build_trim_ffmpeg_args(
     profile: QualityProfile,
     resolution: Option<(u32, u32)>,
     crop_region: Option<CropRegion>,
+    hwaccel: Option<&str>,
 ) -> Vec<String> {
     let start_str = format!("{start_secs:.3}");
     let end_str = format!("{end_secs:.3}");
@@ -357,6 +389,10 @@ pub fn build_trim_ffmpeg_args(
             );
         }
         TrimMode::FrameAccurate => {
+            if let Some(hw) = hwaccel {
+                args.push("-hwaccel".to_string());
+                args.push(hw.to_string());
+            }
             // Place `-ss` and `-t` after `-i` for exact millisecond frame-accurate seeking.
             args.push("-i".to_string());
             args.push(source_path.to_string_lossy().into_owned());
@@ -420,10 +456,41 @@ pub fn build_trim_ffmpeg_args(
     args
 }
 
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+pub fn build_trim_ffmpeg_args(
+    source_path: &Path,
+    output_path: &Path,
+    start_secs: f64,
+    end_secs: f64,
+    mode: TrimMode,
+    mute_audio: bool,
+    encoder_kind: EncoderKind,
+    fps: u32,
+    profile: QualityProfile,
+    resolution: Option<(u32, u32)>,
+    crop_region: Option<CropRegion>,
+) -> Vec<String> {
+    build_trim_ffmpeg_args_with_hwaccel(
+        source_path,
+        output_path,
+        start_secs,
+        end_secs,
+        mode,
+        mute_audio,
+        encoder_kind,
+        fps,
+        profile,
+        resolution,
+        crop_region,
+        None,
+    )
+}
+
 /// Builds a single-pass `filter_complex` (`trim` / optional `atrim` + `concat` + optional crop/spotlight)
 /// command to stitch multiple non-contiguous kept segments with exact A/V sync.
 #[allow(clippy::too_many_arguments)]
-pub fn build_multi_segment_trim_ffmpeg_args(
+pub fn build_multi_segment_trim_ffmpeg_args_with_hwaccel(
     source_path: &Path,
     output_path: &Path,
     segments: &[TimeRange],
@@ -434,6 +501,7 @@ pub fn build_multi_segment_trim_ffmpeg_args(
     profile: QualityProfile,
     resolution: Option<(u32, u32)>,
     crop_region: Option<CropRegion>,
+    hwaccel: Option<&str>,
 ) -> Vec<String> {
     let include_audio = has_audio && !mute_audio;
     let crop_chain = match (crop_region, resolution) {
@@ -493,13 +561,19 @@ pub fn build_multi_segment_trim_ffmpeg_args(
         "-loglevel".to_string(),
         "error".to_string(),
         "-y".to_string(),
+    ];
+    if let Some(hw) = hwaccel {
+        args.push("-hwaccel".to_string());
+        args.push(hw.to_string());
+    }
+    args.extend([
         "-i".to_string(),
         source_path.to_string_lossy().into_owned(),
         "-filter_complex".to_string(),
         chains.join(";"),
         "-map".to_string(),
         "[vout]".to_string(),
-    ];
+    ]);
 
     if include_audio {
         args.extend(["-map", "[aout]"].into_iter().map(str::to_string));
@@ -528,6 +602,35 @@ pub fn build_multi_segment_trim_ffmpeg_args(
     args.extend(["-movflags", "+faststart"].into_iter().map(str::to_string));
     args.push(output_path.to_string_lossy().into_owned());
     args
+}
+
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+pub fn build_multi_segment_trim_ffmpeg_args(
+    source_path: &Path,
+    output_path: &Path,
+    segments: &[TimeRange],
+    has_audio: bool,
+    mute_audio: bool,
+    encoder_kind: EncoderKind,
+    fps: u32,
+    profile: QualityProfile,
+    resolution: Option<(u32, u32)>,
+    crop_region: Option<CropRegion>,
+) -> Vec<String> {
+    build_multi_segment_trim_ffmpeg_args_with_hwaccel(
+        source_path,
+        output_path,
+        segments,
+        has_audio,
+        mute_audio,
+        encoder_kind,
+        fps,
+        profile,
+        resolution,
+        crop_region,
+        None,
+    )
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -2103,19 +2206,28 @@ mod tests {
         assert!(single_crop.windows(2).any(|w| w == ["-c:v", "h264_nvenc"]));
         assert!(single_crop.windows(2).any(|w| w == ["-b:v", "0"]));
 
-        // Verify downscale gblur Spotlight presets: Soft / Balanced / Strong.
-        for (strength, expected_sigma, expected_br) in [
-            (SpotlightStrength::Soft, "sigma=5.0", "brightness=-0.12"),
-            (SpotlightStrength::Balanced, "sigma=9.0", "brightness=-0.24"),
-            (SpotlightStrength::Strong, "sigma=15.0", "brightness=-0.40"),
+        // Verify downscale gblur + multiplicative lutyuv presets: Soft (1/4), Balanced (1/8), Strong (1/8).
+        for (strength, expected_scale, expected_sigma, expected_lut) in [
+            (SpotlightStrength::Soft, "scale=480:270:flags=bilinear", "sigma=1.25", "clip(16+(val-16)*0.86,16,235)"),
+            (SpotlightStrength::Balanced, "scale=240:134:flags=bilinear", "sigma=1.12", "clip(16+(val-16)*0.72,16,235)"),
+            (SpotlightStrength::Strong, "scale=240:134:flags=bilinear", "sigma=1.88", "clip(16+(val-16)*0.56,16,235)"),
         ] {
             let spot = CropRegion { effect: CropEffect::Spotlight, strength, ..crop };
             let chain = build_crop_filter_chain("vraw", "vout", spot, 1920, 1080).unwrap();
-            assert!(chain.contains("scale=480:270:flags=bilinear,gblur="));
-            assert!(chain.contains(expected_sigma));
-            assert!(chain.contains(expected_br));
+            assert!(chain.contains(expected_scale), "missing {expected_scale} in {chain}");
+            assert!(chain.contains(expected_sigma), "missing {expected_sigma} in {chain}");
+            assert!(chain.contains(expected_lut), "missing {expected_lut} in {chain}");
+            assert!(chain.contains(":eval=init,setsar=1[vout]"));
+            assert!(!chain.contains("eq="));
             assert!(!chain.contains("boxblur="));
+            assert!(!chain.contains("fade="));
+            assert!(!chain.contains("yuva420p"));
         }
+
+        // Verify resolution scaling on 1440p (1.333x larger sigma than 1080p).
+        let (bw1440, bh1440, sig1440) = compute_spotlight_blur(SpotlightStrength::Balanced, 2560, 1440);
+        assert_eq!((bw1440, bh1440), (320, 180));
+        assert!((sig1440 - 1.5).abs() < 1e-6);
 
         let spotlight = CropRegion { effect: CropEffect::Spotlight, ..crop };
         let segs = vec![
@@ -2138,8 +2250,9 @@ mod tests {
         let mfc = &multi_spot[mfc_idx + 1];
         assert!(mfc.contains("concat=n=2:v=1:a=0[vraw]"));
         assert!(mfc.contains("[vraw]split=2[sp_bg][sp_fg]"));
-        assert!(mfc.contains("gblur=sigma=9.0"));
-        assert!(mfc.contains("overlay="));
+        assert!(mfc.contains("gblur=sigma=1.12"));
+        assert!(mfc.contains("lutyuv="));
+        assert!(mfc.contains(":eval=init,setsar=1[vout]"));
         assert!(multi_spot.iter().any(|a| a == "-an"));
     }
 
@@ -2239,5 +2352,9 @@ mod tests {
             trim_encoder_candidates(TrimMode::FrameAccurate, EncoderKind::Libx264),
             vec![EncoderKind::Libx264]
         );
+        assert_eq!(hwaccel_decode_candidates(EncoderKind::Nvenc), vec![Some("cuda"), None]);
+        assert_eq!(hwaccel_decode_candidates(EncoderKind::Amf), vec![Some("d3d11va"), None]);
+        assert_eq!(hwaccel_decode_candidates(EncoderKind::Qsv), vec![Some("qsv"), None]);
+        assert_eq!(hwaccel_decode_candidates(EncoderKind::Libx264), vec![None]);
     }
 }
