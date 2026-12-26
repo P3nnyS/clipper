@@ -60,6 +60,8 @@ pub struct AppSettings {
     pub copy_screenshot_to_clipboard: bool,
     pub mic_enabled: bool,
     pub system_audio_enabled: bool,
+    /// Records 3 separate AAC tracks when both System and Mic are active (`Mix`, `System`, `Microphone`).
+    pub multi_track_audio: bool,
     /// Per-channel volume gain in percent (0..=200, default 100 = zero filter overhead).
     pub system_audio_volume_pct: u32,
     pub mic_volume_pct: u32,
@@ -98,6 +100,7 @@ impl Default for AppSettings {
             copy_screenshot_to_clipboard: true,
             mic_enabled: true,
             system_audio_enabled: true,
+            multi_track_audio: true,
             system_audio_volume_pct: 100,
             mic_volume_pct: 100,
             quality_profile: QualityProfile::default(),
@@ -129,6 +132,7 @@ pub struct SettingsPatch {
     pub copy_screenshot_to_clipboard: Option<bool>,
     pub mic_enabled: Option<bool>,
     pub system_audio_enabled: Option<bool>,
+    pub multi_track_audio: Option<bool>,
     pub system_audio_volume_pct: Option<u32>,
     pub mic_volume_pct: Option<u32>,
     pub quality_profile: Option<QualityProfile>,
@@ -157,6 +161,7 @@ impl SettingsPatch {
             || self.fps.is_some()
             || self.mic_enabled.is_some()
             || self.system_audio_enabled.is_some()
+            || self.multi_track_audio.is_some()
             || self.system_audio_volume_pct.is_some()
             || self.mic_volume_pct.is_some()
             || self.quality_profile.is_some()
@@ -301,6 +306,7 @@ mod tests {
             copy_screenshot_to_clipboard: false,
             mic_enabled: false,
             system_audio_enabled: true,
+            multi_track_audio: false,
             system_audio_volume_pct: 125,
             mic_volume_pct: 250,
             quality_profile: QualityProfile::Ultra,
@@ -330,6 +336,7 @@ mod tests {
         assert_eq!(reloaded.screenshot_hotkey, "Ctrl+Shift+F12");
         assert!(!reloaded.copy_screenshot_to_clipboard);
         assert!(!reloaded.mic_enabled);
+        assert!(!reloaded.multi_track_audio);
         assert_eq!(reloaded.clips_dir, "D:\\MyClips");
         assert!(!reloaded.minimize_to_tray);
         assert!(!reloaded.sound_enabled);
@@ -393,6 +400,7 @@ mod tests {
         assert_eq!(loaded.hotkey, "Ctrl+Shift+F10");
         assert_eq!(loaded.screenshot_hotkey, DEFAULT_SCREENSHOT_HOTKEY);
         assert!(loaded.copy_screenshot_to_clipboard);
+        assert!(loaded.multi_track_audio);
         assert_eq!(loaded.overlay_scale_pct, OVERLAY_SCALE_DEFAULT_PCT);
         assert_eq!(loaded.overlay_custom_image_path, "");
         assert_eq!(sanitize_overlay_scale_pct(10), OVERLAY_SCALE_MIN_PCT);

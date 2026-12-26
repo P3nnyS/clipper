@@ -311,5 +311,16 @@
   "editor.spotlightStrong": "Kuat",
   "editor.focusZoomHint": "Rentang terpilih melakukan zoom di dalam bingkai asli.",
   "editor.effectStartAria": "Awal rentang efek",
-  "editor.effectEndAria": "Akhir rentang efek"
+  "editor.effectEndAria": "Akhir rentang efek",
+  "settings.multiTrackTitle": "Audio Multi-Track (3 Trek)",
+  "settings.multiTrackDesc": "Trek 1: Mix penuh (Discord/Windows), Trek 2: Sistem, Trek 3: Mikrofon.",
+  "editor.audioPanelBtn": "Audio",
+  "editor.audioPanelTitle": "Mix Audio",
+  "editor.audioSystem": "Sistem",
+  "editor.audioMic": "Mikrofon",
+  "editor.audioMultiNote": "Trek 2 dan 3 digabung rapi saat ekspor.",
+  "editor.audioFadeIn": "Fade In",
+  "editor.audioFadeOut": "Fade Out",
+  "editor.audioNormalize": "Normalisasi Audio (dynaudnorm + limiter)",
+  "editor.autoSwitchedAccurateAudio": "Mix, fade, atau normalisasi audio memerlukan mode Akurat Frame; beralih otomatis."
 }

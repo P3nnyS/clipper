@@ -311,5 +311,16 @@
   "editor.spotlightStrong": "Mạnh",
   "editor.focusZoomHint": "Đoạn đã chọn sẽ phóng to trong khung hình gốc.",
   "editor.effectStartAria": "Bắt đầu đoạn hiệu ứng",
-  "editor.effectEndAria": "Kết thúc đoạn hiệu ứng"
+  "editor.effectEndAria": "Kết thúc đoạn hiệu ứng",
+  "settings.multiTrackTitle": "Âm thanh đa rãnh (3 rãnh)",
+  "settings.multiTrackDesc": "Rãnh 1: Mix đầy đủ (tương thích Discord/Windows), Rãnh 2: Hệ thống, Rãnh 3: Micrô.",
+  "editor.audioPanelBtn": "Âm thanh",
+  "editor.audioPanelTitle": "Trộn âm thanh",
+  "editor.audioSystem": "Hệ thống",
+  "editor.audioMic": "Micrô",
+  "editor.audioMultiNote": "Rãnh 2 và 3 được trộn sạch khi xuất video.",
+  "editor.audioFadeIn": "Mờ dần vào",
+  "editor.audioFadeOut": "Mờ dần ra",
+  "editor.audioNormalize": "Chuẩn hóa âm thanh (dynaudnorm + limiter)",
+  "editor.autoSwitchedAccurateAudio": "Tùy chỉnh âm thanh, fade hoặc chuẩn hóa cần chế độ Chính xác khung hình; đã tự động chuyển."
 }

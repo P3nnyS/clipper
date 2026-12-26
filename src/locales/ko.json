@@ -311,5 +311,16 @@
   "editor.spotlightStrong": "강하게",
   "editor.focusZoomHint": "선택 구간이 원본 프레임 안에서 확대됩니다.",
   "editor.effectStartAria": "효과 구간 시작",
-  "editor.effectEndAria": "효과 구간 끝"
+  "editor.effectEndAria": "효과 구간 끝",
+  "settings.multiTrackTitle": "멀티트랙 오디오 (3트랙)",
+  "settings.multiTrackDesc": "트랙 1: 전체 믹스(Discord/Windows 호환), 트랙 2: 시스템, 트랙 3: 마이크.",
+  "editor.audioPanelBtn": "오디오",
+  "editor.audioPanelTitle": "오디오 믹스",
+  "editor.audioSystem": "시스템",
+  "editor.audioMic": "마이크",
+  "editor.audioMultiNote": "내보낼 때 트랙 2와 3이 하나로 깔끔하게 합성됩니다.",
+  "editor.audioFadeIn": "페이드 인",
+  "editor.audioFadeOut": "페이드 아웃",
+  "editor.audioNormalize": "오디오 정규화 (dynaudnorm + limiter)",
+  "editor.autoSwitchedAccurateAudio": "오디오 믹스·페이드·정규화는 프레임 정확 모드가 필요해 자동 전환되었습니다."
 }

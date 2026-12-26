@@ -311,5 +311,16 @@
   "editor.spotlightStrong": "Puternic",
   "editor.focusZoomHint": "Intervalul selectat face zoom în cadrul original.",
   "editor.effectStartAria": "Început interval efect",
-  "editor.effectEndAria": "Sfârșit interval efect"
+  "editor.effectEndAria": "Sfârșit interval efect",
+  "settings.multiTrackTitle": "Audio multipistă (3 piste)",
+  "settings.multiTrackDesc": "Pista 1: Mix complet (Discord/Windows), Pista 2: Sistem, Pista 3: Microfon.",
+  "editor.audioPanelBtn": "Audio",
+  "editor.audioPanelTitle": "Mixaj audio",
+  "editor.audioSystem": "Sistem",
+  "editor.audioMic": "Microfon",
+  "editor.audioMultiNote": "Pistele 2 și 3 sunt combinate curat la export.",
+  "editor.audioFadeIn": "Fade In",
+  "editor.audioFadeOut": "Fade Out",
+  "editor.audioNormalize": "Normalizează audio (dynaudnorm + limiter)",
+  "editor.autoSwitchedAccurateAudio": "Mixajul, fade-ul sau normalizarea necesită modul Cadru exact; comutat automat."
 }

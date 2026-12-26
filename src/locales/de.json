@@ -311,5 +311,16 @@
   "editor.spotlightStrong": "Stark",
   "editor.focusZoomHint": "Der Auswahlbereich zoomt im Originalbild.",
   "editor.effectStartAria": "Effektbereich Start",
-  "editor.effectEndAria": "Effektbereich Ende"
+  "editor.effectEndAria": "Effektbereich Ende",
+  "settings.multiTrackTitle": "Mehrspur-Audio (3 Spuren)",
+  "settings.multiTrackDesc": "Spur 1: voller Mix (Discord/Windows), Spur 2: System, Spur 3: Mikrofon.",
+  "editor.audioPanelBtn": "Audio",
+  "editor.audioPanelTitle": "Audiomix",
+  "editor.audioSystem": "System",
+  "editor.audioMic": "Mikrofon",
+  "editor.audioMultiNote": "Spur 2 und 3 werden beim Export sauber gemischt.",
+  "editor.audioFadeIn": "Einblenden",
+  "editor.audioFadeOut": "Ausblenden",
+  "editor.audioNormalize": "Audio normalisieren (dynaudnorm + limiter)",
+  "editor.autoSwitchedAccurateAudio": "Audiomix, Fade oder Normalisierung erfordert den bildgenauen Modus; automatisch umgeschaltet."
 }

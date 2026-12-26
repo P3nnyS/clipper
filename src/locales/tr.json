@@ -311,5 +311,16 @@
   "editor.spotlightStrong": "Güçlü",
   "editor.focusZoomHint": "Seçili aralık orijinal kadraj içinde yakınlaşır.",
   "editor.effectStartAria": "Efekt aralığı başlangıcı",
-  "editor.effectEndAria": "Efekt aralığı bitişi"
+  "editor.effectEndAria": "Efekt aralığı bitişi",
+  "settings.multiTrackTitle": "Çok Kanallı Ses (3 İz)",
+  "settings.multiTrackDesc": "İkisi de açıkken İz 1: tam Miks (Discord/Windows uyumu), İz 2: Sistem, İz 3: Mikrofon olarak kaydeder.",
+  "editor.audioPanelBtn": "Ses",
+  "editor.audioPanelTitle": "Ses Miksi ve Düzeltme",
+  "editor.audioSystem": "Sistem",
+  "editor.audioMic": "Mikrofon",
+  "editor.audioMultiNote": "Dışa aktarımda İz 2 (Sistem) ve İz 3 (Mikrofon) tek temiz izde birleştirilir.",
+  "editor.audioFadeIn": "Giriş Sönümü",
+  "editor.audioFadeOut": "Çıkış Sönümü",
+  "editor.audioNormalize": "Sesi Normalize Et (dynaudnorm + limiter)",
+  "editor.autoSwitchedAccurateAudio": "Özel ses miksi, fade veya normalize için Kare Hassasiyetli mod gerekir; otomatik geçildi."
 }

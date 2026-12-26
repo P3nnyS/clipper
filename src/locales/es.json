@@ -311,5 +311,16 @@
   "editor.spotlightStrong": "Fuerte",
   "editor.focusZoomHint": "El rango seleccionado hace zoom dentro del encuadre original.",
   "editor.effectStartAria": "Inicio del rango de efecto",
-  "editor.effectEndAria": "Fin del rango de efecto"
+  "editor.effectEndAria": "Fin del rango de efecto",
+  "settings.multiTrackTitle": "Audio multipista (3 pistas)",
+  "settings.multiTrackDesc": "Graba Pista 1: Mezcla completa (Discord/Windows), Pista 2: Sistema, Pista 3: Micrófono.",
+  "editor.audioPanelBtn": "Audio",
+  "editor.audioPanelTitle": "Mezcla de audio",
+  "editor.audioSystem": "Sistema",
+  "editor.audioMic": "Micrófono",
+  "editor.audioMultiNote": "Las pistas 2 y 3 se mezclan al exportar.",
+  "editor.audioFadeIn": "Entrada",
+  "editor.audioFadeOut": "Salida",
+  "editor.audioNormalize": "Normalizar audio (dynaudnorm + limiter)",
+  "editor.autoSwitchedAccurateAudio": "La mezcla o el fundido requieren el modo de fotograma exacto; cambiado automáticamente."
 }

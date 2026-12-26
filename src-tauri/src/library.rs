@@ -7,7 +7,7 @@ use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
 
-use crate::clipper::{self, CropRegion, TimeRange, TrimMode};
+use crate::clipper::{self, AudioMixOptions, CropRegion, TimeRange, TrimMode};
 use crate::encoder::EncoderKind;
 use crate::ffmpeg::configure_background_command;
 use crate::settings::QualityProfile;
@@ -81,6 +81,12 @@ pub fn media_item_id(root_dir: &Path, media_path: &Path) -> String {
 pub struct EditorTimelineAssets {
     pub filmstrip_path: Option<String>,
     pub waveform_peaks: Vec<f32>,
+    pub audio_track_count: u32,
+    pub audio_track_titles: Vec<String>,
+    pub system_waveform_peaks: Vec<f32>,
+    pub mic_waveform_peaks: Vec<f32>,
+    pub system_audio_path: Option<String>,
+    pub mic_audio_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -90,6 +96,12 @@ struct WaveformCacheFile {
     modified_nanos: u128,
     has_strip: bool,
     waveform_peaks: Vec<f32>,
+    #[serde(default)]
+    audio_track_count: u32,
+    #[serde(default)]
+    audio_track_titles: Vec<String>,
+    #[serde(default)]
+    has_split_audio: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -126,16 +138,18 @@ pub struct ClipThumbnailReadyPayload {
     pub thumbnail_path: String,
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 struct MediaMetadata {
     duration_secs: f64,
     width: Option<u32>,
     height: Option<u32>,
     fps: Option<f32>,
     has_audio: bool,
+    audio_track_count: u32,
+    audio_track_titles: Vec<String>,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct CachedMediaEntry {
     size_bytes: u64,
     modified_nanos: u128,
@@ -164,7 +178,7 @@ fn probe_media_metadata_cached(
     if let Ok(cache) = metadata_cache().lock() {
         if let Some(entry) = cache.get(clip_path) {
             if entry.size_bytes == size_bytes && entry.modified_nanos == modified_nanos {
-                return entry.metadata;
+                return entry.metadata.clone();
             }
         }
     }
@@ -176,7 +190,7 @@ fn probe_media_metadata_cached(
             CachedMediaEntry {
                 size_bytes,
                 modified_nanos,
-                metadata,
+                metadata: metadata.clone(),
             },
         );
     }
@@ -257,16 +271,123 @@ pub fn waveform_cache_path_for(clips_dir: &Path, clip_path: &Path) -> PathBuf {
     base.join(THUMBS_DIR_NAME).join(format!("{stem}_wave.json"))
 }
 
+pub fn system_waveform_cache_path_for(clips_dir: &Path, clip_path: &Path) -> PathBuf {
+    let base = media_base_dir(clips_dir, clip_path);
+    let stem = clip_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("clip");
+    base.join(THUMBS_DIR_NAME)
+        .join(format!("{stem}_wave_sys.json"))
+}
+
+pub fn mic_waveform_cache_path_for(clips_dir: &Path, clip_path: &Path) -> PathBuf {
+    let base = media_base_dir(clips_dir, clip_path);
+    let stem = clip_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("clip");
+    base.join(THUMBS_DIR_NAME)
+        .join(format!("{stem}_wave_mic.json"))
+}
+
+pub fn system_audio_cache_path_for(clips_dir: &Path, clip_path: &Path) -> PathBuf {
+    let base = media_base_dir(clips_dir, clip_path);
+    let stem = clip_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("clip");
+    base.join(THUMBS_DIR_NAME).join(format!("{stem}_sys.m4a"))
+}
+
+pub fn mic_audio_cache_path_for(clips_dir: &Path, clip_path: &Path) -> PathBuf {
+    let base = media_base_dir(clips_dir, clip_path);
+    let stem = clip_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("clip");
+    base.join(THUMBS_DIR_NAME).join(format!("{stem}_mic.m4a"))
+}
+
 pub(crate) fn remove_cached_sidecars(clips_dir: &Path, clip_path: &Path) {
     for candidate in [
         thumbnail_path_for(clips_dir, clip_path),
         filmstrip_path_for(clips_dir, clip_path),
         waveform_cache_path_for(clips_dir, clip_path),
+        system_waveform_cache_path_for(clips_dir, clip_path),
+        mic_waveform_cache_path_for(clips_dir, clip_path),
+        system_audio_cache_path_for(clips_dir, clip_path),
+        mic_audio_cache_path_for(clips_dir, clip_path),
     ] {
         if candidate.is_file() {
             let _ = std::fs::remove_file(candidate);
         }
     }
+}
+
+fn extract_audio_track_preview_and_wave(
+    ffmpeg_path: &Path,
+    canonical: &Path,
+    track_idx: usize,
+    out_m4a: &Path,
+    out_wave_json: &Path,
+) -> (Vec<f32>, bool) {
+    let part_m4a = out_m4a.with_extension("part.m4a");
+    let map_spec = format!("0:a:{track_idx}");
+    let mut cmd = Command::new(ffmpeg_path);
+    cmd.args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+        .arg(canonical)
+        .args([
+            "-map",
+            &map_spec,
+            "-vn",
+            "-c:a",
+            "copy",
+            "-movflags",
+            "+faststart",
+        ])
+        .arg(&part_m4a)
+        .args([
+            "-map",
+            &map_spec,
+            "-vn",
+            "-ac",
+            "1",
+            "-ar",
+            "8000",
+            "-f",
+            "s16le",
+            "pipe:1",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    configure_background_command(&mut cmd);
+
+    let Ok(output) = cmd.output() else {
+        let _ = std::fs::remove_file(&part_m4a);
+        return (Vec::new(), false);
+    };
+    if !output.status.success() {
+        let _ = std::fs::remove_file(&part_m4a);
+        return (Vec::new(), false);
+    }
+
+    let ok_m4a = part_m4a.is_file()
+        && std::fs::metadata(&part_m4a).map(|m| m.len() > 0).unwrap_or(false)
+        && std::fs::rename(&part_m4a, out_m4a).is_ok();
+    if !ok_m4a {
+        let _ = std::fs::remove_file(&part_m4a);
+    }
+
+    let peaks = normalize_waveform_peaks(&output.stdout, WAVEFORM_POINTS);
+    if let Ok(json) = serde_json::to_string(&peaks) {
+        let tmp = out_wave_json.with_extension("json.tmp");
+        if std::fs::write(&tmp, json).is_ok() {
+            let _ = std::fs::rename(&tmp, out_wave_json);
+        }
+    }
+    (peaks, ok_m4a)
 }
 
 /// Downsamples raw 16-bit little-endian mono PCM bytes into `buckets` normalized peaks (`0.0..=1.0`).
@@ -323,20 +444,55 @@ pub fn get_or_build_editor_timeline_assets(
     let thumbs_dir = ensure_thumbs_dir(&base_dir)?;
     let strip_path = strip_verbatim_prefix(&filmstrip_path_for(clips_dir, &canonical));
     let wave_cache_path = waveform_cache_path_for(clips_dir, &canonical);
+    let sys_wave_path = system_waveform_cache_path_for(clips_dir, &canonical);
+    let mic_wave_path = mic_waveform_cache_path_for(clips_dir, &canonical);
+    let sys_audio_path = strip_verbatim_prefix(&system_audio_cache_path_for(clips_dir, &canonical));
+    let mic_audio_path = strip_verbatim_prefix(&mic_audio_cache_path_for(clips_dir, &canonical));
 
     if let Ok(raw) = std::fs::read_to_string(&wave_cache_path) {
         if let Ok(cached) = serde_json::from_str::<WaveformCacheFile>(&raw) {
             let strip_ok = !cached.has_strip || strip_path.is_file();
+            let split_ok = !cached.has_split_audio
+                || (sys_wave_path.is_file()
+                    && mic_wave_path.is_file()
+                    && sys_audio_path.is_file()
+                    && mic_audio_path.is_file());
+            let track_meta_ok = cached.audio_track_count > 0 || cached.waveform_peaks.iter().all(|&v| v == 0.0);
             if cached.size_bytes == size_bytes
                 && cached.modified_nanos == modified_nanos
                 && cached.waveform_peaks.len() == WAVEFORM_POINTS
                 && strip_ok
+                && split_ok
+                && track_meta_ok
             {
+                let (sys_peaks, mic_peaks) = if cached.has_split_audio {
+                    let s = std::fs::read_to_string(&sys_wave_path)
+                        .ok()
+                        .and_then(|j| serde_json::from_str::<Vec<f32>>(&j).ok())
+                        .unwrap_or_default();
+                    let m = std::fs::read_to_string(&mic_wave_path)
+                        .ok()
+                        .and_then(|j| serde_json::from_str::<Vec<f32>>(&j).ok())
+                        .unwrap_or_default();
+                    (s, m)
+                } else {
+                    (Vec::new(), Vec::new())
+                };
                 return Ok(EditorTimelineAssets {
                     filmstrip_path: cached
                         .has_strip
                         .then(|| strip_path.to_string_lossy().into_owned()),
                     waveform_peaks: cached.waveform_peaks,
+                    audio_track_count: cached.audio_track_count,
+                    audio_track_titles: cached.audio_track_titles,
+                    system_waveform_peaks: sys_peaks,
+                    mic_waveform_peaks: mic_peaks,
+                    system_audio_path: cached
+                        .has_split_audio
+                        .then(|| sys_audio_path.to_string_lossy().into_owned()),
+                    mic_audio_path: cached
+                        .has_split_audio
+                        .then(|| mic_audio_path.to_string_lossy().into_owned()),
                 });
             }
         }
@@ -425,11 +581,33 @@ pub fn get_or_build_editor_timeline_assets(
     };
 
     let waveform_peaks = normalize_waveform_peaks(&output.stdout, WAVEFORM_POINTS);
+    let (sys_peaks, mic_peaks, has_split_audio) = if media.audio_track_count >= 3 {
+        let (sp, s_ok) = extract_audio_track_preview_and_wave(
+            ffmpeg_path,
+            &canonical,
+            1,
+            &sys_audio_path,
+            &sys_wave_path,
+        );
+        let (mp, m_ok) = extract_audio_track_preview_and_wave(
+            ffmpeg_path,
+            &canonical,
+            2,
+            &mic_audio_path,
+            &mic_wave_path,
+        );
+        (sp, mp, s_ok && m_ok)
+    } else {
+        (Vec::new(), Vec::new(), false)
+    };
     let cache_entry = WaveformCacheFile {
         size_bytes,
         modified_nanos,
         has_strip,
         waveform_peaks: waveform_peaks.clone(),
+        audio_track_count: media.audio_track_count,
+        audio_track_titles: media.audio_track_titles.clone(),
+        has_split_audio,
     };
     if let Ok(json) = serde_json::to_string(&cache_entry) {
         let tmp_wave = wave_cache_path.with_extension("json.tmp");
@@ -441,6 +619,12 @@ pub fn get_or_build_editor_timeline_assets(
     Ok(EditorTimelineAssets {
         filmstrip_path: has_strip.then(|| strip_path.to_string_lossy().into_owned()),
         waveform_peaks,
+        audio_track_count: media.audio_track_count,
+        audio_track_titles: media.audio_track_titles,
+        system_waveform_peaks: sys_peaks,
+        mic_waveform_peaks: mic_peaks,
+        system_audio_path: has_split_audio.then(|| sys_audio_path.to_string_lossy().into_owned()),
+        mic_audio_path: has_split_audio.then(|| mic_audio_path.to_string_lossy().into_owned()),
     })
 }
 
@@ -584,14 +768,55 @@ fn probe_media_metadata(ffmpeg_path: &Path, clip_path: &Path) -> MediaMetadata {
     let stderr = String::from_utf8_lossy(&output.stderr);
     let duration_secs = parse_duration_secs(&stderr).unwrap_or(0.0);
     let (width, height, fps) = parse_video_stream_info(&stderr);
-    let has_audio = stderr.lines().any(|line| line.contains("Stream #") && line.contains("Audio:"));
+    let (audio_track_count, audio_track_titles) = parse_audio_streams_info(&stderr);
+    let has_audio = audio_track_count > 0;
     MediaMetadata {
         duration_secs,
         width,
         height,
         fps,
         has_audio,
+        audio_track_count,
+        audio_track_titles,
     }
+}
+
+pub(crate) fn parse_audio_streams_info(stderr: &str) -> (u32, Vec<String>) {
+    let mut count = 0u32;
+    let mut titles: Vec<String> = Vec::new();
+    let mut in_audio_stream = false;
+
+    for line in stderr.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("Stream #") {
+            if trimmed.contains("Audio:") {
+                count = count.saturating_add(1);
+                titles.push(format!("Track {count}"));
+                in_audio_stream = true;
+            } else {
+                in_audio_stream = false;
+            }
+            continue;
+        }
+        if in_audio_stream {
+            if let Some(rest) = trimmed.strip_prefix("title") {
+                if let Some(val) = rest.trim_start().strip_prefix(':') {
+                    let clean = val.trim();
+                    if !clean.is_empty() {
+                        if let Some(last) = titles.last_mut() {
+                            *last = clean.to_string();
+                        }
+                    }
+                }
+            } else if trimmed.starts_with("Duration:")
+                || trimmed.starts_with("Input #")
+                || trimmed.starts_with("At least one output")
+            {
+                in_audio_stream = false;
+            }
+        }
+    }
+    (count, titles)
 }
 
 pub fn ensure_thumbnail(
@@ -1030,6 +1255,7 @@ pub fn trim_clip_with_mode(
     segments: Option<Vec<TimeRange>>,
     mute_audio: bool,
     crop_region: Option<CropRegion>,
+    audio_mix: Option<AudioMixOptions>,
 ) -> Result<ClipItem, String> {
     let valid_segments: Option<Vec<TimeRange>> = segments.map(|list| {
         list.into_iter()
@@ -1057,11 +1283,6 @@ pub fn trim_clip_with_mode(
     let is_multi_segment = valid_segments
         .as_ref()
         .is_some_and(|segs| segs.len() > 1);
-    let effective_mode = if is_multi_segment || crop_region.is_some() {
-        TrimMode::FrameAccurate
-    } else {
-        trim_mode
-    };
     let (single_start, single_end) = match valid_segments.as_deref() {
         Some([only]) => (only.start_secs, only.end_secs),
         _ => (start_secs, end_secs),
@@ -1087,21 +1308,28 @@ pub fn trim_clip_with_mode(
             .unwrap_or("clip")
     ));
 
-    let (resolution, has_audio) = if matches!(effective_mode, TrimMode::FrameAccurate) {
-        std::fs::metadata(&canonical_source)
-            .ok()
-            .map(|meta| {
-                let info = probe_media_metadata_cached(
-                    ffmpeg_path,
-                    &canonical_source,
-                    meta.len(),
-                    file_modified_nanos(&meta),
-                );
-                (info.width.zip(info.height), info.has_audio)
-            })
-            .unwrap_or((None, true))
+    let (resolution, has_audio, audio_track_count) = std::fs::metadata(&canonical_source)
+        .ok()
+        .map(|meta| {
+            let info = probe_media_metadata_cached(
+                ffmpeg_path,
+                &canonical_source,
+                meta.len(),
+                file_modified_nanos(&meta),
+            );
+            (info.width.zip(info.height), info.has_audio, info.audio_track_count)
+        })
+        .unwrap_or((None, true, 1));
+
+    let is_multi_track = audio_track_count >= 3;
+    let use_custom_audio = audio_mix
+        .is_some_and(|opts| clipper::has_custom_audio_mix(opts, is_multi_track));
+    let effective_mute =
+        clipper::is_audio_effectively_muted(mute_audio, audio_mix, is_multi_track) || !has_audio;
+    let effective_mode = if is_multi_segment || crop_region.is_some() || use_custom_audio {
+        TrimMode::FrameAccurate
     } else {
-        (None, true)
+        trim_mode
     };
 
     if let (Some(region), Some((sw, sh))) = (crop_region, resolution) {
@@ -1135,27 +1363,29 @@ pub fn trim_clip_with_mode(
         for (hwaccel, filter_accel) in attempts {
             let args = if let Some(ref segs) = valid_segments {
                 if segs.len() > 1 {
-                    clipper::build_multi_segment_trim_ffmpeg_args_with_hwaccel(
+                    clipper::build_multi_segment_trim_ffmpeg_args_full(
                         &canonical_source,
                         &tmp_output,
                         segs,
                         has_audio,
-                        mute_audio,
+                        effective_mute,
                         candidate,
                         fps,
                         profile,
                         resolution,
                         crop_region,
                         hwaccel,
+                        audio_track_count,
+                        audio_mix,
                     )
                 } else {
-                    clipper::build_trim_ffmpeg_args_with_accel(
+                    clipper::build_trim_ffmpeg_args_full(
                         &canonical_source,
                         &tmp_output,
                         single_start,
                         single_end,
                         effective_mode,
-                        mute_audio || !has_audio,
+                        effective_mute,
                         candidate,
                         fps,
                         profile,
@@ -1163,16 +1393,18 @@ pub fn trim_clip_with_mode(
                         crop_region,
                         hwaccel,
                         filter_accel,
+                        audio_track_count,
+                        audio_mix,
                     )
                 }
             } else {
-                clipper::build_trim_ffmpeg_args_with_accel(
+                clipper::build_trim_ffmpeg_args_full(
                     &canonical_source,
                     &tmp_output,
                     single_start,
                     single_end,
                     effective_mode,
-                    mute_audio || !has_audio,
+                    effective_mute,
                     candidate,
                     fps,
                     profile,
@@ -1180,6 +1412,8 @@ pub fn trim_clip_with_mode(
                     crop_region,
                     hwaccel,
                     filter_accel,
+                    audio_track_count,
+                    audio_mix,
                 )
             };
 
@@ -1268,6 +1502,7 @@ pub fn trim_clip(
         QualityProfile::High,
         None,
         false,
+        None,
         None,
     )
 }
@@ -1513,6 +1748,7 @@ mod tests {
             Some(keep.clone()),
             false,
             None,
+            None,
         )
         .unwrap();
         assert!(out_audio.duration_secs >= 1.7 && out_audio.duration_secs <= 2.4);
@@ -1533,6 +1769,7 @@ mod tests {
             Some(keep.clone()),
             false,
             None,
+            None,
         )
         .unwrap();
         assert!(out_silent.duration_secs >= 1.7 && out_silent.duration_secs <= 2.4);
@@ -1552,6 +1789,7 @@ mod tests {
             QualityProfile::Balanced,
             Some(keep),
             true,
+            None,
             None,
         )
         .unwrap();
@@ -1580,6 +1818,7 @@ mod tests {
                 effect: crate::clipper::CropEffect::Crop,
                 ..Default::default()
             }),
+            None,
         )
         .unwrap();
         assert_eq!(cropped.width, Some(160));
@@ -1609,6 +1848,7 @@ mod tests {
                 effect: crate::clipper::CropEffect::Spotlight,
                 ..Default::default()
             }),
+            None,
         )
         .unwrap();
         assert_eq!(focused.width, Some(320));
@@ -1640,6 +1880,7 @@ mod tests {
                 range_start_secs: Some(0.5),
                 range_end_secs: Some(2.0),
             }),
+            None,
         )
         .unwrap();
         assert_eq!(scoped_spot.width, Some(320));
@@ -1672,6 +1913,7 @@ mod tests {
                 range_end_secs: Some(2.0),
                 ..Default::default()
             }),
+            None,
         )
         .unwrap();
         assert_eq!(focus_zoom.width, Some(320));
@@ -1715,6 +1957,7 @@ mod tests {
                 strength: crate::clipper::SpotlightStrength::Balanced,
                 ..Default::default()
             }),
+            None,
         )
         .unwrap();
 

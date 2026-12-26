@@ -311,5 +311,16 @@
   "editor.spotlightStrong": "Силно",
   "editor.focusZoomHint": "Избраният диапазон се увеличава в оригиналния кадър.",
   "editor.effectStartAria": "Начало на диапазона на ефекта",
-  "editor.effectEndAria": "Край на диапазона на ефекта"
+  "editor.effectEndAria": "Край на диапазона на ефекта",
+  "settings.multiTrackTitle": "Многоканално аудио (3 пътечки)",
+  "settings.multiTrackDesc": "Пътечка 1: пълен микс (Discord/Windows), 2: Система, 3: Микрофон.",
+  "editor.audioPanelBtn": "Аудио",
+  "editor.audioPanelTitle": "Аудио микс",
+  "editor.audioSystem": "Система",
+  "editor.audioMic": "Микрофон",
+  "editor.audioMultiNote": "Пътечки 2 и 3 се смесват чисто при експорт.",
+  "editor.audioFadeIn": "Засилване",
+  "editor.audioFadeOut": "Затихване",
+  "editor.audioNormalize": "Нормализиране (dynaudnorm + limiter)",
+  "editor.autoSwitchedAccurateAudio": "Миксът, затихването или нормализирането изисква режим точен кадър; превключено автоматично."
 }

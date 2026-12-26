@@ -311,5 +311,16 @@
   "editor.spotlightStrong": "Сильный",
   "editor.focusZoomHint": "Выбранный диапазон приближается внутри исходного кадра.",
   "editor.effectStartAria": "Начало диапазона эффекта",
-  "editor.effectEndAria": "Конец диапазона эффекта"
+  "editor.effectEndAria": "Конец диапазона эффекта",
+  "settings.multiTrackTitle": "Многодорожечный звук (3 дорожки)",
+  "settings.multiTrackDesc": "Дорожка 1: общий микс (Discord/Windows), 2: Система, 3: Микрофон.",
+  "editor.audioPanelBtn": "Звук",
+  "editor.audioPanelTitle": "Микс звука",
+  "editor.audioSystem": "Система",
+  "editor.audioMic": "Микрофон",
+  "editor.audioMultiNote": "Дорожки 2 и 3 объединяются при экспорте.",
+  "editor.audioFadeIn": "Плавный вход",
+  "editor.audioFadeOut": "Плавный выход",
+  "editor.audioNormalize": "Нормализация (dynaudnorm + limiter)",
+  "editor.autoSwitchedAccurateAudio": "Для микса, затухания или нормализации нужен покадровый режим; включён автоматически."
 }

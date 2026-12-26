@@ -66,6 +66,7 @@ export function useVideoPlayback(
   videoRef: React.RefObject<HTMLVideoElement | null>,
   duration: number,
   constraintRef?: React.RefObject<PlaybackRangeConstraint | null>,
+  syncedAudioRefs?: React.RefObject<Array<HTMLAudioElement | null>>,
 ) {
   const [currentTime, setCurrentTime] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -103,11 +104,19 @@ export function useVideoPlayback(
       isSeekingRef.current = true;
       try {
         el.currentTime = clamped;
+        const audios = syncedAudioRefs?.current;
+        if (audios) {
+          for (const a of audios) {
+            if (a && Number.isFinite(a.duration) && Math.abs(a.currentTime - clamped) > 0.02) {
+              a.currentTime = Math.min(clamped, a.duration);
+            }
+          }
+        }
       } catch {
         isSeekingRef.current = false;
       }
     },
-    [duration, videoRef],
+    [duration, syncedAudioRefs, videoRef],
   );
 
   // Wire `seeking` and `seeked` listeners once per element change.
@@ -190,6 +199,14 @@ export function useVideoPlayback(
 
       if (!isSeekingRef.current) {
         setCurrentTime(now);
+        const audios = syncedAudioRefs?.current;
+        if (audios && !el.paused && !el.seeking) {
+          for (const a of audios) {
+            if (a && Number.isFinite(a.duration) && Math.abs(a.currentTime - now) > 0.08) {
+              a.currentTime = Math.min(now, a.duration);
+            }
+          }
+        }
       }
       schedule();
     };
@@ -214,7 +231,7 @@ export function useVideoPlayback(
         window.cancelAnimationFrame(rafId);
       }
     };
-  }, [constraintRef, isPlaying, videoRef]);
+  }, [constraintRef, isPlaying, syncedAudioRefs, videoRef]);
 
   return {
     currentTime,

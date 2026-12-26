@@ -17,6 +17,7 @@ import {
   Repeat,
   RotateCcw,
   Scissors,
+  SlidersHorizontal,
   Trash2,
   Undo2,
   Volume2,
@@ -38,6 +39,7 @@ import {
 } from "../lib/ipc";
 import { cn, formatBytes, formatDuration, formatTimePrecise } from "../lib/utils";
 import type {
+  AudioMixOptions,
   ClipItem,
   CropEffect,
   CropRegion,
@@ -75,6 +77,17 @@ interface EditorSegment {
 const MIN_TRIM_GAP_SECS = 0.3;
 const MIN_SPLIT_PIECE_SECS = 0.25;
 const SPEED_OPTIONS = [0.25, 0.5, 1, 1.5, 2] as const;
+const FADE_OPTIONS = [0, 0.5, 1, 2, 3] as const;
+const DEFAULT_AUDIO_MIX: AudioMixOptions = {
+  systemVolumePct: 100,
+  micVolumePct: 100,
+  muteSystem: false,
+  muteMic: false,
+  volumePct: 100,
+  fadeInSecs: 0,
+  fadeOutSecs: 0,
+  normalizeAudio: false,
+};
 const DEFAULT_CROP_REGION: CropRegion = {
   x: 0.15,
   y: 0.15,
@@ -120,6 +133,10 @@ export function EditorPage({
   const { t } = useI18n();
   const playerContainerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const sysAudioRef = useRef<HTMLAudioElement | null>(null);
+  const micAudioRef = useRef<HTMLAudioElement | null>(null);
+  const syncedAudioRefs = useRef<Array<HTMLAudioElement | null>>([]);
+  const audioPanelRef = useRef<HTMLDivElement | null>(null);
   const timelineRef = useRef<HTMLDivElement | null>(null);
   const stripScrollRef = useRef<HTMLDivElement | null>(null);
   const shortcutsRef = useRef<HTMLDivElement | null>(null);
@@ -136,6 +153,8 @@ export function EditorPage({
   const [loopRange, setLoopRange] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [audioPanelOpen, setAudioPanelOpen] = useState(false);
+  const [audioMix, setAudioMix] = useState<AudioMixOptions>(DEFAULT_AUDIO_MIX);
   const [trimStart, setTrimStart] = useState(0);
   const [trimEnd, setTrimEnd] = useState(0);
   const [effectStart, setEffectStart] = useState(0);
@@ -216,10 +235,31 @@ export function EditorPage({
     return { keptRanges: kept, skippedRanges: skipped, netKeptDuration: total };
   }, [duration, segments, trimEnd, trimStart]);
 
-  const isMultiSegmentCut = keptRanges.length > 1;
-  const requiresFrameAccurate = isMultiSegmentCut || cropEnabled;
+  const isMultiTrack = Boolean(
+    timelineAssets &&
+      timelineAssets.audioTrackCount >= 3 &&
+      timelineAssets.systemAudioPath &&
+      timelineAssets.micAudioPath,
+  );
+  const hasCustomAudioMix = useMemo(() => {
+    if (audioMix.fadeInSecs > 0.01 || audioMix.fadeOutSecs > 0.01 || audioMix.normalizeAudio) {
+      return true;
+    }
+    if (isMultiTrack) {
+      return (
+        audioMix.systemVolumePct !== 100 ||
+        audioMix.micVolumePct !== 100 ||
+        audioMix.muteSystem ||
+        audioMix.muteMic
+      );
+    }
+    return audioMix.volumePct !== 100;
+  }, [audioMix, isMultiTrack]);
 
-  // Auto-switch to Frame-Accurate when cutting out middle segments or enabling Crop/Spotlight.
+  const isMultiSegmentCut = keptRanges.length > 1;
+  const requiresFrameAccurate = isMultiSegmentCut || cropEnabled || hasCustomAudioMix;
+
+  // Auto-switch to Frame-Accurate when cutting out middle segments, enabling Crop/Spotlight, or customizing audio mix.
   useEffect(() => {
     if (requiresFrameAccurate && trimMode === "lossless_copy") {
       setTrimMode("frame_accurate");
@@ -228,6 +268,10 @@ export function EditorPage({
       setAutoModeWarning(false);
     }
   }, [requiresFrameAccurate, trimMode]);
+
+  useEffect(() => {
+    syncedAudioRefs.current = isMultiTrack ? [sysAudioRef.current, micAudioRef.current] : [];
+  });
 
   const constraintRef = useRef<PlaybackRangeConstraint | null>(null);
   constraintRef.current = {
@@ -247,7 +291,7 @@ export function EditorPage({
     seekTo,
     bindSeekListeners,
     resetSeekState,
-  } = useVideoPlayback(videoRef, duration, constraintRef);
+  } = useVideoPlayback(videoRef, duration, constraintRef, syncedAudioRefs);
 
   const activeVideoPath = clip?.path ?? "";
   const activeVideoKey = `${activeVideoPath}:${cacheBust}:${reloadNonce}`;
@@ -267,6 +311,8 @@ export function EditorPage({
     setCropEnabled(false);
     setCropRegion(DEFAULT_CROP_REGION);
     setCropAspect(null);
+    setAudioMix(DEFAULT_AUDIO_MIX);
+    setAudioPanelOpen(false);
     setVideoNaturalSize({ w: clip?.width ?? 0, h: clip?.height ?? 0 });
     setIsPlaying(false);
     setPreviewingRange(false);
@@ -323,7 +369,16 @@ export function EditorPage({
       })
       .catch(() => {
         if (!cancelled) {
-          setTimelineAssets({ filmstripPath: null, waveformPeaks: [] });
+          setTimelineAssets({
+            filmstripPath: null,
+            waveformPeaks: [],
+            audioTrackCount: 0,
+            audioTrackTitles: [],
+            systemWaveformPeaks: [],
+            micWaveformPeaks: [],
+            systemAudioPath: null,
+            micAudioPath: null,
+          });
         }
       })
       .finally(() => {
@@ -337,19 +392,34 @@ export function EditorPage({
     };
   }, [clip?.path, cacheBust]);
 
-  // Sync volume, mute, and playback rate to the <video> element
+  // Sync volume, mute, and playback rate to <video> (and dual <audio> tracks on multi-track clips).
   useEffect(() => {
     const el = videoRef.current;
     if (!el) return;
-    el.volume = volume;
-    el.muted = muted || volume === 0;
-  }, [volume, muted, clip?.path]);
+    if (isMultiTrack) {
+      el.muted = true;
+      const sysEl = sysAudioRef.current;
+      const micEl = micAudioRef.current;
+      if (sysEl) {
+        sysEl.muted = muted || volume === 0 || audioMix.muteSystem || audioMix.systemVolumePct === 0 || muteExportAudio;
+        sysEl.volume = Math.max(0, Math.min(1, volume * (audioMix.systemVolumePct / 100)));
+      }
+      if (micEl) {
+        micEl.muted = muted || volume === 0 || audioMix.muteMic || audioMix.micVolumePct === 0 || muteExportAudio;
+        micEl.volume = Math.max(0, Math.min(1, volume * (audioMix.micVolumePct / 100)));
+      }
+    } else {
+      el.volume = Math.max(0, Math.min(1, volume * (audioMix.volumePct / 100)));
+      el.muted = muted || volume === 0 || audioMix.volumePct === 0 || muteExportAudio;
+    }
+  }, [volume, muted, audioMix, isMultiTrack, muteExportAudio, clip?.path]);
 
   useEffect(() => {
     const el = videoRef.current;
-    if (!el) return;
-    el.playbackRate = playbackRate;
-  }, [playbackRate, clip?.path]);
+    if (el) el.playbackRate = playbackRate;
+    if (sysAudioRef.current) sysAudioRef.current.playbackRate = playbackRate;
+    if (micAudioRef.current) micAudioRef.current.playbackRate = playbackRate;
+  }, [playbackRate, clip?.path, isMultiTrack]);
 
   // Track fullscreen transitions (e.g. pressing Esc)
   useEffect(() => {
@@ -360,17 +430,22 @@ export function EditorPage({
     return () => document.removeEventListener("fullscreenchange", onFullscreenChange);
   }, []);
 
-  // Close shortcuts popover on outside click / Esc
+  // Close shortcuts / audio popovers on outside click / Esc
   useEffect(() => {
-    if (!shortcutsOpen) return;
+    if (!shortcutsOpen && !audioPanelOpen) return;
     const onOutside = (event: MouseEvent) => {
-      if (shortcutsRef.current && !shortcutsRef.current.contains(event.target as Node)) {
+      const target = event.target as Node;
+      if (shortcutsOpen && shortcutsRef.current && !shortcutsRef.current.contains(target)) {
         setShortcutsOpen(false);
+      }
+      if (audioPanelOpen && audioPanelRef.current && !audioPanelRef.current.contains(target)) {
+        setAudioPanelOpen(false);
       }
     };
     const onEsc = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setShortcutsOpen(false);
+        setAudioPanelOpen(false);
       }
     };
     document.addEventListener("mousedown", onOutside);
@@ -379,7 +454,7 @@ export function EditorPage({
       document.removeEventListener("mousedown", onOutside);
       window.removeEventListener("keydown", onEsc);
     };
-  }, [shortcutsOpen]);
+  }, [shortcutsOpen, audioPanelOpen]);
 
   // Track horizontal overflow state on the OTHER CLIPS strip
   const updateStripScrollState = useCallback(() => {
@@ -736,6 +811,7 @@ export function EditorPage({
         segments: segments.length > 1 || skippedRanges.length > 0 ? keptRanges : undefined,
         muteAudio: muteExportAudio,
         cropRegion: exportCrop,
+        audioMix: hasCustomAudioMix ? audioMix : undefined,
       });
       setCacheBust(Date.now());
       onClipUpdated(result);
@@ -757,6 +833,13 @@ export function EditorPage({
   const hasAudioWaveform = useMemo(
     () => (timelineAssets?.waveformPeaks ?? []).some((p) => p > 0.005),
     [timelineAssets?.waveformPeaks],
+  );
+  const hasSplitWaveforms = useMemo(
+    () =>
+      isMultiTrack &&
+      ((timelineAssets?.systemWaveformPeaks ?? []).length > 0 ||
+        (timelineAssets?.micWaveformPeaks ?? []).length > 0),
+    [isMultiTrack, timelineAssets?.micWaveformPeaks, timelineAssets?.systemWaveformPeaks],
   );
 
   const selectedSegment = useMemo(
@@ -841,6 +924,19 @@ export function EditorPage({
       : toAssetUrl(timelineAssets.filmstripPath)
     : "";
 
+  const sysAudioUrl =
+    isMultiTrack && timelineAssets?.systemAudioPath
+      ? cacheBust > 0
+        ? `${toAssetUrl(timelineAssets.systemAudioPath)}?v=${cacheBust}`
+        : toAssetUrl(timelineAssets.systemAudioPath)
+      : "";
+  const micAudioUrl =
+    isMultiTrack && timelineAssets?.micAudioPath
+      ? cacheBust > 0
+        ? `${toAssetUrl(timelineAssets.micAudioPath)}?v=${cacheBust}`
+        : toAssetUrl(timelineAssets.micAudioPath)
+      : "";
+
   const startPct = duration > 0 ? (trimStart / duration) * 100 : 0;
   const endPct = duration > 0 ? (trimEnd / duration) * 100 : 100;
   const playheadPct = duration > 0 ? (currentTime / duration) * 100 : 0;
@@ -908,8 +1004,10 @@ export function EditorPage({
               onDoubleClick={() => void handleToggleFullscreen()}
               onLoadedMetadata={(e) => {
                 const dur = e.currentTarget.duration;
-                e.currentTarget.volume = volume;
-                e.currentTarget.muted = muted || volume === 0;
+                e.currentTarget.volume = isMultiTrack
+                  ? 0
+                  : Math.max(0, Math.min(1, volume * (audioMix.volumePct / 100)));
+                e.currentTarget.muted = isMultiTrack || muted || volume === 0 || muteExportAudio;
                 e.currentTarget.playbackRate = playbackRate;
                 if (Number.isFinite(dur) && dur > 0) {
                   setDuration(dur);
@@ -939,19 +1037,45 @@ export function EditorPage({
                 setVideoReady(false);
                 setVideoError(t("editor.videoError"));
               }}
-              onPlay={() => setIsPlaying(true)}
-              onPause={() => setIsPlaying(false)}
+              onPlay={(e) => {
+                setIsPlaying(true);
+                const tNow = e.currentTarget.currentTime;
+                for (const a of [sysAudioRef.current, micAudioRef.current]) {
+                  if (a && sysAudioUrl && micAudioUrl) {
+                    if (Math.abs(a.currentTime - tNow) > 0.08) a.currentTime = tNow;
+                    a.playbackRate = playbackRate;
+                    void a.play().catch(() => {});
+                  }
+                }
+              }}
+              onPause={() => {
+                setIsPlaying(false);
+                sysAudioRef.current?.pause();
+                micAudioRef.current?.pause();
+              }}
               onEnded={() => {
                 if (loopRange && videoRef.current) {
                   videoRef.current.currentTime = trimStart;
+                  for (const a of [sysAudioRef.current, micAudioRef.current]) {
+                    if (a) a.currentTime = trimStart;
+                  }
                   void videoRef.current.play();
                 } else {
                   setIsPlaying(false);
                   setPreviewingRange(false);
+                  sysAudioRef.current?.pause();
+                  micAudioRef.current?.pause();
                 }
               }}
               className="h-full w-full cursor-pointer object-contain"
             />
+          )}
+
+          {isMultiTrack && !releaseVideoForOverwrite && sysAudioUrl && micAudioUrl && (
+            <>
+              <audio key={`sys:${activeVideoKey}`} ref={sysAudioRef} src={sysAudioUrl} preload="auto" />
+              <audio key={`mic:${activeVideoKey}`} ref={micAudioRef} src={micAudioUrl} preload="auto" />
+            </>
           )}
 
           {!releaseVideoForOverwrite && !videoReady && !videoError && (
@@ -1169,6 +1293,221 @@ export function EditorPage({
                 <span className="hidden xl:inline">{t("editor.cropFocus")}</span>
               </button>
 
+              {/* Compact Audio Mixer / Fade / Normalize Popover */}
+              <div ref={audioPanelRef} className="relative">
+                <button
+                  type="button"
+                  aria-expanded={audioPanelOpen}
+                  onClick={() => setAudioPanelOpen((o) => !o)}
+                  title={t("editor.audioPanelTitle")}
+                  className={cn(
+                    "inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition-colors",
+                    audioPanelOpen || hasCustomAudioMix
+                      ? "border-accent/60 bg-accent-soft text-accent-bright"
+                      : "border-line-strong bg-elevated text-ink hover:bg-interactive",
+                  )}
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  <span className="hidden xl:inline">{t("editor.audioPanelBtn")}</span>
+                </button>
+                {audioPanelOpen && (
+                  <div className="absolute bottom-10 end-0 z-40 w-72 space-y-3 rounded-xl border border-line-strong bg-[#151921] p-3.5 text-start shadow-2xl">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-ink">
+                        {t("editor.audioPanelTitle")}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setAudioMix(DEFAULT_AUDIO_MIX)}
+                        className="text-[10px] font-medium text-ink-muted hover:text-accent-bright"
+                      >
+                        {t("common.reset")}
+                      </button>
+                    </div>
+
+                    {isMultiTrack ? (
+                      <div className="space-y-2.5">
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="font-medium text-amber-300">
+                              {t("editor.audioSystem")}
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-mono tabular-nums text-ink-muted">
+                                {audioMix.muteSystem ? "0%" : `${audioMix.systemVolumePct}%`}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setAudioMix((prev) => ({
+                                    ...prev,
+                                    muteSystem: !prev.muteSystem,
+                                  }))
+                                }
+                                className={cn(
+                                  "rounded border px-1.5 py-0.5 text-[10px]",
+                                  audioMix.muteSystem
+                                    ? "border-[#ff4557]/50 bg-rec-soft text-[#ff9aa4]"
+                                    : "border-line bg-canvas text-ink-muted hover:text-ink",
+                                )}
+                              >
+                                {t("editor.mute")}
+                              </button>
+                            </div>
+                          </div>
+                          <input
+                            type="range"
+                            min={0}
+                            max={200}
+                            step={5}
+                            value={audioMix.systemVolumePct}
+                            disabled={audioMix.muteSystem}
+                            onChange={(e) =>
+                              setAudioMix((prev) => ({
+                                ...prev,
+                                systemVolumePct: Number(e.target.value),
+                              }))
+                            }
+                            className="h-1.5 w-full accent-amber-500 disabled:opacity-40"
+                          />
+                        </div>
+
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="font-medium text-sky-300">
+                              {t("editor.audioMic")}
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-mono tabular-nums text-ink-muted">
+                                {audioMix.muteMic ? "0%" : `${audioMix.micVolumePct}%`}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setAudioMix((prev) => ({
+                                    ...prev,
+                                    muteMic: !prev.muteMic,
+                                  }))
+                                }
+                                className={cn(
+                                  "rounded border px-1.5 py-0.5 text-[10px]",
+                                  audioMix.muteMic
+                                    ? "border-[#ff4557]/50 bg-rec-soft text-[#ff9aa4]"
+                                    : "border-line bg-canvas text-ink-muted hover:text-ink",
+                                )}
+                              >
+                                {t("editor.mute")}
+                              </button>
+                            </div>
+                          </div>
+                          <input
+                            type="range"
+                            min={0}
+                            max={200}
+                            step={5}
+                            value={audioMix.micVolumePct}
+                            disabled={audioMix.muteMic}
+                            onChange={(e) =>
+                              setAudioMix((prev) => ({
+                                ...prev,
+                                micVolumePct: Number(e.target.value),
+                              }))
+                            }
+                            className="h-1.5 w-full accent-sky-400 disabled:opacity-40"
+                          />
+                        </div>
+                        <p className="text-[10px] text-ink-subtle">{t("editor.audioMultiNote")}</p>
+                      </div>
+                    ) : (
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="text-ink-muted">{t("editor.volume")}</span>
+                          <span className="font-mono tabular-nums text-ink">
+                            {audioMix.volumePct}%
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={200}
+                          step={5}
+                          value={audioMix.volumePct}
+                          onChange={(e) =>
+                            setAudioMix((prev) => ({
+                              ...prev,
+                              volumePct: Number(e.target.value),
+                            }))
+                          }
+                          className="h-1.5 w-full accent-amber-500"
+                        />
+                      </div>
+                    )}
+
+                    <div className="space-y-1.5 border-t border-line pt-2">
+                      <div className="flex items-center justify-between gap-2 text-[10px]">
+                        <span className="text-ink-muted">{t("editor.audioFadeIn")}</span>
+                        <div className="flex gap-0.5">
+                          {FADE_OPTIONS.map((sec) => (
+                            <button
+                              key={sec}
+                              type="button"
+                              onClick={() =>
+                                setAudioMix((prev) => ({ ...prev, fadeInSecs: sec }))
+                              }
+                              className={cn(
+                                "rounded px-1.5 py-0.5 font-mono",
+                                audioMix.fadeInSecs === sec
+                                  ? "bg-accent text-[#141008] font-semibold"
+                                  : "bg-canvas text-ink-muted hover:text-ink",
+                              )}
+                            >
+                              {sec === 0 ? t("common.disabled") : `${sec}s`}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 text-[10px]">
+                        <span className="text-ink-muted">{t("editor.audioFadeOut")}</span>
+                        <div className="flex gap-0.5">
+                          {FADE_OPTIONS.map((sec) => (
+                            <button
+                              key={sec}
+                              type="button"
+                              onClick={() =>
+                                setAudioMix((prev) => ({ ...prev, fadeOutSecs: sec }))
+                              }
+                              className={cn(
+                                "rounded px-1.5 py-0.5 font-mono",
+                                audioMix.fadeOutSecs === sec
+                                  ? "bg-accent text-[#141008] font-semibold"
+                                  : "bg-canvas text-ink-muted hover:text-ink",
+                              )}
+                            >
+                              {sec === 0 ? t("common.disabled") : `${sec}s`}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    <label className="flex cursor-pointer items-center justify-between gap-2 border-t border-line pt-2 text-[11px] text-ink-muted">
+                      <span>{t("editor.audioNormalize")}</span>
+                      <input
+                        type="checkbox"
+                        checked={audioMix.normalizeAudio}
+                        onChange={(e) =>
+                          setAudioMix((prev) => ({
+                            ...prev,
+                            normalizeAudio: e.target.checked,
+                          }))
+                        }
+                        className="h-3.5 w-3.5 accent-amber-500"
+                      />
+                    </label>
+                  </div>
+                )}
+              </div>
+
               <button
                 type="button"
                 onClick={handlePreviewSelection}
@@ -1288,8 +1627,48 @@ export function EditorPage({
               {/* Light scrim for waveform legibility while keeping filmstrip frames clear */}
               <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/55 via-black/15 to-black/20" />
 
-              {/* 120-point normalized audio waveform overlay */}
-              {waveformPeaks.length > 0 && hasAudioWaveform ? (
+              {/* 120-point normalized audio waveform overlay (dual-strip amber/cyan on multi-track clips) */}
+              {hasSplitWaveforms ? (
+                <svg
+                  viewBox="0 0 120 40"
+                  preserveAspectRatio="none"
+                  className="pointer-events-none absolute inset-x-0 bottom-0.5 h-10 w-full"
+                >
+                  {(timelineAssets?.systemWaveformPeaks ?? []).map((peak, idx) => {
+                    const barH = Math.max(0.9, peak * 17);
+                    const pct = (idx / Math.max(1, (timelineAssets?.systemWaveformPeaks ?? []).length)) * 100;
+                    const inside = pct >= startPct && pct <= endPct && !audioMix.muteSystem && !muteExportAudio;
+                    return (
+                      <rect
+                        key={`s${idx}`}
+                        x={idx + 0.16}
+                        y={19 - barH}
+                        width={0.68}
+                        height={barH}
+                        rx={0.2}
+                        fill={inside ? "rgba(245, 166, 35, 0.9)" : "rgba(148, 163, 184, 0.3)"}
+                      />
+                    );
+                  })}
+                  <line x1={0} y1={20} x2={120} y2={20} stroke="rgba(255,255,255,0.18)" strokeWidth={0.3} />
+                  {(timelineAssets?.micWaveformPeaks ?? []).map((peak, idx) => {
+                    const barH = Math.max(0.9, peak * 17);
+                    const pct = (idx / Math.max(1, (timelineAssets?.micWaveformPeaks ?? []).length)) * 100;
+                    const inside = pct >= startPct && pct <= endPct && !audioMix.muteMic && !muteExportAudio;
+                    return (
+                      <rect
+                        key={`m${idx}`}
+                        x={idx + 0.16}
+                        y={21}
+                        width={0.68}
+                        height={barH}
+                        rx={0.2}
+                        fill={inside ? "rgba(56, 189, 248, 0.9)" : "rgba(148, 163, 184, 0.3)"}
+                      />
+                    );
+                  })}
+                </svg>
+              ) : waveformPeaks.length > 0 && hasAudioWaveform ? (
                 <svg
                   viewBox="0 0 120 40"
                   preserveAspectRatio="none"
@@ -1653,7 +2032,9 @@ export function EditorPage({
               <span>
                 {cropEnabled
                   ? t("editor.autoSwitchedAccurateCrop")
-                  : t("editor.autoSwitchedAccurate")}
+                  : hasCustomAudioMix
+                    ? t("editor.autoSwitchedAccurateAudio")
+                    : t("editor.autoSwitchedAccurate")}
               </span>
             </div>
           )}

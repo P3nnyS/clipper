@@ -311,5 +311,16 @@
   "editor.spotlightStrong": "Έντονο",
   "editor.focusZoomHint": "Το επιλεγμένο εύρος μεγεθύνεται μέσα στο αρχικό κάδρο.",
   "editor.effectStartAria": "Αρχή εύρους εφέ",
-  "editor.effectEndAria": "Τέλος εύρους εφέ"
+  "editor.effectEndAria": "Τέλος εύρους εφέ",
+  "settings.multiTrackTitle": "Πολυκάναλος ήχος (3 κανάλια)",
+  "settings.multiTrackDesc": "Κανάλι 1: πλήρες Mix (Discord/Windows), Κανάλι 2: Σύστημα, Κανάλι 3: Μικρόφωνο.",
+  "editor.audioPanelBtn": "Ήχος",
+  "editor.audioPanelTitle": "Μίξη ήχου",
+  "editor.audioSystem": "Σύστημα",
+  "editor.audioMic": "Μικρόφωνο",
+  "editor.audioMultiNote": "Τα κανάλια 2 και 3 μιξάρονται καθαρά κατά την εξαγωγή.",
+  "editor.audioFadeIn": "Fade In",
+  "editor.audioFadeOut": "Fade Out",
+  "editor.audioNormalize": "Κανονικοποίηση ήχου (dynaudnorm + limiter)",
+  "editor.autoSwitchedAccurateAudio": "Η μίξη, το fade ή η κανονικοποίηση απαιτεί λειτουργία ακριβούς καρέ· έγινε αυτόματη εναλλαγή."
 }

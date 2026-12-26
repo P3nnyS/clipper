@@ -311,5 +311,16 @@
   "editor.spotlightStrong": "Forte",
   "editor.focusZoomHint": "L’intervallo selezionato esegue lo zoom nel fotogramma originale.",
   "editor.effectStartAria": "Inizio intervallo effetto",
-  "editor.effectEndAria": "Fine intervallo effetto"
+  "editor.effectEndAria": "Fine intervallo effetto",
+  "settings.multiTrackTitle": "Audio multitraccia (3 tracce)",
+  "settings.multiTrackDesc": "Traccia 1: Mix completo (Discord/Windows), Traccia 2: Sistema, Traccia 3: Microfono.",
+  "editor.audioPanelBtn": "Audio",
+  "editor.audioPanelTitle": "Mix audio",
+  "editor.audioSystem": "Sistema",
+  "editor.audioMic": "Microfono",
+  "editor.audioMultiNote": "Le tracce 2 e 3 vengono unite in esportazione.",
+  "editor.audioFadeIn": "Dissolvenza in ingresso",
+  "editor.audioFadeOut": "Dissolvenza in uscita",
+  "editor.audioNormalize": "Normalizza audio (dynaudnorm + limiter)",
+  "editor.autoSwitchedAccurateAudio": "Mix, dissolvenza o normalizzazione richiedono la modalità fotogramma preciso; attivata automaticamente."
 }

@@ -311,5 +311,16 @@
   "editor.spotlightStrong": "Strong",
   "editor.focusZoomHint": "Selected range zooms inside original frame.",
   "editor.effectStartAria": "Effect range start",
-  "editor.effectEndAria": "Effect range end"
+  "editor.effectEndAria": "Effect range end",
+  "settings.multiTrackTitle": "Multi-Track Audio (3 Tracks)",
+  "settings.multiTrackDesc": "Records Track 1: full Mix (Discord/Windows compatible), Track 2: System, Track 3: Microphone when both are enabled.",
+  "editor.audioPanelBtn": "Audio",
+  "editor.audioPanelTitle": "Audio Mix & Polish",
+  "editor.audioSystem": "System",
+  "editor.audioMic": "Microphone",
+  "editor.audioMultiNote": "Track 2 (System) and Track 3 (Mic) are mixed cleanly on export.",
+  "editor.audioFadeIn": "Fade In",
+  "editor.audioFadeOut": "Fade Out",
+  "editor.audioNormalize": "Normalize Audio (dynaudnorm + limiter)",
+  "editor.autoSwitchedAccurateAudio": "Custom audio mix, fade, or normalize requires Frame-Accurate mode; switched automatically."
 }

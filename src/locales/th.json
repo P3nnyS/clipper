@@ -311,5 +311,16 @@
   "editor.spotlightStrong": "เข้ม",
   "editor.focusZoomHint": "ช่วงที่เลือกจะซูมภายในเฟรมต้นฉบับ",
   "editor.effectStartAria": "จุดเริ่มช่วงเอฟเฟกต์",
-  "editor.effectEndAria": "จุดสิ้นสุดช่วงเอฟเฟกต์"
+  "editor.effectEndAria": "จุดสิ้นสุดช่วงเอฟเฟกต์",
+  "settings.multiTrackTitle": "เสียงหลายแทร็ก (3 แทร็ก)",
+  "settings.multiTrackDesc": "แทร็ก 1: มิกซ์รวม (รองรับ Discord/Windows), แทร็ก 2: ระบบ, แทร็ก 3: ไมโครโฟน",
+  "editor.audioPanelBtn": "เสียง",
+  "editor.audioPanelTitle": "ปรับแต่งเสียง",
+  "editor.audioSystem": "ระบบ",
+  "editor.audioMic": "ไมโครโฟน",
+  "editor.audioMultiNote": "แทร็ก 2 และ 3 จะถูกรวมเมื่อส่งออก",
+  "editor.audioFadeIn": "เฟดเข้า",
+  "editor.audioFadeOut": "เฟดออก",
+  "editor.audioNormalize": "ปรับระดับเสียงให้สม่ำเสมอ (dynaudnorm + limiter)",
+  "editor.autoSwitchedAccurateAudio": "การปรับแต่งเสียงต้องใช้โหมดแม่นยำระดับเฟรม ระบบสลับให้อัตโนมัติแล้ว"
 }

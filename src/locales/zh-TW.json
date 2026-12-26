@@ -311,5 +311,16 @@
   "editor.spotlightStrong": "強力",
   "editor.focusZoomHint": "所選範圍會在原始畫面內放大顯示。",
   "editor.effectStartAria": "效果範圍起點",
-  "editor.effectEndAria": "效果範圍終點"
+  "editor.effectEndAria": "效果範圍終點",
+  "settings.multiTrackTitle": "多軌音訊（3 音軌）",
+  "settings.multiTrackDesc": "音軌 1：完整混音（相容 Discord/Windows），音軌 2：系統聲音，音軌 3：麥克風。",
+  "editor.audioPanelBtn": "音訊",
+  "editor.audioPanelTitle": "音訊混音與調整",
+  "editor.audioSystem": "系統",
+  "editor.audioMic": "麥克風",
+  "editor.audioMultiNote": "匯出時會將音軌 2 與音軌 3 乾淨合併。",
+  "editor.audioFadeIn": "淡入",
+  "editor.audioFadeOut": "淡出",
+  "editor.audioNormalize": "音訊標準化 (dynaudnorm + limiter)",
+  "editor.autoSwitchedAccurateAudio": "自訂混音、淡入淡出或標準化需要逐格精確模式，已自動切換。"
 }

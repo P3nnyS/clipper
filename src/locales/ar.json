@@ -311,5 +311,16 @@
   "editor.spotlightStrong": "قوي",
   "editor.focusZoomHint": "يتم التكبير على النطاق المحدد داخل الإطار الأصلي.",
   "editor.effectStartAria": "بداية نطاق التأثير",
-  "editor.effectEndAria": "نهاية نطاق التأثير"
+  "editor.effectEndAria": "نهاية نطاق التأثير",
+  "settings.multiTrackTitle": "صوت متعدد المسارات (3 مسارات)",
+  "settings.multiTrackDesc": "المسار 1: مزيج كامل (متوافق مع Discord/Windows)، المسار 2: النظام، المسار 3: الميكروفون.",
+  "editor.audioPanelBtn": "الصوت",
+  "editor.audioPanelTitle": "مزج الصوت",
+  "editor.audioSystem": "النظام",
+  "editor.audioMic": "الميكروفون",
+  "editor.audioMultiNote": "يتم دمج المسارين 2 و3 بنظافة عند التصدير.",
+  "editor.audioFadeIn": "تلاشي دخول",
+  "editor.audioFadeOut": "تلاشي خروج",
+  "editor.audioNormalize": "توحيد الصوت (dynaudnorm + limiter)",
+  "editor.autoSwitchedAccurateAudio": "يتطلب مزج الصوت أو التلاشي أو التوحيد وضع الدقة بالإطار؛ تم التبديل تلقائيًا."
 }

@@ -330,20 +330,53 @@ fn format_buffer_error(err: &std::io::Error) -> String {
     format!("Failed to create buffer directory: {err}")
 }
 
-/// Builds audio filtergraph chains and output map, omitting `volume` filters completely at 100%.
-fn build_audio_filter_and_map(volume_pcts: &[u32]) -> (Vec<String>, Option<String>) {
+/// Builds audio filtergraph chains and `(map_spec, optional_title)` outputs.
+/// Omits `volume` filters completely at 100%. When `multi_track` is enabled and both
+/// System (`1:a`) and Microphone (`2:a`) are active, outputs 3 AAC tracks:
+/// `0:a:0` Mix (`amix` + `alimiter`), `0:a:1` System, and `0:a:2` Microphone.
+fn build_audio_filter_and_map(
+    volume_pcts: &[u32],
+    multi_track: bool,
+) -> (Vec<String>, Vec<(String, Option<&'static str>)>) {
     match volume_pcts {
-        [] => (Vec::new(), None),
+        [] => (Vec::new(), Vec::new()),
         [vol] => {
             if *vol == 100 {
-                (Vec::new(), Some("1:a".to_string()))
+                (Vec::new(), vec![("1:a".to_string(), None)])
             } else {
                 let gain = (*vol as f32) / 100.0;
                 (
                     vec![format!("[1:a]volume={gain:.2}[aout]")],
-                    Some("[aout]".to_string()),
+                    vec![("[aout]".to_string(), None)],
                 )
             }
+        }
+        [sys_vol, mic_vol] if multi_track => {
+            let mut chains = Vec::with_capacity(3);
+            if *sys_vol == 100 {
+                chains.push("[1:a]asplit=2[sys_m][sys_t]".to_string());
+            } else {
+                let gain = (*sys_vol as f32) / 100.0;
+                chains.push(format!("[1:a]volume={gain:.2},asplit=2[sys_m][sys_t]"));
+            }
+            if *mic_vol == 100 {
+                chains.push("[2:a]asplit=2[mic_m][mic_t]".to_string());
+            } else {
+                let gain = (*mic_vol as f32) / 100.0;
+                chains.push(format!("[2:a]volume={gain:.2},asplit=2[mic_m][mic_t]"));
+            }
+            chains.push(
+                "[sys_m][mic_m]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0,alimiter=limit=0.95[a_mix]"
+                    .to_string(),
+            );
+            (
+                chains,
+                vec![
+                    ("[a_mix]".to_string(), Some("Mix")),
+                    ("[sys_t]".to_string(), Some("System")),
+                    ("[mic_t]".to_string(), Some("Microphone")),
+                ],
+            )
         }
         vols => {
             let mut chains = Vec::new();
@@ -363,7 +396,7 @@ fn build_audio_filter_and_map(volume_pcts: &[u32]) -> (Vec<String>, Option<Strin
                 "{mix_inputs}amix=inputs={}:duration=longest:dropout_transition=0:normalize=0[aout]",
                 vols.len()
             ));
-            (chains, Some("[aout]".to_string()))
+            (chains, vec![("[aout]".to_string(), None)])
         }
     }
 }
@@ -452,7 +485,8 @@ fn build_ffmpeg_args(
         "[vout]".to_string()
     };
 
-    let (audio_chains, audio_map) = build_audio_filter_and_map(audio_volume_pcts);
+    let (audio_chains, audio_maps) =
+        build_audio_filter_and_map(audio_volume_pcts, settings.multi_track_audio);
     filter_chains.extend(audio_chains);
 
     if !filter_chains.is_empty() {
@@ -461,8 +495,8 @@ fn build_ffmpeg_args(
     }
 
     args.extend(["-map".to_string(), video_map]);
-    if let Some(a_map) = audio_map {
-        args.extend(["-map".to_string(), a_map]);
+    for (a_map, _) in &audio_maps {
+        args.extend(["-map".to_string(), a_map.clone()]);
     }
 
     if !zero_copy_d3d11 {
@@ -477,7 +511,7 @@ fn build_ffmpeg_args(
         monitor_resolution,
     ));
 
-    if !audio_bridges.is_empty() {
+    if !audio_maps.is_empty() {
         args.extend([
             "-c:a".to_string(),
             "aac".to_string(),
@@ -488,6 +522,12 @@ fn build_ffmpeg_args(
             "-ac".to_string(),
             "2".to_string(),
         ]);
+        for (idx, (_, maybe_title)) in audio_maps.iter().enumerate() {
+            if let Some(title) = maybe_title {
+                args.push(format!("-metadata:s:a:{idx}"));
+                args.push(format!("title={title}"));
+            }
+        }
     } else {
         args.push("-an".to_string());
     }
@@ -1041,18 +1081,41 @@ mod tests {
 
     #[test]
     fn skips_volume_filters_at_100_percent_and_applies_gain_when_changed() {
-        let (chains_single_default, map_single) = build_audio_filter_and_map(&[100]);
+        let (chains_single_default, map_single) = build_audio_filter_and_map(&[100], true);
         assert!(chains_single_default.is_empty());
-        assert_eq!(map_single.as_deref(), Some("1:a"));
+        assert_eq!(map_single, vec![("1:a".to_string(), None)]);
 
-        let (chains_dual_default, _) = build_audio_filter_and_map(&[100, 100]);
+        let (chains_dual_default, map_dual_single) = build_audio_filter_and_map(&[100, 100], false);
         assert_eq!(chains_dual_default.len(), 1);
         assert!(!chains_dual_default[0].contains("volume="));
+        assert_eq!(map_dual_single, vec![("[aout]".to_string(), None)]);
 
-        let (chains_dual_boost, _) = build_audio_filter_and_map(&[100, 150]);
+        let (chains_dual_boost, _) = build_audio_filter_and_map(&[100, 150], false);
         assert_eq!(chains_dual_boost.len(), 2);
         assert!(chains_dual_boost[0].contains("[2:a]volume=1.50[a2]"));
         assert!(chains_dual_boost[1].contains("[1:a][a2]amix=inputs=2"));
+    }
+
+    #[test]
+    fn builds_three_track_audio_graph_with_mix_system_and_mic_titles() {
+        let (chains, maps) = build_audio_filter_and_map(&[100, 100], true);
+        assert_eq!(chains.len(), 3);
+        assert_eq!(chains[0], "[1:a]asplit=2[sys_m][sys_t]");
+        assert_eq!(chains[1], "[2:a]asplit=2[mic_m][mic_t]");
+        assert!(chains[2].contains("amix=inputs=2:duration=longest:dropout_transition=0:normalize=0"));
+        assert!(chains[2].contains("alimiter=limit=0.95[a_mix]"));
+        assert_eq!(
+            maps,
+            vec![
+                ("[a_mix]".to_string(), Some("Mix")),
+                ("[sys_t]".to_string(), Some("System")),
+                ("[mic_t]".to_string(), Some("Microphone")),
+            ]
+        );
+
+        let (chains_gain, _) = build_audio_filter_and_map(&[80, 140], true);
+        assert!(chains_gain[0].contains("[1:a]volume=0.80,asplit=2[sys_m][sys_t]"));
+        assert!(chains_gain[1].contains("[2:a]volume=1.40,asplit=2[mic_m][mic_t]"));
     }
 
     #[test]

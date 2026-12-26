@@ -311,5 +311,16 @@
   "editor.spotlightStrong": "Mocny",
   "editor.focusZoomHint": "Wybrany zakres przybliża się wewnątrz oryginalnego kadru.",
   "editor.effectStartAria": "Początek zakresu efektu",
-  "editor.effectEndAria": "Koniec zakresu efektu"
+  "editor.effectEndAria": "Koniec zakresu efektu",
+  "settings.multiTrackTitle": "Audio wielościeżkowe (3 ścieżki)",
+  "settings.multiTrackDesc": "Ścieżka 1: pełny miks (Discord/Windows), Ścieżka 2: System, Ścieżka 3: Mikrofon.",
+  "editor.audioPanelBtn": "Audio",
+  "editor.audioPanelTitle": "Miks audio",
+  "editor.audioSystem": "System",
+  "editor.audioMic": "Mikrofon",
+  "editor.audioMultiNote": "Ścieżki 2 i 3 są łączone przy eksporcie.",
+  "editor.audioFadeIn": "Wejście",
+  "editor.audioFadeOut": "Wyjście",
+  "editor.audioNormalize": "Normalizuj audio (dynaudnorm + limiter)",
+  "editor.autoSwitchedAccurateAudio": "Miks, fade lub normalizacja wymaga trybu dokładnej klatki; przełączono automatycznie."
 }

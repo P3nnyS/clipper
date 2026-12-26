@@ -311,5 +311,16 @@
   "editor.spotlightStrong": "強",
   "editor.focusZoomHint": "選択範囲は元のフレーム内でズーム表示されます。",
   "editor.effectStartAria": "エフェクト範囲の開始",
-  "editor.effectEndAria": "エフェクト範囲の終了"
+  "editor.effectEndAria": "エフェクト範囲の終了",
+  "settings.multiTrackTitle": "マルチトラック音声 (3トラック)",
+  "settings.multiTrackDesc": "トラック1: ミックス (Discord/Windows対応)、トラック2: システム、トラック3: マイク。",
+  "editor.audioPanelBtn": "音声",
+  "editor.audioPanelTitle": "音声ミックス",
+  "editor.audioSystem": "システム",
+  "editor.audioMic": "マイク",
+  "editor.audioMultiNote": "書き出し時にトラック2と3を統合します。",
+  "editor.audioFadeIn": "フェードイン",
+  "editor.audioFadeOut": "フェードアウト",
+  "editor.audioNormalize": "音声を正規化 (dynaudnorm + limiter)",
+  "editor.autoSwitchedAccurateAudio": "音声ミックス・フェード・正規化にはフレーム精度モードが必要です。自動切り替えしました。"
 }

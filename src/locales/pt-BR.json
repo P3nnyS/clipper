@@ -311,5 +311,16 @@
   "editor.spotlightStrong": "Forte",
   "editor.focusZoomHint": "O intervalo selecionado aplica zoom dentro do quadro original.",
   "editor.effectStartAria": "Início do intervalo do efeito",
-  "editor.effectEndAria": "Fim do intervalo do efeito"
+  "editor.effectEndAria": "Fim do intervalo do efeito",
+  "settings.multiTrackTitle": "Áudio multifaixa (3 faixas)",
+  "settings.multiTrackDesc": "Grava Faixa 1: Mix completo (Discord/Windows), Faixa 2: Sistema, Faixa 3: Microfone.",
+  "editor.audioPanelBtn": "Áudio",
+  "editor.audioPanelTitle": "Mix de áudio",
+  "editor.audioSystem": "Sistema",
+  "editor.audioMic": "Microfone",
+  "editor.audioMultiNote": "As faixas 2 e 3 são combinadas na exportação.",
+  "editor.audioFadeIn": "Fade In",
+  "editor.audioFadeOut": "Fade Out",
+  "editor.audioNormalize": "Normalizar áudio (dynaudnorm + limiter)",
+  "editor.autoSwitchedAccurateAudio": "Mix, fade ou normalização exigem o modo quadro exato; alternado automaticamente."
 }

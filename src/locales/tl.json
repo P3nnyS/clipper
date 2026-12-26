@@ -311,5 +311,16 @@
   "editor.spotlightStrong": "Malakas",
   "editor.focusZoomHint": "Nag-zoom ang napiling saklaw sa loob ng orihinal na frame.",
   "editor.effectStartAria": "Simula ng saklaw ng epekto",
-  "editor.effectEndAria": "Dulo ng saklaw ng epekto"
+  "editor.effectEndAria": "Dulo ng saklaw ng epekto",
+  "settings.multiTrackTitle": "Multi-Track Audio (3 Track)",
+  "settings.multiTrackDesc": "Track 1: buong Mix (Discord/Windows), Track 2: System, Track 3: Mikropono.",
+  "editor.audioPanelBtn": "Audio",
+  "editor.audioPanelTitle": "Audio Mix",
+  "editor.audioSystem": "System",
+  "editor.audioMic": "Mikropono",
+  "editor.audioMultiNote": "Pinagsasama nang malinis ang Track 2 at 3 sa pag-export.",
+  "editor.audioFadeIn": "Fade In",
+  "editor.audioFadeOut": "Fade Out",
+  "editor.audioNormalize": "I-normalize ang Audio (dynaudnorm + limiter)",
+  "editor.autoSwitchedAccurateAudio": "Kailangan ng Frame-Accurate mode ang custom audio mix o fade; awtomatikong pinalitan."
 }

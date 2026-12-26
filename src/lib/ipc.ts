@@ -3,6 +3,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type {
   AppSnapshot,
+  AudioMixOptions,
   ClipFailedEvent,
   ClipItem,
   ClipSavePayload,
@@ -47,6 +48,7 @@ const BROWSER_PREVIEW_SNAPSHOT: AppSnapshot = {
     copyScreenshotToClipboard: true,
     micEnabled: true,
     systemAudioEnabled: true,
+    multiTrackAudio: true,
     systemAudioVolumePct: 100,
     micVolumePct: 100,
     qualityProfile: "high",
@@ -286,7 +288,16 @@ export async function getEditorTimelineAssets(
   sourcePath: string,
 ): Promise<EditorTimelineAssets> {
   if (!isTauriRuntime()) {
-    return { filmstripPath: null, waveformPeaks: [] };
+    return {
+      filmstripPath: null,
+      waveformPeaks: [],
+      audioTrackCount: 0,
+      audioTrackTitles: [],
+      systemWaveformPeaks: [],
+      micWaveformPeaks: [],
+      systemAudioPath: null,
+      micAudioPath: null,
+    };
   }
   return invoke<EditorTimelineAssets>("get_editor_timeline_assets", { sourcePath });
 }
@@ -310,6 +321,7 @@ export async function trimClip(params: {
   segments?: TimeRange[];
   muteAudio?: boolean;
   cropRegion?: CropRegion;
+  audioMix?: AudioMixOptions;
 }): Promise<ClipItem> {
   if (!isTauriRuntime()) {
     throw new Error("Trimming only works in the desktop app.");

@@ -23,12 +23,215 @@ const AUDIO_NORMALIZE_FILTER: &str =
 struct SegmentStreamInfo {
     dims: Option<(u32, u32)>,
     has_audio: bool,
+    audio_track_count: u32,
     duration_secs: f64,
 }
 
 impl SegmentStreamInfo {
-    fn group_key(self) -> (Option<(u32, u32)>, bool) {
-        (self.dims, self.has_audio)
+    fn group_key(self) -> (Option<(u32, u32)>, u32) {
+        (self.dims, self.audio_track_count)
+    }
+}
+
+/// Optional per-export audio adjustments (multi-track System/Mic gains, fades, normalize).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AudioMixOptions {
+    pub system_volume_pct: u32,
+    pub mic_volume_pct: u32,
+    pub mute_system: bool,
+    pub mute_mic: bool,
+    pub volume_pct: u32,
+    pub fade_in_secs: f64,
+    pub fade_out_secs: f64,
+    pub normalize_audio: bool,
+}
+
+impl Default for AudioMixOptions {
+    fn default() -> Self {
+        Self {
+            system_volume_pct: 100,
+            mic_volume_pct: 100,
+            mute_system: false,
+            mute_mic: false,
+            volume_pct: 100,
+            fade_in_secs: 0.0,
+            fade_out_secs: 0.0,
+            normalize_audio: false,
+        }
+    }
+}
+
+pub fn has_custom_audio_mix(opts: AudioMixOptions, is_multi_track: bool) -> bool {
+    let fade_in = opts.fade_in_secs.is_finite() && opts.fade_in_secs > 0.01;
+    let fade_out = opts.fade_out_secs.is_finite() && opts.fade_out_secs > 0.01;
+    if fade_in || fade_out || opts.normalize_audio {
+        return true;
+    }
+    if is_multi_track {
+        opts.system_volume_pct != 100
+            || opts.mic_volume_pct != 100
+            || opts.mute_system
+            || opts.mute_mic
+    } else {
+        opts.volume_pct != 100
+    }
+}
+
+pub fn is_audio_effectively_muted(
+    mute_audio: bool,
+    audio_mix: Option<AudioMixOptions>,
+    is_multi_track: bool,
+) -> bool {
+    if mute_audio {
+        return true;
+    }
+    let Some(opts) = audio_mix else {
+        return false;
+    };
+    if is_multi_track {
+        (opts.mute_system || opts.system_volume_pct == 0)
+            && (opts.mute_mic || opts.mic_volume_pct == 0)
+    } else {
+        opts.volume_pct == 0
+    }
+}
+
+/// Builds an FFmpeg audio `filter_complex` snippet producing `[out_label]`, combining
+/// multi-track System (`sys_in`) + Mic (`mic_in`) via `amix=inputs=2:normalize=0:duration=first`
+/// or scaling single-track (`single_in`), followed by optional `afade`, `dynaudnorm`, and `alimiter`.
+pub fn build_export_audio_filter_chain(
+    opts: AudioMixOptions,
+    is_multi_track: bool,
+    sys_in: &str,
+    mic_in: &str,
+    single_in: &str,
+    out_dur_secs: f64,
+    out_label: &str,
+) -> Option<String> {
+    let safe_dur = if out_dur_secs.is_finite() {
+        out_dur_secs.max(0.1)
+    } else {
+        0.1
+    };
+    let fade_in = if opts.fade_in_secs.is_finite() {
+        opts.fade_in_secs.clamp(0.0, (safe_dur - 0.05).max(0.0))
+    } else {
+        0.0
+    };
+    let fade_out = if opts.fade_out_secs.is_finite() {
+        opts.fade_out_secs.clamp(0.0, (safe_dur - 0.05).max(0.0))
+    } else {
+        0.0
+    };
+
+    let mut post_filters: Vec<String> = Vec::new();
+    let mut needs_limiter = opts.normalize_audio;
+
+    if fade_in > 0.01 {
+        post_filters.push(format!("afade=t=in:st=0:d={fade_in:.2}"));
+    }
+    if fade_out > 0.01 {
+        let st_out = (safe_dur - fade_out).max(0.0);
+        post_filters.push(format!("afade=t=out:st={st_out:.2}:d={fade_out:.2}"));
+    }
+    if opts.normalize_audio {
+        post_filters.push("dynaudnorm=f=150:g=15:p=0.90".to_string());
+    }
+
+    if is_multi_track {
+        let sys_pct = opts.system_volume_pct.min(200);
+        let mic_pct = opts.mic_volume_pct.min(200);
+        let sys_on = !opts.mute_system && sys_pct > 0;
+        let mic_on = !opts.mute_mic && mic_pct > 0;
+        if !sys_on && !mic_on {
+            return None;
+        }
+        if (sys_on && sys_pct > 100) || (mic_on && mic_pct > 100) {
+            needs_limiter = true;
+        }
+        if needs_limiter {
+            post_filters.push("alimiter=limit=0.95".to_string());
+        }
+        let post = if post_filters.is_empty() {
+            String::new()
+        } else {
+            format!(",{}", post_filters.join(","))
+        };
+
+        if sys_on && mic_on {
+            let mut chains = Vec::with_capacity(3);
+            let sys_src = if sys_pct == 100 {
+                format!("[{sys_in}]")
+            } else {
+                let g = sys_pct as f64 / 100.0;
+                chains.push(format!("[{sys_in}]volume={g:.2}[as_g]"));
+                "[as_g]".to_string()
+            };
+            let mic_src = if mic_pct == 100 {
+                format!("[{mic_in}]")
+            } else {
+                let g = mic_pct as f64 / 100.0;
+                chains.push(format!("[{mic_in}]volume={g:.2}[am_g]"));
+                "[am_g]".to_string()
+            };
+            chains.push(format!(
+                "{sys_src}{mic_src}amix=inputs=2:duration=first:dropout_transition=0:normalize=0{post}[{out_label}]"
+            ));
+            Some(chains.join(";"))
+        } else {
+            let (label, pct) = if sys_on {
+                (sys_in, sys_pct)
+            } else {
+                (mic_in, mic_pct)
+            };
+            let mut filters = Vec::new();
+            if pct != 100 {
+                filters.push(format!("volume={:.2}", pct as f64 / 100.0));
+            }
+            filters.extend(post_filters);
+            if filters.is_empty() {
+                filters.push("anull".to_string());
+            }
+            Some(format!("[{label}]{}[{out_label}]", filters.join(",")))
+        }
+    } else {
+        let pct = opts.volume_pct.min(200);
+        if pct == 0 {
+            return None;
+        }
+        if pct > 100 {
+            needs_limiter = true;
+        }
+        let mut filters = Vec::new();
+        if pct != 100 {
+            filters.push(format!("volume={:.2}", pct as f64 / 100.0));
+        }
+        filters.extend(post_filters);
+        if needs_limiter {
+            filters.push("alimiter=limit=0.95".to_string());
+        }
+        if filters.is_empty() {
+            return None;
+        }
+        Some(format!("[{single_in}]{}[{out_label}]", filters.join(",")))
+    }
+}
+
+pub(crate) fn append_multitrack_titles(args: &mut Vec<String>, audio_track_count: u32) {
+    if audio_track_count >= 3 {
+        args.extend(
+            [
+                "-metadata:s:a:0",
+                "title=Mix",
+                "-metadata:s:a:1",
+                "title=System",
+                "-metadata:s:a:2",
+                "title=Microphone",
+            ]
+            .into_iter()
+            .map(str::to_string),
+        );
     }
 }
 
@@ -546,7 +749,7 @@ pub fn build_crop_filter_chain(
 /// re-encoded trimming (active GPU encoder with `libx264` fallback), optional `-an`,
 /// optional `CropRegion` (`Crop`, `Focus Zoom`, or `Spotlight`), and optional zero-copy CUDA 4-strip.
 #[allow(clippy::too_many_arguments)]
-pub fn build_trim_ffmpeg_args_with_accel(
+pub fn build_trim_ffmpeg_args_full(
     source_path: &Path,
     output_path: &Path,
     start_secs: f64,
@@ -560,12 +763,19 @@ pub fn build_trim_ffmpeg_args_with_accel(
     crop_region: Option<CropRegion>,
     hwaccel: Option<&str>,
     filter_accel: FilterAccel,
+    audio_track_count: u32,
+    audio_mix: Option<AudioMixOptions>,
 ) -> Vec<String> {
+    let is_multi_track = audio_track_count >= 3;
+    let has_audio = audio_track_count > 0;
+    let effective_mute = is_audio_effectively_muted(mute_audio, audio_mix, is_multi_track) || !has_audio;
+    let use_custom_audio = !effective_mute
+        && audio_mix.is_some_and(|opts| has_custom_audio_mix(opts, is_multi_track));
     let start_str = format!("{start_secs:.3}");
     let end_str = format!("{end_secs:.3}");
     let clip_len = (end_secs - start_secs).max(0.2);
     let duration_str = format!("{clip_len:.3}");
-    let effective_mode = if crop_region.is_some() {
+    let effective_mode = if crop_region.is_some() || use_custom_audio {
         TrimMode::FrameAccurate
     } else {
         mode
@@ -581,10 +791,15 @@ pub fn build_trim_ffmpeg_args_with_accel(
         TrimMode::LosslessCopy => {
             args.extend(["-ss", &start_str, "-to", &end_str, "-i"].into_iter().map(str::to_string));
             args.push(source_path.to_string_lossy().into_owned());
-            if mute_audio {
-                args.extend(["-c:v", "copy", "-an"].into_iter().map(str::to_string));
+            if effective_mute {
+                args.extend(["-map", "0:v:0", "-c:v", "copy", "-an"].into_iter().map(str::to_string));
             } else {
-                args.extend(["-c", "copy"].into_iter().map(str::to_string));
+                args.extend(
+                    ["-map", "0:v:0", "-map", "0:a?", "-c", "copy"]
+                        .into_iter()
+                        .map(str::to_string),
+                );
+                append_multitrack_titles(&mut args, audio_track_count);
             }
             args.extend(
                 ["-avoid_negative_ts", "make_zero", "-movflags", "+faststart"]
@@ -618,6 +833,8 @@ pub fn build_trim_ffmpeg_args_with_accel(
             args.push(source_path.to_string_lossy().into_owned());
             args.extend(["-ss", &start_str, "-t", &duration_str].into_iter().map(str::to_string));
 
+            let mut filter_parts: Vec<String> = Vec::new();
+            let mut mapped_video = "0:v:0";
             if let (Some(region), Some((sw, sh))) = (crop_region, resolution) {
                 let chain_res = if use_cuda_4strip {
                     build_cuda_4strip_spotlight_chain("0:v", "vout", region, sw, sh)
@@ -681,12 +898,43 @@ pub fn build_trim_ffmpeg_args_with_accel(
                 };
 
                 if let Ok(chain) = chain_res {
-                    args.push("-filter_complex".to_string());
-                    args.push(chain);
-                    args.extend(["-map", "[vout]"].into_iter().map(str::to_string));
-                    if !mute_audio {
-                        args.extend(["-map", "0:a?"].into_iter().map(str::to_string));
-                    }
+                    filter_parts.push(chain);
+                    mapped_video = "[vout]";
+                }
+            }
+
+            let custom_audio_chain = if use_custom_audio {
+                audio_mix.and_then(|opts| {
+                    build_export_audio_filter_chain(
+                        opts,
+                        is_multi_track,
+                        "0:a:1",
+                        "0:a:2",
+                        "0:a:0",
+                        clip_len,
+                        "aout",
+                    )
+                })
+            } else {
+                None
+            };
+            if let Some(ref achain) = custom_audio_chain {
+                filter_parts.push(achain.clone());
+            }
+
+            if !filter_parts.is_empty() {
+                args.push("-filter_complex".to_string());
+                args.push(filter_parts.join(";"));
+                args.extend(["-map", mapped_video].into_iter().map(str::to_string));
+                if custom_audio_chain.is_some() {
+                    args.extend(["-map", "[aout]"].into_iter().map(str::to_string));
+                } else if !effective_mute {
+                    args.extend(["-map", "0:a?"].into_iter().map(str::to_string));
+                }
+            } else {
+                args.extend(["-map", "0:v:0"].into_iter().map(str::to_string));
+                if !effective_mute {
+                    args.extend(["-map", "0:a?"].into_iter().map(str::to_string));
                 }
             }
 
@@ -700,7 +948,7 @@ pub fn build_trim_ffmpeg_args_with_accel(
                 args.push("-pix_fmt".to_string());
                 args.push("nv12".to_string());
             }
-            if mute_audio {
+            if effective_mute {
                 args.push("-an".to_string());
             } else {
                 args.extend(
@@ -708,6 +956,9 @@ pub fn build_trim_ffmpeg_args_with_accel(
                         .into_iter()
                         .map(str::to_string),
                 );
+                if custom_audio_chain.is_none() {
+                    append_multitrack_titles(&mut args, audio_track_count);
+                }
             }
             args.extend(["-movflags", "+faststart"].into_iter().map(str::to_string));
         }
@@ -715,6 +966,42 @@ pub fn build_trim_ffmpeg_args_with_accel(
 
     args.push(output_path.to_string_lossy().into_owned());
     args
+}
+
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+pub fn build_trim_ffmpeg_args_with_accel(
+    source_path: &Path,
+    output_path: &Path,
+    start_secs: f64,
+    end_secs: f64,
+    mode: TrimMode,
+    mute_audio: bool,
+    encoder_kind: EncoderKind,
+    fps: u32,
+    profile: QualityProfile,
+    resolution: Option<(u32, u32)>,
+    crop_region: Option<CropRegion>,
+    hwaccel: Option<&str>,
+    filter_accel: FilterAccel,
+) -> Vec<String> {
+    build_trim_ffmpeg_args_full(
+        source_path,
+        output_path,
+        start_secs,
+        end_secs,
+        mode,
+        mute_audio,
+        encoder_kind,
+        fps,
+        profile,
+        resolution,
+        crop_region,
+        hwaccel,
+        filter_accel,
+        1,
+        None,
+    )
 }
 
 #[cfg(test)]
@@ -784,7 +1071,7 @@ pub fn build_trim_ffmpeg_args(
 /// Builds a single-pass `filter_complex` (`trim` / optional `atrim` + `concat` + optional crop/spotlight)
 /// command to stitch multiple non-contiguous kept segments with exact A/V sync.
 #[allow(clippy::too_many_arguments)]
-pub fn build_multi_segment_trim_ffmpeg_args_with_hwaccel(
+pub fn build_multi_segment_trim_ffmpeg_args_full(
     source_path: &Path,
     output_path: &Path,
     segments: &[TimeRange],
@@ -796,8 +1083,18 @@ pub fn build_multi_segment_trim_ffmpeg_args_with_hwaccel(
     resolution: Option<(u32, u32)>,
     crop_region: Option<CropRegion>,
     hwaccel: Option<&str>,
+    audio_track_count: u32,
+    audio_mix: Option<AudioMixOptions>,
 ) -> Vec<String> {
-    let include_audio = has_audio && !mute_audio;
+    let is_multi_track = has_audio && audio_track_count >= 3;
+    let include_audio =
+        has_audio && !is_audio_effectively_muted(mute_audio, audio_mix, is_multi_track);
+    let use_custom_audio =
+        include_audio && audio_mix.is_some_and(|opts| has_custom_audio_mix(opts, is_multi_track));
+    let total_out_dur: f64 = segments
+        .iter()
+        .map(|s| (s.end_secs - s.start_secs).max(0.0))
+        .sum();
     let crop_chain = match (crop_region, resolution) {
         (Some(region), Some((sw, sh))) => {
             let mapped = if matches!(region.scope, CropScope::SelectedRange) {
@@ -816,8 +1113,10 @@ pub fn build_multi_segment_trim_ffmpeg_args_with_hwaccel(
     };
     let concat_v_label = if crop_chain.is_some() { "vraw" } else { "vout" };
 
-    let mut chains = Vec::with_capacity(segments.len() * 2 + 2);
+    let mut chains = Vec::with_capacity(segments.len() * 3 + 4);
     let mut concat_inputs = String::new();
+    let mut sys_concat_inputs = String::new();
+    let mut mic_concat_inputs = String::new();
 
     for (idx, seg) in segments.iter().enumerate() {
         chains.push(format!(
@@ -826,19 +1125,74 @@ pub fn build_multi_segment_trim_ffmpeg_args_with_hwaccel(
         ));
         concat_inputs.push_str(&format!("[v{idx}]"));
         if include_audio {
-            chains.push(format!(
-                "[0:a]atrim=start={:.3}:end={:.3},asetpts=PTS-STARTPTS[a{idx}]",
-                seg.start_secs, seg.end_secs
-            ));
-            concat_inputs.push_str(&format!("[a{idx}]"));
+            if use_custom_audio && is_multi_track {
+                chains.push(format!(
+                    "[0:a:1]atrim=start={:.3}:end={:.3},asetpts=PTS-STARTPTS[as{idx}]",
+                    seg.start_secs, seg.end_secs
+                ));
+                chains.push(format!(
+                    "[0:a:2]atrim=start={:.3}:end={:.3},asetpts=PTS-STARTPTS[am{idx}]",
+                    seg.start_secs, seg.end_secs
+                ));
+                sys_concat_inputs.push_str(&format!("[as{idx}]"));
+                mic_concat_inputs.push_str(&format!("[am{idx}]"));
+            } else {
+                chains.push(format!(
+                    "[0:a]atrim=start={:.3}:end={:.3},asetpts=PTS-STARTPTS[a{idx}]",
+                    seg.start_secs, seg.end_secs
+                ));
+                concat_inputs.push_str(&format!("[a{idx}]"));
+            }
         }
     }
 
-    if include_audio {
+    if include_audio && use_custom_audio && is_multi_track {
         chains.push(format!(
-            "{concat_inputs}concat=n={}:v=1:a=1[{concat_v_label}][aout]",
+            "{concat_inputs}concat=n={}:v=1:a=0[{concat_v_label}]",
             segments.len()
         ));
+        chains.push(format!(
+            "{sys_concat_inputs}concat=n={}:v=0:a=1[asys_cat]",
+            segments.len()
+        ));
+        chains.push(format!(
+            "{mic_concat_inputs}concat=n={}:v=0:a=1[amic_cat]",
+            segments.len()
+        ));
+        if let Some(mix_chain) = audio_mix.and_then(|opts| {
+            build_export_audio_filter_chain(
+                opts,
+                true,
+                "asys_cat",
+                "amic_cat",
+                "asys_cat",
+                total_out_dur,
+                "aout",
+            )
+        }) {
+            chains.push(mix_chain);
+        }
+    } else if include_audio {
+        let a_label = if use_custom_audio { "araw" } else { "aout" };
+        chains.push(format!(
+            "{concat_inputs}concat=n={}:v=1:a=1[{concat_v_label}][{a_label}]",
+            segments.len()
+        ));
+        if use_custom_audio {
+            if let Some(mix_chain) = audio_mix.and_then(|opts| {
+                build_export_audio_filter_chain(
+                    opts,
+                    false,
+                    "araw",
+                    "araw",
+                    "araw",
+                    total_out_dur,
+                    "aout",
+                )
+            }) {
+                chains.push(mix_chain);
+            }
+        }
     } else {
         chains.push(format!(
             "{concat_inputs}concat=n={}:v=1:a=0[{concat_v_label}]",
@@ -896,6 +1250,38 @@ pub fn build_multi_segment_trim_ffmpeg_args_with_hwaccel(
     args.extend(["-movflags", "+faststart"].into_iter().map(str::to_string));
     args.push(output_path.to_string_lossy().into_owned());
     args
+}
+
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+pub fn build_multi_segment_trim_ffmpeg_args_with_hwaccel(
+    source_path: &Path,
+    output_path: &Path,
+    segments: &[TimeRange],
+    has_audio: bool,
+    mute_audio: bool,
+    encoder_kind: EncoderKind,
+    fps: u32,
+    profile: QualityProfile,
+    resolution: Option<(u32, u32)>,
+    crop_region: Option<CropRegion>,
+    hwaccel: Option<&str>,
+) -> Vec<String> {
+    build_multi_segment_trim_ffmpeg_args_full(
+        source_path,
+        output_path,
+        segments,
+        has_audio,
+        mute_audio,
+        encoder_kind,
+        fps,
+        profile,
+        resolution,
+        crop_region,
+        hwaccel,
+        u32::from(has_audio),
+        None,
+    )
 }
 
 #[cfg(test)]
@@ -1173,6 +1559,7 @@ fn parse_batch_input_streams(stderr: &str, count: usize) -> Vec<SegmentStreamInf
                 }
             } else if trimmed.contains("Audio:") {
                 infos[idx].has_audio = true;
+                infos[idx].audio_track_count = infos[idx].audio_track_count.saturating_add(1);
             }
         }
     }
@@ -1371,7 +1758,9 @@ fn normalize_run_to_ts(
     cmd.args(["-vf", &vf, "-fps_mode", "cfr"]);
     if any_audio {
         cmd.args(["-map", "0:v:0"]);
-        if run_has_audio {
+        if run_has_audio && audio_copy {
+            cmd.args(["-map", "0:a?"]);
+        } else if run_has_audio {
             cmd.args(["-map", "0:a:0"]);
         } else {
             cmd.args(["-map", "1:a:0", "-shortest"]);
@@ -1507,7 +1896,20 @@ fn run_mixed_resolution_concat_ffmpeg(
         }
 
         if !failed {
-            return run_concat_ffmpeg(ffmpeg_path, &normalized_paths, temp_dir, final_output);
+            let max_tracks = infos
+                .iter()
+                .map(|i| i.audio_track_count)
+                .max()
+                .unwrap_or(0);
+            let same_multi = infos.iter().all(|i| i.audio_track_count == max_tracks);
+            let final_tracks = if same_multi { max_tracks } else { u32::from(any_audio) };
+            return run_concat_ffmpeg(
+                ffmpeg_path,
+                &normalized_paths,
+                temp_dir,
+                final_output,
+                final_tracks,
+            );
         }
     }
 
@@ -1519,6 +1921,7 @@ fn run_concat_ffmpeg(
     segments: &[PathBuf],
     temp_dir: &Path,
     final_output: &Path,
+    audio_track_count: u32,
 ) -> Result<(), String> {
     let list_path = temp_dir.join(format!("concat_{}.txt", std::process::id()));
     let list_content = build_concat_list_content(segments);
@@ -1540,6 +1943,10 @@ fn run_concat_ffmpeg(
     ])
     .arg(&list_path)
     .args([
+        "-map",
+        "0:v:0",
+        "-map",
+        "0:a?",
         "-c",
         "copy",
         "-fflags",
@@ -1548,7 +1955,10 @@ fn run_concat_ffmpeg(
         "make_zero",
         "-movflags",
         "+faststart",
-    ])
+    ]);
+    let mut meta_args = Vec::new();
+    append_multitrack_titles(&mut meta_args, audio_track_count);
+    cmd.args(&meta_args)
     .arg(&part_output)
     .stdin(Stdio::null())
     .stdout(Stdio::null())
@@ -1785,11 +2195,17 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
                         &output_for_concat,
                     )?;
                 } else {
+                    let min_tracks = picked_infos
+                        .iter()
+                        .map(|i| i.audio_track_count)
+                        .min()
+                        .unwrap_or(0);
                     run_concat_ffmpeg(
                         &ffmpeg_for_concat,
                         &picked_segments,
                         &snap_dir,
                         &output_for_concat,
+                        min_tracks,
                     )?;
                 }
 
@@ -1984,7 +2400,7 @@ mod tests {
 
         let out_mp4 = dir.join("Clip_Test.mp4");
         let segs = vec![dir.join("seg_000000.ts"), dir.join("seg_000001.ts")];
-        run_concat_ffmpeg(&ffmpeg_path, &segs, &dir, &out_mp4).unwrap();
+        run_concat_ffmpeg(&ffmpeg_path, &segs, &dir, &out_mp4, 1).unwrap();
         assert!(out_mp4.is_file());
 
         let item = library::build_clip_item(&ffmpeg_path, &dir, &out_mp4, true).unwrap();
@@ -2755,5 +3171,87 @@ mod tests {
         assert!(sfc.contains("trim=10.000:13.000"));
         assert!(sfc.contains("trim=13.000:30.000"));
         assert!(sfc.contains("concat=n=3:v=1:a=0,setsar=1[vout]"));
+    }
+
+    #[test]
+    fn builds_multitrack_export_and_lossless_preserve_args() {
+        let src = Path::new("C:/Clips/Game3Track.mp4");
+        let dst = Path::new("C:/Clips/Game3Track_out.mp4");
+
+        // Lossless copy preserves all 3 audio tracks via -map 0:v:0 -map 0:a? + titles.
+        let copy_args = build_trim_ffmpeg_args_full(
+            src,
+            dst,
+            0.0,
+            10.0,
+            TrimMode::LosslessCopy,
+            false,
+            EncoderKind::Nvenc,
+            60,
+            QualityProfile::High,
+            Some((1920, 1080)),
+            None,
+            None,
+            FilterAccel::Cpu,
+            3,
+            None,
+        );
+        assert!(copy_args.windows(2).any(|w| w == ["-map", "0:v:0"]));
+        assert!(copy_args.windows(2).any(|w| w == ["-map", "0:a?"]));
+        assert!(copy_args.iter().any(|a| a == "title=Mix"));
+        assert!(copy_args.iter().any(|a| a == "title=System"));
+        assert!(copy_args.iter().any(|a| a == "title=Microphone"));
+
+        // Custom multi-track mix combines Track 2 + Track 3 via amix=inputs=2:normalize=0 + afade + dynaudnorm + alimiter.
+        let mix = AudioMixOptions {
+            system_volume_pct: 80,
+            mic_volume_pct: 150,
+            mute_system: false,
+            mute_mic: false,
+            volume_pct: 100,
+            fade_in_secs: 0.5,
+            fade_out_secs: 1.0,
+            normalize_audio: true,
+        };
+        assert!(has_custom_audio_mix(mix, true));
+        let mix_args = build_trim_ffmpeg_args_full(
+            src,
+            dst,
+            0.0,
+            10.0,
+            TrimMode::LosslessCopy, // must auto-escalate to FrameAccurate
+            false,
+            EncoderKind::Libx264,
+            60,
+            QualityProfile::High,
+            Some((1920, 1080)),
+            None,
+            None,
+            FilterAccel::Cpu,
+            3,
+            Some(mix),
+        );
+        let fc = &mix_args[mix_args.iter().position(|a| a == "-filter_complex").unwrap() + 1];
+        assert!(fc.contains("[0:a:1]volume=0.80[as_g]"));
+        assert!(fc.contains("[0:a:2]volume=1.50[am_g]"));
+        assert!(fc.contains("amix=inputs=2:duration=first:dropout_transition=0:normalize=0"));
+        assert!(fc.contains("afade=t=in:st=0:d=0.50"));
+        assert!(fc.contains("afade=t=out:st=9.00:d=1.00"));
+        assert!(fc.contains("dynaudnorm="));
+        assert!(fc.contains("alimiter=limit=0.95[aout]"));
+        assert!(mix_args.windows(2).any(|w| w == ["-map", "[aout]"]));
+        assert!(mix_args.windows(2).any(|w| w == ["-c:v", "libx264"]));
+
+        // Single-track backward compat: ignores Track 2/3 and applies volume + fade cleanly.
+        let single_mix = AudioMixOptions {
+            volume_pct: 120,
+            fade_in_secs: 0.5,
+            ..Default::default()
+        };
+        let single_chain =
+            build_export_audio_filter_chain(single_mix, false, "0:a:1", "0:a:2", "0:a:0", 8.0, "aout")
+                .unwrap();
+        assert!(single_chain.contains("[0:a:0]volume=1.20,afade=t=in:st=0:d=0.50,alimiter=limit=0.95[aout]"));
+        assert!(!single_chain.contains("amix"));
     }
 }

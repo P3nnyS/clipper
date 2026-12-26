@@ -311,5 +311,16 @@
   "editor.spotlightStrong": "Sterk",
   "editor.focusZoomHint": "Het geselecteerde bereik zoomt in binnen het originele kader.",
   "editor.effectStartAria": "Begin effectbereik",
-  "editor.effectEndAria": "Einde effectbereik"
+  "editor.effectEndAria": "Einde effectbereik",
+  "settings.multiTrackTitle": "Meersporen-audio (3 sporen)",
+  "settings.multiTrackDesc": "Spoor 1: volledige mix (Discord/Windows), Spoor 2: Systeem, Spoor 3: Microfoon.",
+  "editor.audioPanelBtn": "Audio",
+  "editor.audioPanelTitle": "Audiomix",
+  "editor.audioSystem": "Systeem",
+  "editor.audioMic": "Microfoon",
+  "editor.audioMultiNote": "Spoor 2 en 3 worden bij export samengevoegd.",
+  "editor.audioFadeIn": "Fade-in",
+  "editor.audioFadeOut": "Fade-out",
+  "editor.audioNormalize": "Audio normaliseren (dynaudnorm + limiter)",
+  "editor.autoSwitchedAccurateAudio": "Audiomix, fade of normaliseren vereist framenauwkeurige modus; automatisch gewijzigd."
 }

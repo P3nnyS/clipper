@@ -311,5 +311,16 @@
   "editor.spotlightStrong": "Fort",
   "editor.focusZoomHint": "La plage sélectionnée zoome dans le cadre d’origine.",
   "editor.effectStartAria": "Début de la plage d’effet",
-  "editor.effectEndAria": "Fin de la plage d’effet"
+  "editor.effectEndAria": "Fin de la plage d’effet",
+  "settings.multiTrackTitle": "Audio multipiste (3 pistes)",
+  "settings.multiTrackDesc": "Piste 1 : Mix complet (Discord/Windows), Piste 2 : Système, Piste 3 : Microphone.",
+  "editor.audioPanelBtn": "Audio",
+  "editor.audioPanelTitle": "Mixage audio",
+  "editor.audioSystem": "Système",
+  "editor.audioMic": "Microphone",
+  "editor.audioMultiNote": "Les pistes 2 et 3 sont mixées à l'export.",
+  "editor.audioFadeIn": "Fondu entrée",
+  "editor.audioFadeOut": "Fondu sortie",
+  "editor.audioNormalize": "Normaliser l'audio (dynaudnorm + limiter)",
+  "editor.autoSwitchedAccurateAudio": "Le mixage, le fondu ou la normalisation nécessite le mode image par image ; activé automatiquement."
 }

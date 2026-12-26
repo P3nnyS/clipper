@@ -47,9 +47,26 @@ export interface TimeRange {
   endSecs: number;
 }
 
+export interface AudioMixOptions {
+  systemVolumePct: number;
+  micVolumePct: number;
+  muteSystem: boolean;
+  muteMic: boolean;
+  volumePct: number;
+  fadeInSecs: number;
+  fadeOutSecs: number;
+  normalizeAudio: boolean;
+}
+
 export interface EditorTimelineAssets {
   filmstripPath: string | null;
   waveformPeaks: number[];
+  audioTrackCount: number;
+  audioTrackTitles: string[];
+  systemWaveformPeaks: number[];
+  micWaveformPeaks: number[];
+  systemAudioPath: string | null;
+  micAudioPath: string | null;
 }
 
 export interface AppSettings {
@@ -61,6 +78,7 @@ export interface AppSettings {
   copyScreenshotToClipboard: boolean;
   micEnabled: boolean;
   systemAudioEnabled: boolean;
+  multiTrackAudio: boolean;
   systemAudioVolumePct: number;
   micVolumePct: number;
   qualityProfile: QualityProfile;
@@ -88,6 +106,7 @@ export interface SettingsPatch {
   copyScreenshotToClipboard?: boolean;
   micEnabled?: boolean;
   systemAudioEnabled?: boolean;
+  multiTrackAudio?: boolean;
   systemAudioVolumePct?: number;
   micVolumePct?: number;
   qualityProfile?: QualityProfile;
