@@ -286,5 +286,10 @@
   "editor.reloadVideo": "重新載入",
   "settings.clipsSubfolder": "剪輯子資料夾",
   "settings.screenshotsSubfolder": "截圖子資料夾",
-  "settings.legacyRootNote": "新剪輯會儲存在 clips/，新截圖會儲存在 screenshots/。根目錄中的舊檔案仍會顯示。"
+  "settings.legacyRootNote": "新剪輯會儲存在 clips/，新截圖會儲存在 screenshots/。根目錄中的舊檔案仍會顯示。",
+  "settings.overlayScale": "角標大小",
+  "settings.overlayCustomImage": "通知圖片",
+  "settings.overlayDefaultLogo": "預設 Clipper 標誌",
+  "settings.overlayChooseImage": "選擇圖片",
+  "settings.overlayPickTitle": "選擇通知圖片"
 }

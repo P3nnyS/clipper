@@ -286,5 +286,10 @@
   "editor.reloadVideo": "다시 로드",
   "settings.clipsSubfolder": "클립 하위 폴더",
   "settings.screenshotsSubfolder": "스크린샷 하위 폴더",
-  "settings.legacyRootNote": "새 클립은 clips/, 스크린샷은 screenshots/에 저장됩니다. 루트 폴더의 기존 파일도 계속 표시됩니다."
+  "settings.legacyRootNote": "새 클립은 clips/, 스크린샷은 screenshots/에 저장됩니다. 루트 폴더의 기존 파일도 계속 표시됩니다.",
+  "settings.overlayScale": "배지 크기",
+  "settings.overlayCustomImage": "알림 이미지",
+  "settings.overlayDefaultLogo": "기본 Clipper 로고",
+  "settings.overlayChooseImage": "이미지 선택",
+  "settings.overlayPickTitle": "알림 이미지 선택"
 }

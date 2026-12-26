@@ -286,5 +286,10 @@
   "editor.reloadVideo": "Reîncarcă",
   "settings.clipsSubfolder": "Subfolder clipuri",
   "settings.screenshotsSubfolder": "Subfolder capturi",
-  "settings.legacyRootNote": "Clipurile noi merg în clips/, iar capturile în screenshots/. Fișierele existente din rădăcină rămân vizibile."
+  "settings.legacyRootNote": "Clipurile noi merg în clips/, iar capturile în screenshots/. Fișierele existente din rădăcină rămân vizibile.",
+  "settings.overlayScale": "Dimensiune notificare",
+  "settings.overlayCustomImage": "Imagine notificare",
+  "settings.overlayDefaultLogo": "Sigla Clipper implicită",
+  "settings.overlayChooseImage": "Alege imaginea",
+  "settings.overlayPickTitle": "Alege imaginea de notificare"
 }

@@ -286,5 +286,10 @@
   "editor.reloadVideo": "Neu laden",
   "settings.clipsSubfolder": "Clips-Unterordner",
   "settings.screenshotsSubfolder": "Screenshots-Unterordner",
-  "settings.legacyRootNote": "Neue Clips werden in clips/ und Screenshots in screenshots/ gespeichert. Alte Dateien im Hauptordner bleiben sichtbar."
+  "settings.legacyRootNote": "Neue Clips werden in clips/ und Screenshots in screenshots/ gespeichert. Alte Dateien im Hauptordner bleiben sichtbar.",
+  "settings.overlayScale": "Größe der Einblendung",
+  "settings.overlayCustomImage": "Benachrichtigungsbild",
+  "settings.overlayDefaultLogo": "Standard-Clipper-Logo",
+  "settings.overlayChooseImage": "Bild wählen",
+  "settings.overlayPickTitle": "Benachrichtigungsbild auswählen"
 }

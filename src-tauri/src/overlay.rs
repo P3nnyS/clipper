@@ -1,29 +1,182 @@
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::ffmpeg::configure_background_command;
 use crate::monitor::{self, MonitorInfo};
-use crate::settings::OverlayCorner;
+use crate::settings::{self, OverlayCorner};
 
 pub const OVERLAY_WIDTH: i32 = 296;
 pub const OVERLAY_HEIGHT: i32 = 74;
 pub const OVERLAY_MARGIN: i32 = 28;
+const DEFAULT_LOGO_PNG: &[u8] = include_bytes!("../icons/128x128.png");
 
 static OVERLAY_GENERATION: AtomicU64 = AtomicU64::new(0);
 
+/// Computes DPI- and user-scale-aware overlay dimensions `(width, height, margin, total_scale)`.
+pub fn compute_overlay_dimensions(dpi: i32, scale_pct: u32) -> (i32, i32, i32, f32) {
+    let dpi_scale = (dpi.max(96) as f32 / 96.0).clamp(1.0, 2.5);
+    let user_scale = settings::sanitize_overlay_scale_pct(scale_pct) as f32 / 100.0;
+    let total_scale = dpi_scale * user_scale;
+    let width = (OVERLAY_WIDTH as f32 * total_scale).round().max(120.0) as i32;
+    let height = (OVERLAY_HEIGHT as f32 * total_scale).round().max(36.0) as i32;
+    let margin = (OVERLAY_MARGIN as f32 * dpi_scale).round().max(12.0) as i32;
+    (width, height, margin, total_scale)
+}
+
 /// Pure placement helper computing the overlay window's top-left pixel coordinates
-/// relative to the currently recorded DXGI monitor bounds.
+/// relative to the currently recorded DXGI monitor bounds, clamped so scaled badges
+/// never clip past the monitor edges.
 pub fn compute_overlay_origin(
     mon: &MonitorInfo,
     width: i32,
-    _height: i32,
+    height: i32,
     corner: OverlayCorner,
     margin: i32,
 ) -> (i32, i32) {
-    let x = match corner {
+    let raw_x = match corner {
         OverlayCorner::TopRight => mon.right - width - margin,
         OverlayCorner::TopLeft => mon.left + margin,
     };
-    let y = mon.top + margin;
-    (x, y)
+    let raw_y = mon.top + margin;
+    let max_x = (mon.right - width - margin).max(mon.left);
+    let min_x = (mon.left + margin).min(max_x);
+    let max_y = (mon.bottom - height - margin).max(mon.top);
+    let min_y = (mon.top + margin).min(max_y);
+    (raw_x.clamp(min_x, max_x), raw_y.clamp(min_y, max_y))
+}
+
+/// Decodes a PNG byte slice into tightly-packed 8-bit RGBA pixels using the existing `png` crate.
+pub fn decode_png_rgba_bytes(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder.read_info().ok()?;
+    let buf_size = reader.output_buffer_size()?;
+    let mut raw = vec![0u8; buf_size];
+    let info = reader.next_frame(&mut raw).ok()?;
+    if info.width == 0 || info.height == 0 {
+        return None;
+    }
+    let slice = &raw[..info.buffer_size()];
+    let count = (info.width as usize) * (info.height as usize);
+    let mut rgba = Vec::with_capacity(count * 4);
+    match info.color_type {
+        png::ColorType::Rgba => rgba.extend_from_slice(slice),
+        png::ColorType::Rgb => {
+            for px in slice.chunks_exact(3) {
+                rgba.extend_from_slice(&[px[0], px[1], px[2], 255]);
+            }
+        }
+        png::ColorType::Grayscale => {
+            for &g in slice {
+                rgba.extend_from_slice(&[g, g, g, 255]);
+            }
+        }
+        png::ColorType::GrayscaleAlpha => {
+            for px in slice.chunks_exact(2) {
+                rgba.extend_from_slice(&[px[0], px[0], px[0], px[1]]);
+            }
+        }
+        png::ColorType::Indexed => return None,
+    }
+    Some((info.width, info.height, rgba))
+}
+
+fn load_overlay_icon(custom_image_path: &str) -> Option<(u32, u32, Vec<u8>)> {
+    let trimmed = custom_image_path.trim();
+    if !trimmed.is_empty() {
+        if let Ok(bytes) = std::fs::read(trimmed) {
+            if let Some(decoded) = decode_png_rgba_bytes(&bytes) {
+                return Some(decoded);
+            }
+        }
+    }
+    decode_png_rgba_bytes(DEFAULT_LOGO_PNG)
+}
+
+/// Removes previously imported managed overlay icons inside `icons_dir`.
+pub fn clear_managed_overlay_icons(icons_dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(icons_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_file() {
+            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                if name.starts_with("overlay_icon_") && name.ends_with(".png") {
+                    let _ = std::fs::remove_file(path);
+                }
+            }
+        }
+    }
+}
+
+/// Imports a user-selected image (PNG/JPG/JPEG/WebP/BMP) into `<icons_dir>/overlay_icon_<nonce>.png`
+/// normalized to 256×256 via the bundled FFmpeg sidecar (or direct PNG validation fallback).
+pub fn import_overlay_image_to_png(
+    ffmpeg_path: Option<&Path>,
+    source_path: &Path,
+    icons_dir: &Path,
+) -> Result<PathBuf, String> {
+    if !source_path.is_file() {
+        return Err("Selected image file was not found.".to_string());
+    }
+    std::fs::create_dir_all(icons_dir)
+        .map_err(|err| format!("Failed to create overlay icons folder: {err}"))?;
+
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let dest = icons_dir.join(format!("overlay_icon_{nonce}.png"));
+    let part = icons_dir.join(format!("overlay_icon_{nonce}.part.png"));
+
+    let mut converted = false;
+    if let Some(ff) = ffmpeg_path {
+        let mut cmd = Command::new(ff);
+        cmd.args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+            .arg(source_path)
+            .args([
+                "-vf",
+                "scale=256:256:force_original_aspect_ratio=increase,crop=256:256",
+                "-frames:v",
+                "1",
+            ])
+            .arg(&part)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped());
+        configure_background_command(&mut cmd);
+        if let Ok(output) = cmd.output() {
+            if output.status.success() && part.is_file() {
+                if let Ok(bytes) = std::fs::read(&part) {
+                    if decode_png_rgba_bytes(&bytes).is_some() {
+                        converted = true;
+                    }
+                }
+            }
+        }
+    }
+
+    if !converted {
+        let _ = std::fs::remove_file(&part);
+        let bytes = std::fs::read(source_path)
+            .map_err(|err| format!("Failed to read selected image: {err}"))?;
+        if decode_png_rgba_bytes(&bytes).is_none() {
+            return Err("Unsupported or invalid image file (use PNG, JPG, WebP, or BMP).".to_string());
+        }
+        std::fs::write(&part, &bytes)
+            .map_err(|err| format!("Failed to save overlay image: {err}"))?;
+    }
+
+    // Remove previous managed icons only after the new image is safely written.
+    clear_managed_overlay_icons(icons_dir);
+    std::fs::rename(&part, &dest).map_err(|err| {
+        let _ = std::fs::remove_file(&part);
+        format!("Failed to finalize overlay image: {err}")
+    })?;
+    Ok(dest)
 }
 
 #[cfg(windows)]
@@ -85,7 +238,7 @@ mod imp {
         v.clamp(0.0, 1.0)
     }
 
-    fn draw_pill_background(pixels: &mut [u32], w: i32, h: i32, scale: f32) {
+    fn draw_pill_background(pixels: &mut [u32], w: i32, h: i32, scale: f32, draw_fallback_dot: bool) {
         let cx = w as f32 * 0.5;
         let cy = h as f32 * 0.5;
         let hx = cx - 1.5 * scale;
@@ -117,22 +270,23 @@ mod imp {
                     b = b * (1.0 - rim_a) + 35.0 * rim_a;
                 }
 
-                // Crisp amber recording indicator dot on left side
-                let dot_x = 30.0 * scale - cx;
-                let dot_y = 0.0;
-                let dot_d = (px - dot_x).hypot(py - dot_y) - 7.8 * scale;
-                let dot_a = clamp01(0.5 - dot_d);
-                if dot_a > 0.0 {
-                    r = r * (1.0 - dot_a) + 245.0 * dot_a;
-                    g = g * (1.0 - dot_a) + 166.0 * dot_a;
-                    b = b * (1.0 - dot_a) + 35.0 * dot_a;
-                }
-                let inner_d = (px - dot_x).hypot(py - dot_y) - 3.4 * scale;
-                let inner_a = clamp01(0.5 - inner_d);
-                if inner_a > 0.0 {
-                    r = r * (1.0 - inner_a) + 255.0 * inner_a;
-                    g = g * (1.0 - inner_a) + 247.0 * inner_a;
-                    b = b * (1.0 - inner_a) + 230.0 * inner_a;
+                if draw_fallback_dot {
+                    let dot_x = 30.0 * scale - cx;
+                    let dot_y = 0.0;
+                    let dot_d = (px - dot_x).hypot(py - dot_y) - 7.8 * scale;
+                    let dot_a = clamp01(0.5 - dot_d);
+                    if dot_a > 0.0 {
+                        r = r * (1.0 - dot_a) + 245.0 * dot_a;
+                        g = g * (1.0 - dot_a) + 166.0 * dot_a;
+                        b = b * (1.0 - dot_a) + 35.0 * dot_a;
+                    }
+                    let inner_d = (px - dot_x).hypot(py - dot_y) - 3.4 * scale;
+                    let inner_a = clamp01(0.5 - inner_d);
+                    if inner_a > 0.0 {
+                        r = r * (1.0 - inner_a) + 255.0 * inner_a;
+                        g = g * (1.0 - inner_a) + 247.0 * inner_a;
+                        b = b * (1.0 - inner_a) + 230.0 * inner_a;
+                    }
                 }
 
                 let pr = (r * fill_a).round().clamp(0.0, 255.0) as u32;
@@ -144,9 +298,121 @@ mod imp {
         }
     }
 
+    fn sample_bilinear_rgba(
+        src: &[u8],
+        src_w: u32,
+        src_h: u32,
+        sx: f32,
+        sy: f32,
+    ) -> (f32, f32, f32, f32) {
+        let max_x = (src_w - 1) as f32;
+        let max_y = (src_h - 1) as f32;
+        let cx = sx.clamp(0.0, max_x);
+        let cy = sy.clamp(0.0, max_y);
+        let x0 = cx.floor() as u32;
+        let y0 = cy.floor() as u32;
+        let x1 = (x0 + 1).min(src_w - 1);
+        let y1 = (y0 + 1).min(src_h - 1);
+        let fx = cx - x0 as f32;
+        let fy = cy - y0 as f32;
+
+        let px = |x: u32, y: u32| -> [f32; 4] {
+            let idx = ((y * src_w + x) * 4) as usize;
+            [
+                src[idx] as f32,
+                src[idx + 1] as f32,
+                src[idx + 2] as f32,
+                src[idx + 3] as f32 / 255.0,
+            ]
+        };
+
+        let p00 = px(x0, y0);
+        let p10 = px(x1, y0);
+        let p01 = px(x0, y1);
+        let p11 = px(x1, y1);
+
+        let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
+        let r = lerp(lerp(p00[0], p10[0], fx), lerp(p01[0], p11[0], fx), fy);
+        let g = lerp(lerp(p00[1], p10[1], fx), lerp(p01[1], p11[1], fx), fy);
+        let b = lerp(lerp(p00[2], p10[2], fx), lerp(p01[2], p11[2], fx), fy);
+        let a = lerp(lerp(p00[3], p10[3], fx), lerp(p01[3], p11[3], fx), fy);
+        (r, g, b, a)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn composite_rounded_icon(
+        pixels: &mut [u32],
+        canvas_w: i32,
+        canvas_h: i32,
+        icon_w: u32,
+        icon_h: u32,
+        icon_rgba: &[u8],
+        icon_x: i32,
+        icon_y: i32,
+        icon_size: i32,
+        corner_radius: f32,
+    ) {
+        if icon_size <= 0 || icon_w == 0 || icon_h == 0 {
+            return;
+        }
+        let side = icon_w.min(icon_h) as f32;
+        let crop_x = (icon_w as f32 - side) * 0.5;
+        let crop_y = (icon_h as f32 - side) * 0.5;
+        let half = icon_size as f32 * 0.5;
+
+        for dy in 0..icon_size {
+            let py = icon_y + dy;
+            if py < 0 || py >= canvas_h {
+                continue;
+            }
+            for dx in 0..icon_size {
+                let px = icon_x + dx;
+                if px < 0 || px >= canvas_w {
+                    continue;
+                }
+                let dist = sd_rounded_box(
+                    dx as f32 + 0.5 - half,
+                    dy as f32 + 0.5 - half,
+                    half,
+                    half,
+                    corner_radius.min(half),
+                );
+                let mask_a = clamp01(0.5 - dist);
+                if mask_a <= 0.001 {
+                    continue;
+                }
+
+                let u = ((dx as f32 + 0.5) / icon_size as f32) * (side - 1.0) + crop_x;
+                let v = ((dy as f32 + 0.5) / icon_size as f32) * (side - 1.0) + crop_y;
+                let (sr, sg, sb, sa) = sample_bilinear_rgba(icon_rgba, icon_w, icon_h, u, v);
+                let src_a = (sa * mask_a).clamp(0.0, 1.0);
+                if src_a <= 0.001 {
+                    continue;
+                }
+
+                let dst_idx = (py * canvas_w + px) as usize;
+                let dst = pixels[dst_idx];
+                let da = ((dst >> 24) & 0xFF) as f32 / 255.0;
+                let dr = ((dst >> 16) & 0xFF) as f32;
+                let dg = ((dst >> 8) & 0xFF) as f32;
+                let db = (dst & 0xFF) as f32;
+
+                // Source-over in premultiplied space so semi-transparent custom logos stay crisp.
+                let out_a = (src_a + da * (1.0 - src_a)).clamp(0.0, 1.0);
+                let out_r = (sr * src_a + dr * (1.0 - src_a)).round().clamp(0.0, 255.0) as u32;
+                let out_g = (sg * src_a + dg * (1.0 - src_a)).round().clamp(0.0, 255.0) as u32;
+                let out_b = (sb * src_a + db * (1.0 - src_a)).round().clamp(0.0, 255.0) as u32;
+                let out_a_u32 = (out_a * 255.0).round().clamp(0.0, 255.0) as u32;
+                pixels[dst_idx] = (out_a_u32 << 24) | (out_r << 16) | (out_g << 8) | out_b;
+            }
+        }
+    }
+
     pub fn spawn_overlay_thread(
         mon: Option<MonitorInfo>,
         corner: OverlayCorner,
+        scale_pct: u32,
+        custom_image_path: String,
         title: String,
         subtitle: String,
         generation: u64,
@@ -162,10 +428,21 @@ mod imp {
                 } else {
                     96
                 };
-                let scale = (dpi as f32 / 96.0).clamp(1.0, 2.5);
-                let width = (OVERLAY_WIDTH as f32 * scale).round() as i32;
-                let height = (OVERLAY_HEIGHT as f32 * scale).round() as i32;
-                let margin = (OVERLAY_MARGIN as f32 * scale).round() as i32;
+                let (mut width, mut height, margin, mut scale) =
+                    compute_overlay_dimensions(dpi, scale_pct);
+
+                if let Some(ref m) = mon {
+                    let max_w = (m.right - m.left - margin * 2).max(120);
+                    let max_h = (m.bottom - m.top - margin * 2).max(36);
+                    if width > max_w || height > max_h {
+                        let fit = (max_w as f32 / width as f32)
+                            .min(max_h as f32 / height as f32)
+                            .clamp(0.4, 1.0);
+                        width = (width as f32 * fit).round() as i32;
+                        height = (height as f32 * fit).round() as i32;
+                        scale *= fit;
+                    }
+                }
 
                 let (x, y) = if let Some(ref m) = mon {
                     compute_overlay_origin(m, width, height, corner, margin)
@@ -250,7 +527,29 @@ mod imp {
                 let old_bmp = SelectObject(hdc_mem, hbmp.into());
                 let pixel_count = (width * height) as usize;
                 let pixels = std::slice::from_raw_parts_mut(bits_ptr.cast::<u32>(), pixel_count);
-                draw_pill_background(pixels, width, height, scale);
+                let icon = load_overlay_icon(&custom_image_path);
+                draw_pill_background(pixels, width, height, scale, icon.is_none());
+
+                let text_left = if let Some((iw, ih, ref rgba)) = icon {
+                    let icon_size = (44.0 * scale).round().max(20.0) as i32;
+                    let icon_x = (14.0 * scale).round() as i32;
+                    let icon_y = ((height - icon_size) / 2).max(0);
+                    composite_rounded_icon(
+                        pixels,
+                        width,
+                        height,
+                        iw,
+                        ih,
+                        rgba,
+                        icon_x,
+                        icon_y,
+                        icon_size,
+                        10.0 * scale,
+                    );
+                    icon_x + icon_size + (12.0 * scale).round() as i32
+                } else {
+                    (55.0 * scale).round() as i32
+                };
 
                 // Render crisp larger white title + muted subtitle scaled for system DPI.
                 let _ = SetBkMode(hdc_mem, TRANSPARENT);
@@ -289,7 +588,6 @@ mod imp {
                     PCWSTR(font_name.as_ptr()),
                 );
 
-                let text_left = (55.0 * scale).round() as i32;
                 let text_right = width - (16.0 * scale).round() as i32;
 
                 let old_font = SelectObject(hdc_mem, title_font.into());
@@ -412,6 +710,8 @@ mod imp {
     pub fn spawn_overlay_thread(
         _mon: Option<MonitorInfo>,
         _corner: OverlayCorner,
+        _scale_pct: u32,
+        _custom_image_path: String,
         _title: String,
         _subtitle: String,
         _generation: u64,
@@ -420,10 +720,12 @@ mod imp {
 }
 
 /// Displays the non-activating, capture-excluded Win32 corner notification for ~2.2 seconds
-/// on the target DXGI monitor with custom title and subtitle.
+/// on the target DXGI monitor with custom scale, icon image, title, and subtitle.
 pub fn show_overlay_badge(
     active_output_idx: u32,
     corner: OverlayCorner,
+    scale_pct: u32,
+    custom_image_path: String,
     title: String,
     subtitle: String,
 ) {
@@ -436,7 +738,15 @@ pub fn show_overlay_badge(
         .or_else(|| monitors.first())
         .cloned();
 
-    imp::spawn_overlay_thread(target, corner, title, subtitle, generation);
+    imp::spawn_overlay_thread(
+        target,
+        corner,
+        scale_pct,
+        custom_image_path,
+        title,
+        subtitle,
+        generation,
+    );
 }
 
 #[cfg(test)]
@@ -470,5 +780,45 @@ mod tests {
             compute_overlay_origin(&mon, OVERLAY_WIDTH, OVERLAY_HEIGHT, OverlayCorner::TopLeft, OVERLAY_MARGIN),
             (-1892, 166)
         );
+    }
+
+    #[test]
+    fn scales_overlay_dimensions_within_bounds_and_decodes_default_logo() {
+        let (w60, h60, _, s60) = compute_overlay_dimensions(96, 20); // clamped to 60%
+        let (w100, h100, m100, s100) = compute_overlay_dimensions(96, 100);
+        let (w180, h180, _, s180) = compute_overlay_dimensions(96, 250); // clamped to 180%
+
+        assert!((s60 - 0.6).abs() < 0.01);
+        assert!((s100 - 1.0).abs() < 0.01);
+        assert!((s180 - 1.8).abs() < 0.01);
+        assert!(w60 < w100 && w100 < w180);
+        assert!(h60 < h100 && h100 < h180);
+        assert_eq!((w100, h100, m100), (OVERLAY_WIDTH, OVERLAY_HEIGHT, OVERLAY_MARGIN));
+
+        // 150% DPI * 180% user scale
+        let (whi, hhi, mhi, _) = compute_overlay_dimensions(144, 180);
+        assert!(whi > w180 && hhi > h180 && mhi > m100);
+
+        // Origin stays inside small monitor bounds even at large sizes.
+        let small_mon = MonitorInfo {
+            output_idx: 0,
+            device_name: "\\\\.\\DISPLAY1".to_string(),
+            display_name: "Tiny".to_string(),
+            width: 400,
+            height: 200,
+            refresh_hz: 60,
+            is_primary: true,
+            left: 0,
+            top: 0,
+            right: 400,
+            bottom: 200,
+        };
+        let (ox, oy) = compute_overlay_origin(&small_mon, 500, 120, OverlayCorner::TopRight, 28);
+        assert_eq!((ox, oy), (0, 28));
+
+        // Embedded default Clipper logo decodes cleanly.
+        let (lw, lh, rgba) = decode_png_rgba_bytes(DEFAULT_LOGO_PNG).expect("valid default logo");
+        assert!(lw >= 32 && lh >= 32);
+        assert_eq!(rgba.len(), (lw * lh * 4) as usize);
     }
 }

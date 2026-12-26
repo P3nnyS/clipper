@@ -1136,6 +1136,8 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
         overlay::show_overlay_badge(
             active_output_idx,
             settings.overlay_corner,
+            settings.overlay_scale_pct,
+            settings.overlay_custom_image_path.clone(),
             title.to_string(),
             subtitle,
         );

@@ -286,5 +286,10 @@
   "editor.reloadVideo": "Презареди",
   "settings.clipsSubfolder": "Подпапка за клипове",
   "settings.screenshotsSubfolder": "Подпапка за снимки",
-  "settings.legacyRootNote": "Новите клипове отиват в clips/, а снимките в screenshots/. Старите файлове в основната папка остават видими."
+  "settings.legacyRootNote": "Новите клипове отиват в clips/, а снимките в screenshots/. Старите файлове в основната папка остават видими.",
+  "settings.overlayScale": "Размер на известието",
+  "settings.overlayCustomImage": "Изображение за известие",
+  "settings.overlayDefaultLogo": "Лого по подразбиране на Clipper",
+  "settings.overlayChooseImage": "Избор на изображение",
+  "settings.overlayPickTitle": "Избор на изображение за известие"
 }

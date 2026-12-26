@@ -286,5 +286,10 @@
   "editor.reloadVideo": "Recharger",
   "settings.clipsSubfolder": "Sous-dossier clips",
   "settings.screenshotsSubfolder": "Sous-dossier captures",
-  "settings.legacyRootNote": "Les nouveaux clips vont dans clips/ et les captures dans screenshots/. Les anciens fichiers à la racine restent visibles."
+  "settings.legacyRootNote": "Les nouveaux clips vont dans clips/ et les captures dans screenshots/. Les anciens fichiers à la racine restent visibles.",
+  "settings.overlayScale": "Taille du badge",
+  "settings.overlayCustomImage": "Image de notification",
+  "settings.overlayDefaultLogo": "Logo Clipper par défaut",
+  "settings.overlayChooseImage": "Choisir une image",
+  "settings.overlayPickTitle": "Choisir une image de notification"
 }

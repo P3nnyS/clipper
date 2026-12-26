@@ -286,5 +286,10 @@
   "editor.reloadVideo": "Przeładuj",
   "settings.clipsSubfolder": "Podfolder klipów",
   "settings.screenshotsSubfolder": "Podfolder zrzutów",
-  "settings.legacyRootNote": "Nowe klipy trafiają do clips/, a zrzuty do screenshots/. Istniejące pliki w folderze głównym pozostają widoczne."
+  "settings.legacyRootNote": "Nowe klipy trafiają do clips/, a zrzuty do screenshots/. Istniejące pliki w folderze głównym pozostają widoczne.",
+  "settings.overlayScale": "Rozmiar powiadomienia",
+  "settings.overlayCustomImage": "Obraz powiadomienia",
+  "settings.overlayDefaultLogo": "Domyślne logo Clipper",
+  "settings.overlayChooseImage": "Wybierz obraz",
+  "settings.overlayPickTitle": "Wybierz obraz powiadomienia"
 }

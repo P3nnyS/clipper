@@ -286,5 +286,10 @@
   "editor.reloadVideo": "I-reload",
   "settings.clipsSubfolder": "Subfolder ng Clips",
   "settings.screenshotsSubfolder": "Subfolder ng Screenshots",
-  "settings.legacyRootNote": "Napupunta ang bagong clips sa clips/ at screenshots sa screenshots/. Nakikita pa rin ang lumang file sa root folder."
+  "settings.legacyRootNote": "Napupunta ang bagong clips sa clips/ at screenshots sa screenshots/. Nakikita pa rin ang lumang file sa root folder.",
+  "settings.overlayScale": "Laki ng Badge",
+  "settings.overlayCustomImage": "Larawan ng Notipikasyon",
+  "settings.overlayDefaultLogo": "Default na logo ng Clipper",
+  "settings.overlayChooseImage": "Pumili ng Larawan",
+  "settings.overlayPickTitle": "Pumili ng Larawan ng Notipikasyon"
 }

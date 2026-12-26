@@ -286,5 +286,10 @@
   "editor.reloadVideo": "إعادة التحميل",
   "settings.clipsSubfolder": "مجلد المقاطع الفرعي",
   "settings.screenshotsSubfolder": "مجلد اللقطات الفرعي",
-  "settings.legacyRootNote": "تُحفظ المقاطع الجديدة في clips/ واللقطات في screenshots/. تبقى الملفات السابقة في المجلد الرئيسي مرئية."
+  "settings.legacyRootNote": "تُحفظ المقاطع الجديدة في clips/ واللقطات في screenshots/. تبقى الملفات السابقة في المجلد الرئيسي مرئية.",
+  "settings.overlayScale": "حجم الإشعار",
+  "settings.overlayCustomImage": "صورة الإشعار",
+  "settings.overlayDefaultLogo": "شعار Clipper الافتراضي",
+  "settings.overlayChooseImage": "اختر صورة",
+  "settings.overlayPickTitle": "اختر صورة الإشعار"
 }

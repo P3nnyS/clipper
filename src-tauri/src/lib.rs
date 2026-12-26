@@ -108,6 +108,9 @@ pub fn run() {
             let clips_dir = PathBuf::from(&initial_settings.clips_dir);
             let _ = library::ensure_media_subdirs(&clips_dir);
             settings::grant_clips_dir_asset_scope(app.handle(), &clips_dir);
+            let overlay_icons = settings::overlay_icons_dir(app.handle());
+            let _ = std::fs::create_dir_all(&overlay_icons);
+            settings::grant_overlay_icons_asset_scope(app.handle(), &overlay_icons);
 
             // Reconcile OS autostart registry entry with persisted settings.json.
             if initial_settings.autostart_enabled {
@@ -173,6 +176,7 @@ pub fn run() {
             commands::open_clips_folder,
             commands::pick_clips_directory,
             commands::pick_sound_file,
+            commands::pick_overlay_image,
             commands::preview_sound,
             commands::preview_overlay,
             commands::get_editor_timeline_assets,

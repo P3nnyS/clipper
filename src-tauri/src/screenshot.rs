@@ -363,6 +363,8 @@ pub async fn capture_screenshot(app: &AppHandle) -> Result<ClipSavePayload, Stri
         overlay::show_overlay_badge(
             target_idx,
             settings.overlay_corner,
+            settings.overlay_scale_pct,
+            settings.overlay_custom_image_path.clone(),
             title.to_string(),
             subtitle,
         );

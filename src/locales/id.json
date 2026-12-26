@@ -286,5 +286,10 @@
   "editor.reloadVideo": "Muat Ulang",
   "settings.clipsSubfolder": "Subfolder Klip",
   "settings.screenshotsSubfolder": "Subfolder Screenshot",
-  "settings.legacyRootNote": "Klip baru disimpan di clips/ dan screenshot di screenshots/. Berkas lama di folder utama tetap terlihat."
+  "settings.legacyRootNote": "Klip baru disimpan di clips/ dan screenshot di screenshots/. Berkas lama di folder utama tetap terlihat.",
+  "settings.overlayScale": "Ukuran Lencana",
+  "settings.overlayCustomImage": "Gambar Notifikasi",
+  "settings.overlayDefaultLogo": "Logo default Clipper",
+  "settings.overlayChooseImage": "Pilih Gambar",
+  "settings.overlayPickTitle": "Pilih Gambar Notifikasi"
 }

@@ -65,6 +65,10 @@ pub async fn update_settings(
     let new_hotkey = patch.hotkey.clone();
     let new_screenshot_hotkey = patch.screenshot_hotkey.clone();
     let new_clips_dir = patch.clips_dir.clone();
+    let cleared_overlay_image = patch
+        .overlay_custom_image_path
+        .as_deref()
+        .is_some_and(|p| p.trim().is_empty());
     let new_autostart = patch.autostart_enabled;
 
     if let Some(enabled) = new_autostart {
@@ -103,6 +107,11 @@ pub async fn update_settings(
         let _ = library::ensure_media_subdirs(&path);
         settings::grant_clips_dir_asset_scope(&app, &path);
         let _ = app.emit(CLIPS_CHANGED_EVENT, ());
+    }
+
+    if cleared_overlay_image {
+        let icons_dir = settings::overlay_icons_dir(&app);
+        overlay::clear_managed_overlay_icons(&icons_dir);
     }
 
     tray::sync_tray(&app, status, updated.show_tray_status_badge);
@@ -382,7 +391,49 @@ pub fn preview_sound(
 }
 
 #[tauri::command]
-pub fn preview_overlay(app: AppHandle) {
+pub async fn pick_overlay_image(
+    app: AppHandle,
+    title: Option<String>,
+) -> Result<Option<String>, AppError> {
+    let dialog_title = title.unwrap_or_else(|| "Choose Notification Image".to_string());
+    let app_for_dialog = app.clone();
+    let picked = tokio::task::spawn_blocking(move || {
+        app_for_dialog
+            .dialog()
+            .file()
+            .set_title(&dialog_title)
+            .add_filter("Image Files", &["png", "jpg", "jpeg", "webp", "bmp"])
+            .blocking_pick_file()
+    })
+    .await
+    .map_err(|err| AppError::Settings(err.to_string()))?;
+
+    let Some(file) = picked else {
+        return Ok(None);
+    };
+
+    let source_path = PathBuf::from(file.to_string());
+    let icons_dir = settings::overlay_icons_dir(&app);
+    let ffmpeg_path = app.state::<AppState>().ffmpeg_binary_path();
+    let icons_dir_clone = icons_dir.clone();
+
+    let saved = tokio::task::spawn_blocking(move || {
+        overlay::import_overlay_image_to_png(ffmpeg_path.as_deref(), &source_path, &icons_dir_clone)
+    })
+    .await
+    .map_err(|err| AppError::Settings(err.to_string()))?
+    .map_err(AppError::Settings)?;
+
+    settings::grant_overlay_icons_asset_scope(&app, &icons_dir);
+    Ok(Some(saved.to_string_lossy().into_owned()))
+}
+
+#[tauri::command]
+pub fn preview_overlay(
+    app: AppHandle,
+    scale_pct: Option<u32>,
+    custom_image_path: Option<String>,
+) {
     let state = app.state::<AppState>();
     let settings = state.current_settings();
     let s = crate::i18n::strings(&settings.language);
@@ -390,6 +441,8 @@ pub fn preview_overlay(app: AppHandle) {
     overlay::show_overlay_badge(
         state.active_output_idx(),
         settings.overlay_corner,
+        scale_pct.unwrap_or(settings.overlay_scale_pct),
+        custom_image_path.unwrap_or(settings.overlay_custom_image_path),
         s.clip_saved_title.to_string(),
         subtitle,
     );

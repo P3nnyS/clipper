@@ -286,5 +286,10 @@
   "editor.reloadVideo": "再読み込み",
   "settings.clipsSubfolder": "クリップ サブフォルダー",
   "settings.screenshotsSubfolder": "スクリーンショット サブフォルダー",
-  "settings.legacyRootNote": "新しいクリップは clips/、スクリーンショットは screenshots/ に保存されます。ルート内の既存ファイルも引き続き表示されます。"
+  "settings.legacyRootNote": "新しいクリップは clips/、スクリーンショットは screenshots/ に保存されます。ルート内の既存ファイルも引き続き表示されます。",
+  "settings.overlayScale": "バッジサイズ",
+  "settings.overlayCustomImage": "通知画像",
+  "settings.overlayDefaultLogo": "デフォルトの Clipper ロゴ",
+  "settings.overlayChooseImage": "画像を選択",
+  "settings.overlayPickTitle": "通知画像を選択"
 }

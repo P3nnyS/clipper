@@ -286,5 +286,10 @@
   "editor.reloadVideo": "Reload",
   "settings.clipsSubfolder": "Clips Subfolder",
   "settings.screenshotsSubfolder": "Screenshots Subfolder",
-  "settings.legacyRootNote": "New clips go into clips/ and screenshots into screenshots/. Existing files in the root folder stay visible."
+  "settings.legacyRootNote": "New clips go into clips/ and screenshots into screenshots/. Existing files in the root folder stay visible.",
+  "settings.overlayScale": "Badge Size",
+  "settings.overlayCustomImage": "Notification Image",
+  "settings.overlayDefaultLogo": "Default Clipper logo",
+  "settings.overlayChooseImage": "Choose Image",
+  "settings.overlayPickTitle": "Choose Notification Image"
 }

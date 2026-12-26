@@ -367,6 +367,12 @@ impl AppState {
         if let Some(corner) = patch.overlay_corner {
             next.overlay_corner = corner;
         }
+        if let Some(scale_pct) = patch.overlay_scale_pct {
+            next.overlay_scale_pct = scale_pct;
+        }
+        if let Some(custom_img) = patch.overlay_custom_image_path {
+            next.overlay_custom_image_path = custom_img;
+        }
         if let Some(autostart) = patch.autostart_enabled {
             next.autostart_enabled = autostart;
         }

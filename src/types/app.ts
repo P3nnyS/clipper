@@ -67,6 +67,8 @@ export interface AppSettings {
   customSoundPath: string;
   overlayEnabled: boolean;
   overlayCorner: OverlayCorner;
+  overlayScalePct: number;
+  overlayCustomImagePath: string;
   autostartEnabled: boolean;
   monitorMode: MonitorMode;
 }
@@ -92,6 +94,8 @@ export interface SettingsPatch {
   customSoundPath?: string;
   overlayEnabled?: boolean;
   overlayCorner?: OverlayCorner;
+  overlayScalePct?: number;
+  overlayCustomImagePath?: string;
   autostartEnabled?: boolean;
   monitorMode?: MonitorMode;
 }

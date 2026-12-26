@@ -286,5 +286,10 @@
   "editor.reloadVideo": "Recargar",
   "settings.clipsSubfolder": "Subcarpeta de clips",
   "settings.screenshotsSubfolder": "Subcarpeta de capturas",
-  "settings.legacyRootNote": "Los nuevos clips van a clips/ y las capturas a screenshots/. Los archivos antiguos en la raíz siguen visibles."
+  "settings.legacyRootNote": "Los nuevos clips van a clips/ y las capturas a screenshots/. Los archivos antiguos en la raíz siguen visibles.",
+  "settings.overlayScale": "Tamaño del aviso",
+  "settings.overlayCustomImage": "Imagen del aviso",
+  "settings.overlayDefaultLogo": "Logotipo predeterminado de Clipper",
+  "settings.overlayChooseImage": "Elegir imagen",
+  "settings.overlayPickTitle": "Elegir imagen de notificación"
 }

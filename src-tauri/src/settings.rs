@@ -11,6 +11,10 @@ pub const DEFAULT_HOTKEY: &str = "Ctrl+Shift+F10";
 pub const DEFAULT_SCREENSHOT_HOTKEY: &str = "Ctrl+Shift+F11";
 pub const DEFAULT_CLIP_DURATION_SECS: u32 = 30;
 pub const SEGMENT_DURATION_SECS: u32 = 1;
+pub const OVERLAY_SCALE_MIN_PCT: u32 = 60;
+pub const OVERLAY_SCALE_MAX_PCT: u32 = 180;
+pub const OVERLAY_SCALE_DEFAULT_PCT: u32 = 100;
+pub const OVERLAY_ICONS_DIR_NAME: &str = "overlay_icons";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum OverlayCorner {
@@ -75,6 +79,10 @@ pub struct AppSettings {
     /// Ultra-light Win32 layered corner badge (`WDA_EXCLUDEFROMCAPTURE`).
     pub overlay_enabled: bool,
     pub overlay_corner: OverlayCorner,
+    /// Overlay scale percentage (60..=180, default 100).
+    pub overlay_scale_pct: u32,
+    /// Optional custom image path copied into `overlay_icons/`; empty uses default Clipper logo.
+    pub overlay_custom_image_path: String,
     pub autostart_enabled: bool,
     pub monitor_mode: MonitorMode,
 }
@@ -102,6 +110,8 @@ impl Default for AppSettings {
             custom_sound_path: String::new(),
             overlay_enabled: true,
             overlay_corner: OverlayCorner::default(),
+            overlay_scale_pct: OVERLAY_SCALE_DEFAULT_PCT,
+            overlay_custom_image_path: String::new(),
             autostart_enabled: false,
             monitor_mode: MonitorMode::default(),
         }
@@ -131,6 +141,8 @@ pub struct SettingsPatch {
     pub custom_sound_path: Option<String>,
     pub overlay_enabled: Option<bool>,
     pub overlay_corner: Option<OverlayCorner>,
+    pub overlay_scale_pct: Option<u32>,
+    pub overlay_custom_image_path: Option<String>,
     pub autostart_enabled: Option<bool>,
     pub monitor_mode: Option<MonitorMode>,
 }
@@ -180,6 +192,24 @@ pub fn sanitize_fps(fps: u32) -> u32 {
     if fps >= 60 { 60 } else { 30 }
 }
 
+pub fn overlay_icons_dir(app: &AppHandle) -> PathBuf {
+    if let Ok(config_dir) = app.path().app_config_dir() {
+        return config_dir.join(OVERLAY_ICONS_DIR_NAME);
+    }
+    if let Ok(data_dir) = app.path().app_data_dir() {
+        return data_dir.join(OVERLAY_ICONS_DIR_NAME);
+    }
+    PathBuf::from(OVERLAY_ICONS_DIR_NAME)
+}
+
+pub fn grant_overlay_icons_asset_scope(app: &AppHandle, dir: &Path) {
+    let _ = app.asset_protocol_scope().allow_directory(dir, false);
+}
+
+pub fn sanitize_overlay_scale_pct(pct: u32) -> u32 {
+    pct.clamp(OVERLAY_SCALE_MIN_PCT, OVERLAY_SCALE_MAX_PCT)
+}
+
 pub fn sanitize_volume_pct(pct: u32) -> u32 {
     pct.min(200)
 }
@@ -192,6 +222,8 @@ pub fn normalize_settings(mut settings: AppSettings, fallback_clips_dir: &Path) 
     settings.mic_volume_pct = sanitize_volume_pct(settings.mic_volume_pct);
     settings.sound_volume_pct = sanitize_volume_pct(settings.sound_volume_pct);
     settings.custom_sound_path = settings.custom_sound_path.trim().to_string();
+    settings.overlay_scale_pct = sanitize_overlay_scale_pct(settings.overlay_scale_pct);
+    settings.overlay_custom_image_path = settings.overlay_custom_image_path.trim().to_string();
     settings.max_storage_gb = settings.max_storage_gb.min(500);
     if settings.hotkey.trim().is_empty() {
         settings.hotkey = DEFAULT_HOTKEY.to_string();
@@ -281,6 +313,8 @@ mod tests {
             custom_sound_path: "C:\\Sounds\\pop.wav".to_string(),
             overlay_enabled: false,
             overlay_corner: OverlayCorner::TopLeft,
+            overlay_scale_pct: 250,
+            overlay_custom_image_path: "C:\\Icons\\badge.png".to_string(),
             autostart_enabled: true,
             monitor_mode: MonitorMode::Fixed { output_idx: 1 },
         };
@@ -308,6 +342,8 @@ mod tests {
         assert_eq!(reloaded.custom_sound_path, "C:\\Sounds\\pop.wav");
         assert!(!reloaded.overlay_enabled);
         assert_eq!(reloaded.overlay_corner, OverlayCorner::TopLeft);
+        assert_eq!(reloaded.overlay_scale_pct, OVERLAY_SCALE_MAX_PCT);
+        assert_eq!(reloaded.overlay_custom_image_path, "C:\\Icons\\badge.png");
         assert_eq!(reloaded.monitor_mode, MonitorMode::Fixed { output_idx: 1 });
 
         let _ = std::fs::remove_dir_all(&dir);
@@ -357,6 +393,11 @@ mod tests {
         assert_eq!(loaded.hotkey, "Ctrl+Shift+F10");
         assert_eq!(loaded.screenshot_hotkey, DEFAULT_SCREENSHOT_HOTKEY);
         assert!(loaded.copy_screenshot_to_clipboard);
+        assert_eq!(loaded.overlay_scale_pct, OVERLAY_SCALE_DEFAULT_PCT);
+        assert_eq!(loaded.overlay_custom_image_path, "");
+        assert_eq!(sanitize_overlay_scale_pct(10), OVERLAY_SCALE_MIN_PCT);
+        assert_eq!(sanitize_overlay_scale_pct(135), 135);
+        assert_eq!(sanitize_overlay_scale_pct(999), OVERLAY_SCALE_MAX_PCT);
         assert_eq!(loaded.fps, 60);
 
         let _ = std::fs::remove_dir_all(&dir);

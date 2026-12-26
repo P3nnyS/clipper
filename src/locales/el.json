@@ -286,5 +286,10 @@
   "editor.reloadVideo": "Επαναφόρτωση",
   "settings.clipsSubfolder": "Υποφάκελος κλιπ",
   "settings.screenshotsSubfolder": "Υποφάκελος στιγμιότυπων",
-  "settings.legacyRootNote": "Τα νέα κλιπ αποθηκεύονται στο clips/ και τα στιγμιότυπα στο screenshots/. Τα παλαιά αρχεία στον ριζικό φάκελο παραμένουν ορατά."
+  "settings.legacyRootNote": "Τα νέα κλιπ αποθηκεύονται στο clips/ και τα στιγμιότυπα στο screenshots/. Τα παλαιά αρχεία στον ριζικό φάκελο παραμένουν ορατά.",
+  "settings.overlayScale": "Μέγεθος ειδοποίησης",
+  "settings.overlayCustomImage": "Εικόνα ειδοποίησης",
+  "settings.overlayDefaultLogo": "Προεπιλεγμένο λογότυπο Clipper",
+  "settings.overlayChooseImage": "Επιλογή εικόνας",
+  "settings.overlayPickTitle": "Επιλογή εικόνας ειδοποίησης"
 }

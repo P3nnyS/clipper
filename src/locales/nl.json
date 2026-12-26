@@ -286,5 +286,10 @@
   "editor.reloadVideo": "Herladen",
   "settings.clipsSubfolder": "Submap clips",
   "settings.screenshotsSubfolder": "Submap screenshots",
-  "settings.legacyRootNote": "Nieuwe clips gaan naar clips/ en screenshots naar screenshots/. Bestaande bestanden in de hoofdmap blijven zichtbaar."
+  "settings.legacyRootNote": "Nieuwe clips gaan naar clips/ en screenshots naar screenshots/. Bestaande bestanden in de hoofdmap blijven zichtbaar.",
+  "settings.overlayScale": "Badgegrootte",
+  "settings.overlayCustomImage": "Meldingsafbeelding",
+  "settings.overlayDefaultLogo": "Standaard Clipper-logo",
+  "settings.overlayChooseImage": "Afbeelding kiezen",
+  "settings.overlayPickTitle": "Meldingsafbeelding kiezen"
 }

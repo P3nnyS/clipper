@@ -59,6 +59,8 @@ const BROWSER_PREVIEW_SNAPSHOT: AppSnapshot = {
     customSoundPath: "",
     overlayEnabled: true,
     overlayCorner: "top-right",
+    overlayScalePct: 100,
+    overlayCustomImagePath: "",
     autostartEnabled: false,
     monitorMode: { kind: "fixed", outputIdx: 0 },
   },
@@ -242,11 +244,21 @@ export async function previewSound(params?: {
   await invoke("preview_sound", params ?? {});
 }
 
-export async function previewOverlay(): Promise<void> {
+export async function pickOverlayImage(title?: string): Promise<string | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  return invoke<string | null>("pick_overlay_image", { title: title ?? null });
+}
+
+export async function previewOverlay(params?: {
+  scalePct?: number;
+  customImagePath?: string;
+}): Promise<void> {
   if (!isTauriRuntime()) {
     return;
   }
-  await invoke("preview_overlay");
+  await invoke("preview_overlay", params ?? {});
 }
 
 export async function getEditorTimelineAssets(
