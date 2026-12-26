@@ -11,6 +11,7 @@ import type {
   CropRegion,
   EditorTimelineAssets,
   GifExportResult,
+  LibraryMetaMap,
   MonitorInfo,
   RecorderMetricsEvent,
   RecordingStatus,
@@ -22,6 +23,7 @@ import type {
 export const APP_STATE_CHANGED_EVENT = "app-state-changed";
 export const RECORDER_METRICS_EVENT = "recorder-metrics";
 export const CLIPS_CHANGED_EVENT = "clips-changed";
+export const LIBRARY_META_CHANGED_EVENT = "library-meta-changed";
 export const CLIP_SAVED_EVENT = "clip-saved";
 export const CLIP_READY_EVENT = "clip-ready";
 export const CLIP_FAILED_EVENT = "clip-failed";
@@ -200,6 +202,54 @@ export async function deleteClip(path: string): Promise<void> {
     return;
   }
   await invoke("delete_clip", { path });
+}
+
+export async function getLibraryMeta(): Promise<LibraryMetaMap> {
+  if (!isTauriRuntime()) {
+    return {};
+  }
+  return invoke<LibraryMetaMap>("get_library_meta");
+}
+
+export async function setMediaFavorite(id: string, favorite: boolean): Promise<LibraryMetaMap> {
+  if (!isTauriRuntime()) {
+    return {};
+  }
+  return invoke<LibraryMetaMap>("set_media_favorite", { id, favorite });
+}
+
+export async function setMediaTags(id: string, tags: string[]): Promise<LibraryMetaMap> {
+  if (!isTauriRuntime()) {
+    return {};
+  }
+  return invoke<LibraryMetaMap>("set_media_tags", { id, tags });
+}
+
+export async function bulkUpdateLibraryMeta(params: {
+  ids: string[];
+  favorite?: boolean;
+  addTag?: string;
+}): Promise<LibraryMetaMap> {
+  if (!isTauriRuntime()) {
+    return {};
+  }
+  return invoke<LibraryMetaMap>("bulk_update_library_meta", params);
+}
+
+export async function bulkDeleteClips(paths: string[]): Promise<number> {
+  if (!isTauriRuntime()) {
+    return 0;
+  }
+  return invoke<number>("bulk_delete_clips", { paths });
+}
+
+export async function subscribeLibraryMetaChanged(handler: () => void): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen(LIBRARY_META_CHANGED_EVENT, () => {
+    handler();
+  });
 }
 
 export async function revealClipInFolder(path: string): Promise<void> {

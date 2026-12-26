@@ -339,5 +339,19 @@
   "editor.gifSaved": "تم حفظ GIF: {name}",
   "editor.openExportsFolder": "فتح المجلد",
   "editor.copyPath": "نسخ المسار",
-  "editor.pathCopied": "تم نسخ المسار."
+  "editor.pathCopied": "تم نسخ المسار.",
+  "library.filterAll": "الكل",
+  "library.filterFavorites": "المفضلة",
+  "library.toggleFavorite": "تبديل المفضلة",
+  "library.addTag": "وسم",
+  "library.removeTag": "إزالة الوسم",
+  "library.tagPlaceholder": "إضافة وسم…",
+  "library.selectMode": "تحديد",
+  "library.doneSelect": "تم",
+  "library.selectAllFiltered": "تحديد الكل (المصفّى)",
+  "library.selectedCount": "{count} محدد",
+  "library.bulkFavorite": "تفضيل",
+  "library.bulkUnfavorite": "إلغاء التفضيل",
+  "library.bulkAddTag": "إضافة وسم",
+  "library.bulkDelete": "حذف المحدد"
 }

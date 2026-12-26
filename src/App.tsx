@@ -25,6 +25,7 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
   const {
     snapshot,
     clips,
+    libraryMeta,
     clipsLoading,
     isSavingClip,
     isTakingScreenshot,
@@ -36,6 +37,10 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
     patchSettings,
     refreshEncoders,
     refreshClips,
+    toggleFavorite,
+    updateMediaTags,
+    bulkUpdateMeta,
+    bulkRemoveClips,
     captureClipNow,
     captureScreenshotNow,
     removeClipLocal,
@@ -110,11 +115,16 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
             <ClipsPage
               snapshot={snapshot}
               clips={videoClips}
+              libraryMeta={libraryMeta}
               clipsLoading={clipsLoading}
               isSavingClip={isSavingClip}
               onCaptureClipNow={() => void captureClipNow()}
               onRefreshClips={() => void refreshClips()}
               onClipDeleted={removeClipLocal}
+              onToggleFavorite={(id) => void toggleFavorite(id)}
+              onUpdateTags={(id, tags) => void updateMediaTags(id, tags)}
+              onBulkUpdateMeta={(p) => void bulkUpdateMeta(p)}
+              onBulkDelete={(items) => void bulkRemoveClips(items)}
               onOpenInEditor={handleOpenInEditor}
               onNavigate={setActivePage}
             />
@@ -124,6 +134,7 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
             <ScreenshotsPage
               snapshot={snapshot}
               screenshots={screenshots}
+              libraryMeta={libraryMeta}
               mediaVersions={mediaVersions}
               loading={clipsLoading}
               isTakingScreenshot={isTakingScreenshot}
@@ -133,6 +144,10 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
               onTakeScreenshotNow={() => void captureScreenshotNow()}
               onRefresh={() => void refreshClips()}
               onDeleted={removeClipLocal}
+              onToggleFavorite={(id) => void toggleFavorite(id)}
+              onUpdateTags={(id, tags) => void updateMediaTags(id, tags)}
+              onBulkUpdateMeta={(p) => void bulkUpdateMeta(p)}
+              onBulkDelete={(items) => void bulkRemoveClips(items)}
             />
           )}
 
@@ -160,8 +175,11 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
               screenshots={screenshots}
               selectedClip={editingClip}
               selectedScreenshot={editingScreenshot}
+              libraryMeta={libraryMeta}
               mediaVersions={mediaVersions}
               activeEncoderName={snapshot?.encoderReport.active?.ffmpegName}
+              onToggleFavorite={(id) => void toggleFavorite(id)}
+              onUpdateTags={(id, tags) => void updateMediaTags(id, tags)}
               onSelectClip={setEditingClip}
               onSelectScreenshot={setEditingScreenshot}
               onClipUpdated={(updated) => {

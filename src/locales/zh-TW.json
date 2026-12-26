@@ -339,5 +339,19 @@
   "editor.gifSaved": "GIF 已儲存：{name}",
   "editor.openExportsFolder": "開啟資料夾",
   "editor.copyPath": "複製路徑",
-  "editor.pathCopied": "路徑已複製。"
+  "editor.pathCopied": "路徑已複製。",
+  "library.filterAll": "全部",
+  "library.filterFavorites": "收藏",
+  "library.toggleFavorite": "切換收藏",
+  "library.addTag": "標籤",
+  "library.removeTag": "移除標籤",
+  "library.tagPlaceholder": "新增標籤…",
+  "library.selectMode": "選取",
+  "library.doneSelect": "完成",
+  "library.selectAllFiltered": "全選（篩選）",
+  "library.selectedCount": "已選 {count} 項",
+  "library.bulkFavorite": "收藏",
+  "library.bulkUnfavorite": "取消收藏",
+  "library.bulkAddTag": "新增標籤",
+  "library.bulkDelete": "刪除所選"
 }

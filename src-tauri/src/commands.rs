@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -13,6 +14,7 @@ use crate::error::AppError;
 use crate::ffmpeg;
 use crate::hotkey;
 use crate::library::{self, ClipItem, EditorTimelineAssets, GifExportResult, CLIPS_CHANGED_EVENT};
+use crate::library_meta::{LibraryMetaManager, MediaMetaEntry, LIBRARY_META_CHANGED_EVENT};
 use crate::monitor::{self, MonitorInfo};
 use crate::overlay;
 use crate::recorder;
@@ -201,13 +203,88 @@ pub async fn list_clips(app: AppHandle) -> Result<Vec<ClipItem>, AppError> {
 pub async fn delete_clip(app: AppHandle, path: String) -> Result<(), AppError> {
     let clips_dir = PathBuf::from(app.state::<AppState>().current_settings().clips_dir);
     let target = PathBuf::from(path);
+    let id = library::media_item_id(&clips_dir, &target);
     tokio::task::spawn_blocking(move || library::delete_clip(&clips_dir, &target))
         .await
         .map_err(|err| AppError::Clip(err.to_string()))?
         .map_err(AppError::Clip)?;
 
+    app.state::<LibraryMetaManager>().remove_ids(&[id]);
+    let _ = app.emit(LIBRARY_META_CHANGED_EVENT, ());
     let _ = app.emit(CLIPS_CHANGED_EVENT, ());
     Ok(())
+}
+
+#[tauri::command]
+pub fn get_library_meta(
+    meta: State<'_, LibraryMetaManager>,
+) -> HashMap<String, MediaMetaEntry> {
+    meta.snapshot()
+}
+
+#[tauri::command]
+pub fn set_media_favorite(
+    app: AppHandle,
+    meta: State<'_, LibraryMetaManager>,
+    id: String,
+    favorite: bool,
+) -> Result<HashMap<String, MediaMetaEntry>, AppError> {
+    let next = meta.set_favorite(&id, favorite).map_err(AppError::Clip)?;
+    let _ = app.emit(LIBRARY_META_CHANGED_EVENT, ());
+    Ok(next)
+}
+
+#[tauri::command]
+pub fn set_media_tags(
+    app: AppHandle,
+    meta: State<'_, LibraryMetaManager>,
+    id: String,
+    tags: Vec<String>,
+) -> Result<HashMap<String, MediaMetaEntry>, AppError> {
+    let next = meta.set_tags(&id, tags).map_err(AppError::Clip)?;
+    let _ = app.emit(LIBRARY_META_CHANGED_EVENT, ());
+    Ok(next)
+}
+
+#[tauri::command]
+pub fn bulk_update_library_meta(
+    app: AppHandle,
+    meta: State<'_, LibraryMetaManager>,
+    ids: Vec<String>,
+    favorite: Option<bool>,
+    add_tag: Option<String>,
+) -> Result<HashMap<String, MediaMetaEntry>, AppError> {
+    let next = meta
+        .bulk_update(&ids, favorite, add_tag.as_deref())
+        .map_err(AppError::Clip)?;
+    let _ = app.emit(LIBRARY_META_CHANGED_EVENT, ());
+    Ok(next)
+}
+
+#[tauri::command]
+pub async fn bulk_delete_clips(app: AppHandle, paths: Vec<String>) -> Result<usize, AppError> {
+    let clips_dir = PathBuf::from(app.state::<AppState>().current_settings().clips_dir);
+    let removed_ids = tokio::task::spawn_blocking(move || {
+        let mut ids = Vec::new();
+        for p in paths {
+            let target = PathBuf::from(p);
+            let id = library::media_item_id(&clips_dir, &target);
+            if library::delete_clip(&clips_dir, &target).is_ok() {
+                ids.push(id);
+            }
+        }
+        ids
+    })
+    .await
+    .map_err(|err| AppError::Clip(err.to_string()))?;
+
+    let count = removed_ids.len();
+    if !removed_ids.is_empty() {
+        app.state::<LibraryMetaManager>().remove_ids(&removed_ids);
+        let _ = app.emit(LIBRARY_META_CHANGED_EVENT, ());
+        let _ = app.emit(CLIPS_CHANGED_EVENT, ());
+    }
+    Ok(count)
 }
 
 #[tauri::command]

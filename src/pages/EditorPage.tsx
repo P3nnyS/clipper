@@ -21,6 +21,7 @@ import {
   Scissors,
   Share2,
   SlidersHorizontal,
+  Star,
   Trash2,
   Undo2,
   Volume2,
@@ -29,6 +30,7 @@ import {
 } from "lucide-react";
 import { CropOverlay } from "../components/editor/CropOverlay";
 import { ScreenshotCropView } from "../components/editor/ScreenshotCropView";
+import { TagPillsEditor } from "../components/ui/TagPillsEditor";
 import {
   type PlaybackRangeConstraint,
   releaseVideoElement,
@@ -52,6 +54,7 @@ import type {
   CropRegion,
   CropScope,
   EditorTimelineAssets,
+  LibraryMetaMap,
   NavPage,
   SpotlightStrength,
   TimeRange,
@@ -65,8 +68,11 @@ interface EditorPageProps {
   screenshots: ClipItem[];
   selectedClip: ClipItem | null;
   selectedScreenshot: ClipItem | null;
+  libraryMeta: LibraryMetaMap;
   mediaVersions: Record<string, number>;
   activeEncoderName?: string;
+  onToggleFavorite: (id: string) => void;
+  onUpdateTags: (id: string, tags: string[]) => void;
   onSelectClip: (clip: ClipItem) => void;
   onSelectScreenshot: (item: ClipItem) => void;
   onClipUpdated: (clip: ClipItem) => void;
@@ -133,8 +139,11 @@ export function EditorPage({
   screenshots,
   selectedClip,
   selectedScreenshot,
+  libraryMeta,
   mediaVersions,
   activeEncoderName,
+  onToggleFavorite,
+  onUpdateTags,
   onSelectClip,
   onSelectScreenshot,
   onClipUpdated,
@@ -1111,7 +1120,31 @@ export function EditorPage({
           </p>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <TagPillsEditor
+            tags={libraryMeta[clip.id]?.tags ?? []}
+            onChange={(next) => onUpdateTags(clip.id, next)}
+            compact
+          />
+          <button
+            type="button"
+            onClick={() => onToggleFavorite(clip.id)}
+            title={t("library.toggleFavorite")}
+            aria-label={t("library.toggleFavorite")}
+            className={cn(
+              "inline-flex h-8 w-8 items-center justify-center rounded-lg border transition-colors",
+              libraryMeta[clip.id]?.favorite
+                ? "border-accent/60 bg-accent-soft text-accent-bright"
+                : "border-line-strong bg-elevated text-ink-muted hover:text-accent-bright",
+            )}
+          >
+            <Star
+              className={cn(
+                "h-3.5 w-3.5",
+                libraryMeta[clip.id]?.favorite && "fill-current",
+              )}
+            />
+          </button>
           {modeToggle}
           <button
             type="button"
@@ -1968,6 +2001,25 @@ export function EditorPage({
                 <span className="h-5 w-0.5 rounded-full bg-[#141008]/65" />
                 <span className="h-5 w-0.5 rounded-full bg-[#141008]/65" />
               </div>
+
+              {/* Bookmark marker ticks (manual recording bookmarks) */}
+              {duration > 0 &&
+                (libraryMeta[clip.id]?.markers ?? []).map((sec, idx) => {
+                  const mPct = Math.max(0, Math.min(100, (sec / duration) * 100));
+                  return (
+                    <button
+                      key={`mk${idx}`}
+                      type="button"
+                      title={formatTimePrecise(sec)}
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        seekTo(sec);
+                      }}
+                      style={{ left: `${mPct}%` }}
+                      className="absolute top-0 z-25 h-3 w-1.5 -translate-x-1/2 rounded-b bg-emerald-400 shadow hover:bg-emerald-300"
+                    />
+                  );
+                })}
 
               {/* Live Playhead with top cap */}
               <div

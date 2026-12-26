@@ -339,5 +339,19 @@
   "editor.gifSaved": "GIF salvat: {name}",
   "editor.openExportsFolder": "Deschide folder",
   "editor.copyPath": "Copiază calea",
-  "editor.pathCopied": "Cale copiată."
+  "editor.pathCopied": "Cale copiată.",
+  "library.filterAll": "Toate",
+  "library.filterFavorites": "Favorite",
+  "library.toggleFavorite": "Comută favorit",
+  "library.addTag": "Etichetă",
+  "library.removeTag": "Șterge eticheta",
+  "library.tagPlaceholder": "Adaugă etichetă…",
+  "library.selectMode": "Selectează",
+  "library.doneSelect": "Gata",
+  "library.selectAllFiltered": "Selectează tot (filtrat)",
+  "library.selectedCount": "{count} selectate",
+  "library.bulkFavorite": "Favorit",
+  "library.bulkUnfavorite": "Elimină fav.",
+  "library.bulkAddTag": "Etichetează",
+  "library.bulkDelete": "Șterge"
 }

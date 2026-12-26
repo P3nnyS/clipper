@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import {
   Check,
+  CheckSquare,
   Clapperboard,
   Film,
   FolderOpen,
@@ -9,14 +10,18 @@ import {
   RefreshCw,
   Scissors,
   Search,
+  Square,
+  Star,
+  Tag,
   Trash2,
   X,
 } from "lucide-react";
 import { useI18n } from "../i18n";
 import { deleteClip, openClipsFolder, revealClipInFolder, toAssetUrl } from "../lib/ipc";
 import { cn, formatBytes, formatClipDate, formatDuration } from "../lib/utils";
-import type { AppSnapshot, ClipItem, NavPage } from "../types/app";
+import type { AppSnapshot, ClipItem, LibraryMetaMap, NavPage } from "../types/app";
 import { StatusBadge } from "../components/ui/StatusBadge";
+import { extractAppPrefix } from "../components/ui/TagPillsEditor";
 import { ClipViewerModal } from "../components/viewer/ClipViewerModal";
 
 type SortMode = "newest" | "longest" | "largest";
@@ -24,11 +29,16 @@ type SortMode = "newest" | "longest" | "largest";
 interface ClipsPageProps {
   snapshot: AppSnapshot | null;
   clips: ClipItem[];
+  libraryMeta: LibraryMetaMap;
   clipsLoading: boolean;
   isSavingClip: boolean;
   onCaptureClipNow: () => void;
   onRefreshClips: () => void;
   onClipDeleted: (id: string) => void;
+  onToggleFavorite: (id: string) => void;
+  onUpdateTags: (id: string, tags: string[]) => void;
+  onBulkUpdateMeta: (params: { ids: string[]; favorite?: boolean; addTag?: string }) => void;
+  onBulkDelete: (items: ClipItem[]) => void;
   onOpenInEditor: (clip: ClipItem) => void;
   onNavigate: (page: NavPage) => void;
 }
@@ -36,17 +46,30 @@ interface ClipsPageProps {
 export function ClipsPage({
   snapshot,
   clips,
+  libraryMeta,
   clipsLoading,
   isSavingClip,
   onCaptureClipNow,
   onRefreshClips,
   onClipDeleted,
+  onToggleFavorite,
+  onUpdateTags,
+  onBulkUpdateMeta,
+  onBulkDelete,
   onOpenInEditor,
   onNavigate,
 }: ClipsPageProps) {
   const { t, lang } = useI18n();
   const [query, setQuery] = useState("");
   const [sortMode, setSortMode] = useState<SortMode>("newest");
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const [appFilter, setAppFilter] = useState<string | null>(null);
+  const [tagFilter, setTagFilter] = useState<string | null>(null);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [bulkTagInput, setBulkTagInput] = useState("");
+  const [showBulkTag, setShowBulkTag] = useState(false);
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -57,11 +80,37 @@ export function ClipsPage({
   const completedCount = snapshot?.recorder.completedSegmentCount ?? 0;
   const hotkey = snapshot?.settings.hotkey ?? "Ctrl+Shift+F10";
 
+  const appChips = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const c of clips) {
+      const prefix = extractAppPrefix(c.fileName);
+      counts.set(prefix, (counts.get(prefix) ?? 0) + 1);
+    }
+    return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 10);
+  }, [clips]);
+
+  const allTags = useMemo(() => {
+    const set = new Map<string, number>();
+    for (const c of clips) {
+      for (const tg of libraryMeta[c.id]?.tags ?? []) {
+        set.set(tg, (set.get(tg) ?? 0) + 1);
+      }
+    }
+    return [...set.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 12);
+  }, [clips, libraryMeta]);
+
   const filteredClips = useMemo(() => {
     const q = query.trim().toLocaleLowerCase(lang);
-    const list = q
-      ? clips.filter((clip) => clip.fileName.toLocaleLowerCase(lang).includes(q))
-      : [...clips];
+    const list = clips.filter((clip) => {
+      const meta = libraryMeta[clip.id];
+      if (favoritesOnly && !meta?.favorite) return false;
+      if (appFilter && extractAppPrefix(clip.fileName) !== appFilter) return false;
+      if (tagFilter && !(meta?.tags ?? []).some((tg) => tg === tagFilter)) return false;
+      if (!q) return true;
+      const inName = clip.fileName.toLocaleLowerCase(lang).includes(q);
+      const inTags = (meta?.tags ?? []).some((tg) => tg.toLocaleLowerCase(lang).includes(q));
+      return inName || inTags;
+    });
 
     if (sortMode === "longest") {
       list.sort((a, b) => b.durationSecs - a.durationSecs);
@@ -74,7 +123,23 @@ export function ClipsPage({
       );
     }
     return list;
-  }, [clips, query, sortMode, lang]);
+  }, [clips, libraryMeta, favoritesOnly, appFilter, tagFilter, query, sortMode, lang]);
+
+  const toggleSelected = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const selectedItems = useMemo(
+    () => filteredClips.filter((c) => selectedIds.has(c.id)),
+    [filteredClips, selectedIds],
+  );
+  const allFilteredSelected =
+    filteredClips.length > 0 && filteredClips.every((c) => selectedIds.has(c.id));
 
   const totalSizeBytes = useMemo(
     () => clips.reduce((sum, clip) => sum + clip.sizeBytes, 0),
@@ -176,39 +241,140 @@ export function ClipsPage({
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="relative min-w-[200px] max-w-sm flex-1">
-          <Search className="pointer-events-none absolute start-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-subtle" />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={t("clips.searchPlaceholder")}
-            className="h-9 w-full rounded-lg border border-line bg-surface ps-9 pe-3 text-xs text-ink placeholder:text-ink-subtle/75 focus:border-accent/60 focus:outline-none"
-          />
-        </div>
+      <div className="space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="relative min-w-[200px] max-w-sm flex-1">
+            <Search className="pointer-events-none absolute start-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-subtle" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={t("clips.searchPlaceholder")}
+              className="h-9 w-full rounded-lg border border-line bg-surface ps-9 pe-3 text-xs text-ink placeholder:text-ink-subtle/75 focus:border-accent/60 focus:outline-none"
+            />
+          </div>
 
-        <div className="flex items-center gap-1 rounded-lg border border-line bg-surface p-1">
-          {(
-            [
-              { id: "newest", label: t("common.sortNewest") },
-              { id: "longest", label: t("common.sortLongest") },
-              { id: "largest", label: t("common.sortLargest") },
-            ] as const
-          ).map((opt) => (
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1 rounded-lg border border-line bg-surface p-1">
+              <button
+                type="button"
+                onClick={() => setFavoritesOnly(false)}
+                className={cn(
+                  "rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors",
+                  !favoritesOnly ? "bg-interactive text-ink" : "text-ink-muted hover:text-ink",
+                )}
+              >
+                {t("library.filterAll")}
+              </button>
+              <button
+                type="button"
+                onClick={() => setFavoritesOnly(true)}
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors",
+                  favoritesOnly
+                    ? "bg-accent-soft text-accent-bright"
+                    : "text-ink-muted hover:text-ink",
+                )}
+              >
+                <Star className={cn("h-3 w-3", favoritesOnly && "fill-current")} />
+                {t("library.filterFavorites")}
+              </button>
+            </div>
+
             <button
-              key={opt.id}
               type="button"
-              onClick={() => setSortMode(opt.id)}
+              onClick={() => {
+                setSelectMode((prev) => !prev);
+                setSelectedIds(new Set());
+                setShowBulkTag(false);
+                setConfirmBulkDelete(false);
+              }}
               className={cn(
-                "rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors",
-                sortMode === opt.id ? "bg-interactive text-ink" : "text-ink-muted hover:text-ink",
+                "inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium transition-colors",
+                selectMode
+                  ? "border-accent/60 bg-accent-soft text-accent-bright"
+                  : "border-line bg-surface text-ink-muted hover:text-ink",
               )}
             >
-              {opt.label}
+              <CheckSquare className="h-3.5 w-3.5" />
+              {selectMode ? t("library.doneSelect") : t("library.selectMode")}
             </button>
-          ))}
+
+            <div className="flex items-center gap-1 rounded-lg border border-line bg-surface p-1">
+              {(
+                [
+                  { id: "newest", label: t("common.sortNewest") },
+                  { id: "longest", label: t("common.sortLongest") },
+                  { id: "largest", label: t("common.sortLargest") },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setSortMode(opt.id)}
+                  className={cn(
+                    "rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors",
+                    sortMode === opt.id ? "bg-interactive text-ink" : "text-ink-muted hover:text-ink",
+                  )}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
+
+        {(appChips.length > 1 || allTags.length > 0) && (
+          <div className="flex flex-wrap items-center gap-2">
+            {appChips.length > 1 && (
+              <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+                <button
+                  type="button"
+                  onClick={() => setAppFilter(null)}
+                  className={cn(
+                    "shrink-0 rounded-full border px-2.5 py-0.5 text-[10px] font-medium transition-colors",
+                    appFilter === null
+                      ? "border-accent/55 bg-accent-soft text-accent-bright"
+                      : "border-line bg-surface text-ink-muted hover:text-ink",
+                  )}
+                >
+                  {t("library.filterAll")}
+                </button>
+                {appChips.map(([prefix, cnt]) => (
+                  <button
+                    key={prefix}
+                    type="button"
+                    onClick={() => setAppFilter((prev) => (prev === prefix ? null : prefix))}
+                    className={cn(
+                      "shrink-0 rounded-full border px-2.5 py-0.5 text-[10px] font-medium transition-colors",
+                      appFilter === prefix
+                        ? "border-accent/55 bg-accent-soft text-accent-bright"
+                        : "border-line bg-surface text-ink-muted hover:text-ink",
+                    )}
+                  >
+                    {prefix} <span className="opacity-65">({cnt})</span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {allTags.map(([tg]) => (
+              <button
+                key={tg}
+                type="button"
+                onClick={() => setTagFilter((prev) => (prev === tg ? null : tg))}
+                className={cn(
+                  "shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-medium transition-colors",
+                  tagFilter === tg
+                    ? "border-sky-400/60 bg-sky-400/15 text-sky-300"
+                    : "border-line bg-surface text-ink-muted hover:text-ink",
+                )}
+              >
+                #{tg}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {actionError && (
@@ -260,18 +426,33 @@ export function ClipsPage({
             const isConfirming = confirmDeleteId === clip.id;
             const isDeleting = deletingId === clip.id;
             const resolutionBadge = clip.height ? `${clip.height}p` : null;
+            const meta = libraryMeta[clip.id];
+            const isFav = Boolean(meta?.favorite);
+            const isSelected = selectedIds.has(clip.id);
 
             return (
               <article
                 key={clip.id}
-                className="group flex flex-col overflow-hidden rounded-xl border border-line bg-surface transition-all hover:border-accent/45 hover:bg-elevated/80"
+                className={cn(
+                  "group relative flex flex-col overflow-hidden rounded-xl border bg-surface transition-all hover:bg-elevated/80",
+                  isSelected
+                    ? "border-accent ring-1 ring-accent/50"
+                    : "border-line hover:border-accent/45",
+                )}
               >
-                <button
-                  type="button"
-                  disabled={isProcessing}
-                  onClick={() => setViewingClip(clip)}
-                  className="relative aspect-video w-full overflow-hidden bg-[#0a0c10] text-start disabled:cursor-wait"
-                >
+                <div className="relative aspect-video w-full overflow-hidden bg-[#0a0c10]">
+                  <button
+                    type="button"
+                    disabled={isProcessing}
+                    onClick={() => {
+                      if (selectMode) {
+                        toggleSelected(clip.id);
+                      } else {
+                        setViewingClip(clip);
+                      }
+                    }}
+                    className="h-full w-full text-start disabled:cursor-wait"
+                  >
                   {isProcessing ? (
                     <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-accent-bright">
                       <Loader2 className="h-7 w-7 animate-spin" />
@@ -321,7 +502,47 @@ export function ClipsPage({
                   <span className="absolute bottom-2.5 end-2.5 rounded bg-black/80 px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-white">
                     {formatDuration(clip.durationSecs)}
                   </span>
-                </button>
+                  </button>
+
+                  {!isProcessing && (
+                    <div className="absolute end-2.5 top-2.5 flex items-center gap-1.5">
+                      {selectMode ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleSelected(clip.id);
+                          }}
+                          className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/25 bg-black/75 text-accent-bright"
+                        >
+                          {isSelected ? (
+                            <CheckSquare className="h-4 w-4" />
+                          ) : (
+                            <Square className="h-4 w-4 text-white/75" />
+                          )}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onToggleFavorite(clip.id);
+                          }}
+                          title={t("library.toggleFavorite")}
+                          aria-label={t("library.toggleFavorite")}
+                          className={cn(
+                            "flex h-7 w-7 items-center justify-center rounded-lg border transition-colors",
+                            isFav
+                              ? "border-accent/60 bg-black/80 text-accent-bright"
+                              : "border-white/20 bg-black/65 text-white/75 opacity-0 hover:text-accent-bright group-hover:opacity-100",
+                          )}
+                        >
+                          <Star className={cn("h-3.5 w-3.5", isFav && "fill-current")} />
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
 
                 <div className="flex flex-1 flex-col gap-2.5 p-3">
                   <div className="min-w-0">
@@ -335,6 +556,18 @@ export function ClipsPage({
                         {isProcessing ? t("clips.savingEllipsis") : formatBytes(clip.sizeBytes)}
                       </span>
                     </p>
+                    {(meta?.tags ?? []).length > 0 && (
+                      <div className="mt-1.5 flex flex-wrap gap-1">
+                        {meta!.tags.slice(0, 3).map((tg) => (
+                          <span
+                            key={tg}
+                            className="rounded border border-accent/30 bg-accent-soft px-1.5 py-px text-[9px] font-medium text-accent-bright"
+                          >
+                            #{tg}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
                   <div className="mt-auto flex items-center gap-1.5 border-t border-line pt-2.5">
@@ -412,10 +645,155 @@ export function ClipsPage({
         </div>
       )}
 
+      {selectMode && (
+        <div className="sticky bottom-0 z-30 mt-auto flex flex-wrap items-center justify-between gap-2 rounded-xl border border-accent/40 bg-[#151a23]/95 px-4 py-2.5 shadow-2xl">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                if (allFilteredSelected) {
+                  setSelectedIds(new Set());
+                } else {
+                  setSelectedIds(new Set(filteredClips.map((c) => c.id)));
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-md border border-line-strong bg-elevated px-2.5 py-1 text-[11px] font-medium text-ink hover:bg-interactive"
+            >
+              {allFilteredSelected ? (
+                <CheckSquare className="h-3.5 w-3.5 text-accent-bright" />
+              ) : (
+                <Square className="h-3.5 w-3.5" />
+              )}
+              {t("library.selectAllFiltered")}
+            </button>
+            <span className="font-mono text-xs text-ink-muted">
+              {t("library.selectedCount", { count: selectedItems.length })}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              disabled={selectedItems.length === 0}
+              onClick={() =>
+                onBulkUpdateMeta({
+                  ids: selectedItems.map((c) => c.id),
+                  favorite: true,
+                })
+              }
+              className="inline-flex h-8 items-center gap-1 rounded-lg border border-line-strong bg-elevated px-2.5 text-[11px] font-medium text-ink hover:border-accent/45 disabled:opacity-40"
+            >
+              <Star className="h-3 w-3 text-accent-bright" />
+              {t("library.bulkFavorite")}
+            </button>
+            <button
+              type="button"
+              disabled={selectedItems.length === 0}
+              onClick={() =>
+                onBulkUpdateMeta({
+                  ids: selectedItems.map((c) => c.id),
+                  favorite: false,
+                })
+              }
+              className="inline-flex h-8 items-center gap-1 rounded-lg border border-line-strong bg-elevated px-2.5 text-[11px] font-medium text-ink-muted hover:text-ink disabled:opacity-40"
+            >
+              {t("library.bulkUnfavorite")}
+            </button>
+            {showBulkTag ? (
+              <div className="flex items-center gap-1">
+                <input
+                  type="text"
+                  autoFocus
+                  maxLength={24}
+                  value={bulkTagInput}
+                  onChange={(e) => setBulkTagInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && bulkTagInput.trim()) {
+                      onBulkUpdateMeta({
+                        ids: selectedItems.map((c) => c.id),
+                        addTag: bulkTagInput.trim(),
+                      });
+                      setBulkTagInput("");
+                      setShowBulkTag(false);
+                    }
+                  }}
+                  placeholder={t("library.tagPlaceholder")}
+                  className="h-8 w-28 rounded-lg border border-accent/50 bg-canvas px-2 text-xs text-ink focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (bulkTagInput.trim()) {
+                      onBulkUpdateMeta({
+                        ids: selectedItems.map((c) => c.id),
+                        addTag: bulkTagInput.trim(),
+                      });
+                    }
+                    setBulkTagInput("");
+                    setShowBulkTag(false);
+                  }}
+                  className="inline-flex h-8 items-center rounded-lg bg-accent px-2 text-xs font-semibold text-[#141008]"
+                >
+                  <Check className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={selectedItems.length === 0}
+                onClick={() => setShowBulkTag(true)}
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-line-strong bg-elevated px-2.5 text-[11px] font-medium text-ink hover:bg-interactive disabled:opacity-40"
+              >
+                <Tag className="h-3 w-3" />
+                {t("library.bulkAddTag")}
+              </button>
+            )}
+            {confirmBulkDelete ? (
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onBulkDelete(selectedItems);
+                    setSelectedIds(new Set());
+                    setConfirmBulkDelete(false);
+                    setSelectMode(false);
+                  }}
+                  className="inline-flex h-8 items-center gap-1 rounded-lg bg-rec px-2.5 text-[11px] font-semibold text-white"
+                >
+                  <Check className="h-3.5 w-3.5" />
+                  {t("common.confirmDelete")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmBulkDelete(false)}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-canvas text-ink-muted"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={selectedItems.length === 0}
+                onClick={() => setConfirmBulkDelete(true)}
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#ff4557]/35 bg-rec-soft px-2.5 text-[11px] font-semibold text-[#ff9aa4] disabled:opacity-40"
+              >
+                <Trash2 className="h-3 w-3" />
+                {t("library.bulkDelete")}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {viewingClip && (
         <ClipViewerModal
           clip={viewingClip}
           clips={filteredClips.filter((c) => !c.isProcessing)}
+          isFavorite={Boolean(libraryMeta[viewingClip.id]?.favorite)}
+          tags={libraryMeta[viewingClip.id]?.tags ?? []}
+          onToggleFavorite={() => onToggleFavorite(viewingClip.id)}
+          onUpdateTags={(next) => onUpdateTags(viewingClip.id, next)}
           onClose={() => setViewingClip(null)}
           onSelectClip={(next) => setViewingClip(next)}
           onOpenInEditor={(target) => {

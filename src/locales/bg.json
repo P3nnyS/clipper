@@ -339,5 +339,19 @@
   "editor.gifSaved": "GIF запазен: {name}",
   "editor.openExportsFolder": "Отвори папка",
   "editor.copyPath": "Копирай път",
-  "editor.pathCopied": "Пътят е копиран."
+  "editor.pathCopied": "Пътят е копиран.",
+  "library.filterAll": "Всички",
+  "library.filterFavorites": "Любими",
+  "library.toggleFavorite": "Любимо",
+  "library.addTag": "Етикет",
+  "library.removeTag": "Премахни етикет",
+  "library.tagPlaceholder": "Добави етикет…",
+  "library.selectMode": "Избери",
+  "library.doneSelect": "Готово",
+  "library.selectAllFiltered": "Избери всички (филтър)",
+  "library.selectedCount": "{count} избрани",
+  "library.bulkFavorite": "Любими",
+  "library.bulkUnfavorite": "Премахни",
+  "library.bulkAddTag": "Добави етикет",
+  "library.bulkDelete": "Изтрий"
 }

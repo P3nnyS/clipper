@@ -339,5 +339,19 @@
   "editor.gifSaved": "Το GIF αποθηκεύτηκε: {name}",
   "editor.openExportsFolder": "Άνοιγμα φακέλου",
   "editor.copyPath": "Αντιγραφή διαδρομής",
-  "editor.pathCopied": "Η διαδρομή αντιγράφηκε."
+  "editor.pathCopied": "Η διαδρομή αντιγράφηκε.",
+  "library.filterAll": "Όλα",
+  "library.filterFavorites": "Αγαπημένα",
+  "library.toggleFavorite": "Εναλλαγή αγαπημένου",
+  "library.addTag": "Ετικέτα",
+  "library.removeTag": "Αφαίρεση ετικέτας",
+  "library.tagPlaceholder": "Προσθήκη ετικέτας…",
+  "library.selectMode": "Επιλογή",
+  "library.doneSelect": "Τέλος",
+  "library.selectAllFiltered": "Επιλογή όλων (φίλτρο)",
+  "library.selectedCount": "{count} επιλεγμένα",
+  "library.bulkFavorite": "Αγαπημένο",
+  "library.bulkUnfavorite": "Αφαίρεση",
+  "library.bulkAddTag": "Ετικέτα",
+  "library.bulkDelete": "Διαγραφή"
 }

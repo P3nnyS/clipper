@@ -1120,25 +1120,34 @@ pub fn delete_clip(clips_dir: &Path, target_path: &Path) -> Result<(), String> {
 
 /// Removes the oldest clips (and matching `.thumbs/*.jpg` files) until total folder size
 /// fits within `max_storage_gb` (`0` = disabled). Never removes `protected_path`.
-pub fn enforce_storage_limit(
+pub fn enforce_storage_limit_with_ids(
     clips_dir: &Path,
     max_storage_gb: u32,
     protected_path: Option<&Path>,
-) -> usize {
+) -> Vec<String> {
     if max_storage_gb == 0 {
-        return 0;
+        return Vec::new();
     }
     let limit_bytes = u64::from(max_storage_gb) * 1024 * 1024 * 1024;
-    enforce_storage_limit_bytes(clips_dir, limit_bytes, protected_path)
+    enforce_storage_limit_bytes_with_ids(clips_dir, limit_bytes, protected_path)
 }
 
+#[cfg(test)]
 pub fn enforce_storage_limit_bytes(
     clips_dir: &Path,
     limit_bytes: u64,
     protected_path: Option<&Path>,
 ) -> usize {
+    enforce_storage_limit_bytes_with_ids(clips_dir, limit_bytes, protected_path).len()
+}
+
+pub fn enforce_storage_limit_bytes_with_ids(
+    clips_dir: &Path,
+    limit_bytes: u64,
+    protected_path: Option<&Path>,
+) -> Vec<String> {
     if !clips_dir.exists() {
-        return 0;
+        return Vec::new();
     }
     let scan_dirs = [clips_dir.to_path_buf(), clips_subdir(clips_dir)];
     let protected_canon = protected_path.and_then(|p| p.canonicalize().ok());
@@ -1174,13 +1183,13 @@ pub fn enforce_storage_limit_bytes(
     }
 
     if total_bytes <= limit_bytes {
-        return 0;
+        return Vec::new();
     }
 
     // Oldest first so we prune aged clips while preserving recent highlights.
     files.sort_by(|a, b| a.2.cmp(&b.2).then_with(|| a.0.file_name().cmp(&b.0.file_name())));
 
-    let mut removed = 0usize;
+    let mut removed_ids = Vec::new();
     for (path, size, _) in files {
         if total_bytes <= limit_bytes {
             break;
@@ -1192,14 +1201,15 @@ pub fn enforce_storage_limit_bytes(
                 }
             }
         }
+        let id = media_item_id(clips_dir, &path);
         if std::fs::remove_file(&path).is_ok() {
             remove_cached_sidecars(clips_dir, &path);
             total_bytes = total_bytes.saturating_sub(size);
-            removed += 1;
+            removed_ids.push(id);
         }
     }
 
-    removed
+    removed_ids
 }
 
 pub fn reveal_in_explorer(target_path: &Path) -> Result<(), String> {

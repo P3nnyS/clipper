@@ -339,5 +339,19 @@
   "editor.gifSaved": "GIF を保存しました: {name}",
   "editor.openExportsFolder": "フォルダを開く",
   "editor.copyPath": "パスをコピー",
-  "editor.pathCopied": "パスをコピーしました。"
+  "editor.pathCopied": "パスをコピーしました。",
+  "library.filterAll": "すべて",
+  "library.filterFavorites": "お気に入り",
+  "library.toggleFavorite": "お気に入り切替",
+  "library.addTag": "タグ",
+  "library.removeTag": "タグ削除",
+  "library.tagPlaceholder": "タグを追加…",
+  "library.selectMode": "選択",
+  "library.doneSelect": "完了",
+  "library.selectAllFiltered": "すべて選択 (絞込)",
+  "library.selectedCount": "{count} 件選択",
+  "library.bulkFavorite": "お気に入り",
+  "library.bulkUnfavorite": "解除",
+  "library.bulkAddTag": "タグ追加",
+  "library.bulkDelete": "選択を削除"
 }

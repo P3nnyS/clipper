@@ -1,12 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
 import {
+  bulkDeleteClips,
+  bulkUpdateLibraryMeta,
   getAppSnapshot,
+  getLibraryMeta,
   hideToTray,
   isTauriRuntime,
   listClips,
   quitApp,
   reprobeEncoders,
   saveClipNow,
+  setMediaFavorite,
+  setMediaTags,
   takeScreenshotNow,
   subscribeAppStateChanged,
   subscribeClipsChanged,
@@ -14,16 +19,24 @@ import {
   subscribeClipReady,
   subscribeClipSaved,
   subscribeClipThumbnailReady,
+  subscribeLibraryMetaChanged,
   subscribeRecorderMetrics,
   toggleRecordingStatus,
   updateSettings,
 } from "../lib/ipc";
 import { formatUptime } from "../lib/utils";
-import type { AppSnapshot, ClipItem, ClipSavePayload, SettingsPatch } from "../types/app";
+import type {
+  AppSnapshot,
+  ClipItem,
+  ClipSavePayload,
+  LibraryMetaMap,
+  SettingsPatch,
+} from "../types/app";
 
 interface UseAppStateResult {
   snapshot: AppSnapshot | null;
   clips: ClipItem[];
+  libraryMeta: LibraryMetaMap;
   clipsLoading: boolean;
   isSavingClip: boolean;
   isTakingScreenshot: boolean;
@@ -36,6 +49,14 @@ interface UseAppStateResult {
   patchSettings: (patch: SettingsPatch) => Promise<boolean>;
   refreshEncoders: () => Promise<void>;
   refreshClips: () => Promise<void>;
+  toggleFavorite: (id: string) => Promise<void>;
+  updateMediaTags: (id: string, tags: string[]) => Promise<void>;
+  bulkUpdateMeta: (params: {
+    ids: string[];
+    favorite?: boolean;
+    addTag?: string;
+  }) => Promise<void>;
+  bulkRemoveClips: (items: ClipItem[]) => Promise<void>;
   captureClipNow: () => Promise<ClipSavePayload | null>;
   captureScreenshotNow: () => Promise<ClipSavePayload | null>;
   removeClipLocal: (id: string) => void;
@@ -48,6 +69,7 @@ interface UseAppStateResult {
 export function useAppState(): UseAppStateResult {
   const [snapshot, setSnapshot] = useState<AppSnapshot | null>(null);
   const [clips, setClips] = useState<ClipItem[]>([]);
+  const [libraryMeta, setLibraryMeta] = useState<LibraryMetaMap>({});
   const [clipsLoading, setClipsLoading] = useState(false);
   const [isSavingClip, setIsSavingClip] = useState(false);
   const [isTakingScreenshot, setIsTakingScreenshot] = useState(false);
@@ -56,16 +78,28 @@ export function useAppState(): UseAppStateResult {
   const [isBusy, setIsBusy] = useState(false);
   const [nowUnixSecs, setNowUnixSecs] = useState(() => Math.floor(Date.now() / 1000));
 
+  const refreshLibraryMeta = useCallback(async () => {
+    try {
+      const next = await getLibraryMeta();
+      setLibraryMeta(next);
+    } catch {
+      // Ignore transient meta load failures.
+    }
+  }, []);
+
   const refreshClips = useCallback(async () => {
     setClipsLoading(true);
     try {
-      const items = await listClips();
+      const [items, meta] = await Promise.all([listClips(), getLibraryMeta().catch(() => null)]);
       // Preserve in-flight placeholder cards not yet finalized on disk.
       setClips((prev) => {
         const incomingIds = new Set(items.map((item) => item.id));
         const pending = prev.filter((item) => item.isProcessing && !incomingIds.has(item.id));
         return [...pending, ...items];
       });
+      if (meta) {
+        setLibraryMeta(meta);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -82,6 +116,7 @@ export function useAppState(): UseAppStateResult {
     let unlistenReady: (() => void) | undefined;
     let unlistenFailed: (() => void) | undefined;
     let unlistenThumb: (() => void) | undefined;
+    let unlistenMeta: (() => void) | undefined;
 
     (async () => {
       try {
@@ -127,6 +162,12 @@ export function useAppState(): UseAppStateResult {
       unlistenClips = await subscribeClipsChanged(() => {
         if (active) {
           void refreshClips();
+        }
+      });
+
+      unlistenMeta = await subscribeLibraryMetaChanged(() => {
+        if (active) {
+          void refreshLibraryMeta();
         }
       });
 
@@ -197,8 +238,9 @@ export function useAppState(): UseAppStateResult {
       unlistenReady?.();
       unlistenFailed?.();
       unlistenThumb?.();
+      unlistenMeta?.();
     };
-  }, [refreshClips]);
+  }, [refreshClips, refreshLibraryMeta]);
 
   useEffect(() => {
     if (!lastSavedToast) {
@@ -303,6 +345,63 @@ export function useAppState(): UseAppStateResult {
 
   const removeClipLocal = useCallback((id: string) => {
     setClips((prev) => prev.filter((item) => item.id !== id));
+    setLibraryMeta((prev) => {
+      if (!(id in prev)) return prev;
+      const copy = { ...prev };
+      delete copy[id];
+      return copy;
+    });
+  }, []);
+
+  const toggleFavorite = useCallback(
+    async (id: string) => {
+      const current = Boolean(libraryMeta[id]?.favorite);
+      try {
+        const next = await setMediaFavorite(id, !current);
+        setLibraryMeta(next);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [libraryMeta],
+  );
+
+  const updateMediaTags = useCallback(async (id: string, tags: string[]) => {
+    try {
+      const next = await setMediaTags(id, tags);
+      setLibraryMeta(next);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
+  const bulkUpdateMeta = useCallback(
+    async (params: { ids: string[]; favorite?: boolean; addTag?: string }) => {
+      if (params.ids.length === 0) return;
+      try {
+        const next = await bulkUpdateLibraryMeta(params);
+        setLibraryMeta(next);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [],
+  );
+
+  const bulkRemoveClips = useCallback(async (items: ClipItem[]) => {
+    if (items.length === 0) return;
+    try {
+      await bulkDeleteClips(items.map((item) => item.path));
+      const deletedIds = new Set(items.map((item) => item.id));
+      setClips((prev) => prev.filter((c) => !deletedIds.has(c.id)));
+      setLibraryMeta((prev) => {
+        const copy = { ...prev };
+        for (const id of deletedIds) delete copy[id];
+        return copy;
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
   }, []);
 
   const minimizeToTrayNow = useCallback(async () => {
@@ -328,6 +427,7 @@ export function useAppState(): UseAppStateResult {
   return {
     snapshot,
     clips,
+    libraryMeta,
     clipsLoading,
     isSavingClip,
     isTakingScreenshot,
@@ -340,6 +440,10 @@ export function useAppState(): UseAppStateResult {
     patchSettings,
     refreshEncoders,
     refreshClips,
+    toggleFavorite,
+    updateMediaTags,
+    bulkUpdateMeta,
+    bulkRemoveClips,
     captureClipNow,
     captureScreenshotNow,
     removeClipLocal,

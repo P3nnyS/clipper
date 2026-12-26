@@ -339,5 +339,19 @@
   "editor.gifSaved": "Đã lưu GIF: {name}",
   "editor.openExportsFolder": "Mở thư mục",
   "editor.copyPath": "Sao chép đường dẫn",
-  "editor.pathCopied": "Đã sao chép đường dẫn."
+  "editor.pathCopied": "Đã sao chép đường dẫn.",
+  "library.filterAll": "Tất cả",
+  "library.filterFavorites": "Yêu thích",
+  "library.toggleFavorite": "Đánh dấu yêu thích",
+  "library.addTag": "Thẻ",
+  "library.removeTag": "Xóa thẻ",
+  "library.tagPlaceholder": "Thêm thẻ…",
+  "library.selectMode": "Chọn",
+  "library.doneSelect": "Xong",
+  "library.selectAllFiltered": "Chọn tất cả (đã lọc)",
+  "library.selectedCount": "Đã chọn {count}",
+  "library.bulkFavorite": "Yêu thích",
+  "library.bulkUnfavorite": "Bỏ yêu thích",
+  "library.bulkAddTag": "Thêm thẻ",
+  "library.bulkDelete": "Xóa mục chọn"
 }

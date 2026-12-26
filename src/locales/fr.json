@@ -339,5 +339,19 @@
   "editor.gifSaved": "GIF enregistré : {name}",
   "editor.openExportsFolder": "Ouvrir le dossier",
   "editor.copyPath": "Copier le chemin",
-  "editor.pathCopied": "Chemin copié."
+  "editor.pathCopied": "Chemin copié.",
+  "library.filterAll": "Tout",
+  "library.filterFavorites": "Favoris",
+  "library.toggleFavorite": "Basculer favori",
+  "library.addTag": "Tag",
+  "library.removeTag": "Supprimer le tag",
+  "library.tagPlaceholder": "Ajouter un tag…",
+  "library.selectMode": "Sélectionner",
+  "library.doneSelect": "Terminé",
+  "library.selectAllFiltered": "Tout sélectionner (filtré)",
+  "library.selectedCount": "{count} sélectionnés",
+  "library.bulkFavorite": "Favori",
+  "library.bulkUnfavorite": "Retirer fav.",
+  "library.bulkAddTag": "Tagger",
+  "library.bulkDelete": "Supprimer"
 }

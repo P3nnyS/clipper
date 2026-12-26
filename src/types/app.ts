@@ -75,6 +75,14 @@ export interface GifExportResult {
   sizeBytes: number;
 }
 
+export interface MediaMetaEntry {
+  favorite: boolean;
+  tags: string[];
+  markers: number[];
+}
+
+export type LibraryMetaMap = Record<string, MediaMetaEntry>;
+
 export interface AppSettings {
   language: string;
   clipDurationSecs: number;

@@ -339,5 +339,19 @@
   "editor.gifSaved": "GIF kaydedildi: {name}",
   "editor.openExportsFolder": "Klasörü Aç",
   "editor.copyPath": "Yolu Kopyala",
-  "editor.pathCopied": "Dosya yolu panoya kopyalandı."
+  "editor.pathCopied": "Dosya yolu panoya kopyalandı.",
+  "library.filterAll": "Tümü",
+  "library.filterFavorites": "Favoriler",
+  "library.toggleFavorite": "Favori değiştir",
+  "library.addTag": "Etiket",
+  "library.removeTag": "Etiketi kaldır",
+  "library.tagPlaceholder": "Etiket ekle…",
+  "library.selectMode": "Seç",
+  "library.doneSelect": "Bitti",
+  "library.selectAllFiltered": "Tümünü Seç (Filtreli)",
+  "library.selectedCount": "{count} seçili",
+  "library.bulkFavorite": "Favorile",
+  "library.bulkUnfavorite": "Favoriden çıkar",
+  "library.bulkAddTag": "Etiket Ekle",
+  "library.bulkDelete": "Seçilenleri Sil"
 }

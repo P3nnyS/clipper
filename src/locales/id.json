@@ -339,5 +339,19 @@
   "editor.gifSaved": "GIF disimpan: {name}",
   "editor.openExportsFolder": "Buka Folder",
   "editor.copyPath": "Salin Path",
-  "editor.pathCopied": "Path disalin."
+  "editor.pathCopied": "Path disalin.",
+  "library.filterAll": "Semua",
+  "library.filterFavorites": "Favorit",
+  "library.toggleFavorite": "Ubah favorit",
+  "library.addTag": "Tag",
+  "library.removeTag": "Hapus tag",
+  "library.tagPlaceholder": "Tambah tag…",
+  "library.selectMode": "Pilih",
+  "library.doneSelect": "Selesai",
+  "library.selectAllFiltered": "Pilih Semua (Filter)",
+  "library.selectedCount": "{count} dipilih",
+  "library.bulkFavorite": "Favoritkan",
+  "library.bulkUnfavorite": "Hapus Fav.",
+  "library.bulkAddTag": "Tambah Tag",
+  "library.bulkDelete": "Hapus Terpilih"
 }

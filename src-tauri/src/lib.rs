@@ -7,6 +7,7 @@ mod ffmpeg;
 mod hotkey;
 mod i18n;
 mod library;
+mod library_meta;
 mod monitor;
 mod overlay;
 mod power;
@@ -124,6 +125,9 @@ pub fn run() {
             let app_state = AppState::initialize(settings_file, initial_settings);
             app.manage(app_state);
 
+            let meta_file = library_meta::library_meta_file_path(app.handle());
+            app.manage(library_meta::LibraryMetaManager::load(meta_file));
+
             let buffer_dir = recorder::resolve_temp_buffer_dir(app.handle());
             app.manage(RecorderManager::new(buffer_dir));
 
@@ -171,6 +175,11 @@ pub fn run() {
             commands::take_screenshot_now,
             commands::list_clips,
             commands::delete_clip,
+            commands::get_library_meta,
+            commands::set_media_favorite,
+            commands::set_media_tags,
+            commands::bulk_update_library_meta,
+            commands::bulk_delete_clips,
             commands::reveal_clip_in_folder,
             commands::copy_image_to_clipboard,
             commands::crop_screenshot,

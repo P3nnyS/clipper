@@ -2545,8 +2545,8 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
         let clips_dir_for_concat = clips_dir.clone();
         let output_for_concat = output_path.clone();
 
-        let result = tokio::task::spawn_blocking(move || -> Result<(ClipItem, usize, usize), String> {
-            let work = (|| -> Result<(ClipItem, usize, usize), String> {
+        let result = tokio::task::spawn_blocking(move || -> Result<(ClipItem, usize, Vec<String>), String> {
+            let work = (|| -> Result<(ClipItem, usize, Vec<String>), String> {
                 let all_infos = probe_segments_info(&ffmpeg_for_concat, &frozen_segments);
                 // Filter out corrupt, 0-byte, or video-less segments automatically.
                 let mut valid_segments = Vec::with_capacity(frozen_segments.len());
@@ -2611,12 +2611,12 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
                     &clips_dir_for_concat,
                     &output_for_concat,
                 )?;
-                let pruned = library::enforce_storage_limit(
+                let pruned_ids = library::enforce_storage_limit_with_ids(
                     &clips_dir_for_concat,
                     max_storage_gb,
                     Some(&output_for_concat),
                 );
-                Ok((item, segs_used, pruned))
+                Ok((item, segs_used, pruned_ids))
             })();
             let _ = std::fs::remove_dir_all(&snap_dir);
             work
@@ -2628,7 +2628,14 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
         }
 
         match result {
-            Ok(Ok((clip_item, segs_used, pruned_count))) => {
+            Ok(Ok((clip_item, segs_used, pruned_ids))) => {
+                let pruned_count = pruned_ids.len();
+                if !pruned_ids.is_empty() {
+                    if let Some(meta) = app_bg.try_state::<crate::library_meta::LibraryMetaManager>() {
+                        meta.remove_ids(&pruned_ids);
+                    }
+                    let _ = app_bg.emit(crate::library_meta::LIBRARY_META_CHANGED_EVENT, ());
+                }
                 let elapsed_ms = started.elapsed().as_millis() as u64;
                 let ready_payload =
                     build_clip_saved_payload(clip_item.clone(), segs_used, elapsed_ms, pruned_count);

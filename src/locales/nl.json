@@ -339,5 +339,19 @@
   "editor.gifSaved": "GIF opgeslagen: {name}",
   "editor.openExportsFolder": "Map openen",
   "editor.copyPath": "Pad kopiëren",
-  "editor.pathCopied": "Pad gekopieerd."
+  "editor.pathCopied": "Pad gekopieerd.",
+  "library.filterAll": "Alles",
+  "library.filterFavorites": "Favorieten",
+  "library.toggleFavorite": "Favoriet wisselen",
+  "library.addTag": "Tag",
+  "library.removeTag": "Tag verwijderen",
+  "library.tagPlaceholder": "Tag toevoegen…",
+  "library.selectMode": "Selecteren",
+  "library.doneSelect": "Klaar",
+  "library.selectAllFiltered": "Alles selecteren (filter)",
+  "library.selectedCount": "{count} geselecteerd",
+  "library.bulkFavorite": "Favoriet",
+  "library.bulkUnfavorite": "Geen favoriet",
+  "library.bulkAddTag": "Tag toevoegen",
+  "library.bulkDelete": "Verwijderen"
 }

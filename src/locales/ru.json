@@ -339,5 +339,19 @@
   "editor.gifSaved": "GIF сохранён: {name}",
   "editor.openExportsFolder": "Открыть папку",
   "editor.copyPath": "Копировать путь",
-  "editor.pathCopied": "Путь скопирован."
+  "editor.pathCopied": "Путь скопирован.",
+  "library.filterAll": "Все",
+  "library.filterFavorites": "Избранное",
+  "library.toggleFavorite": "В избранное",
+  "library.addTag": "Тег",
+  "library.removeTag": "Удалить тег",
+  "library.tagPlaceholder": "Добавить тег…",
+  "library.selectMode": "Выбрать",
+  "library.doneSelect": "Готово",
+  "library.selectAllFiltered": "Выбрать все (фильтр)",
+  "library.selectedCount": "Выбрано: {count}",
+  "library.bulkFavorite": "В избранное",
+  "library.bulkUnfavorite": "Убрать из избр.",
+  "library.bulkAddTag": "Добавить тег",
+  "library.bulkDelete": "Удалить"
 }

@@ -339,5 +339,19 @@
   "editor.gifSaved": "บันทึก GIF แล้ว: {name}",
   "editor.openExportsFolder": "เปิดโฟลเดอร์",
   "editor.copyPath": "คัดลอกพาธ",
-  "editor.pathCopied": "คัดลอกพาธแล้ว"
+  "editor.pathCopied": "คัดลอกพาธแล้ว",
+  "library.filterAll": "ทั้งหมด",
+  "library.filterFavorites": "รายการโปรด",
+  "library.toggleFavorite": "สลับรายการโปรด",
+  "library.addTag": "แท็ก",
+  "library.removeTag": "ลบแท็ก",
+  "library.tagPlaceholder": "เพิ่มแท็ก…",
+  "library.selectMode": "เลือก",
+  "library.doneSelect": "เสร็จ",
+  "library.selectAllFiltered": "เลือกทั้งหมด (ที่กรอง)",
+  "library.selectedCount": "เลือกแล้ว {count}",
+  "library.bulkFavorite": "โปรด",
+  "library.bulkUnfavorite": "เลิกโปรด",
+  "library.bulkAddTag": "เพิ่มแท็ก",
+  "library.bulkDelete": "ลบที่เลือก"
 }

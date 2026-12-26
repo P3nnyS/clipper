@@ -339,5 +339,19 @@
   "editor.gifSaved": "GIF 저장됨: {name}",
   "editor.openExportsFolder": "폴더 열기",
   "editor.copyPath": "경로 복사",
-  "editor.pathCopied": "경로가 복사되었습니다."
+  "editor.pathCopied": "경로가 복사되었습니다.",
+  "library.filterAll": "전체",
+  "library.filterFavorites": "즐겨찾기",
+  "library.toggleFavorite": "즐겨찾기 전환",
+  "library.addTag": "태그",
+  "library.removeTag": "태그 제거",
+  "library.tagPlaceholder": "태그 추가…",
+  "library.selectMode": "선택",
+  "library.doneSelect": "완료",
+  "library.selectAllFiltered": "전체 선택 (필터)",
+  "library.selectedCount": "{count}개 선택됨",
+  "library.bulkFavorite": "즐겨찾기",
+  "library.bulkUnfavorite": "해제",
+  "library.bulkAddTag": "태그 추가",
+  "library.bulkDelete": "선택 삭제"
 }

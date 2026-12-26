@@ -339,5 +339,19 @@
   "editor.gifSaved": "Na-save ang GIF: {name}",
   "editor.openExportsFolder": "Buksan ang Folder",
   "editor.copyPath": "Kopyahin ang Path",
-  "editor.pathCopied": "Nakopya ang path."
+  "editor.pathCopied": "Nakopya ang path.",
+  "library.filterAll": "Lahat",
+  "library.filterFavorites": "Paborito",
+  "library.toggleFavorite": "Paborito",
+  "library.addTag": "Tag",
+  "library.removeTag": "Alisin ang tag",
+  "library.tagPlaceholder": "Magdagdag ng tag…",
+  "library.selectMode": "Piliin",
+  "library.doneSelect": "Tapos",
+  "library.selectAllFiltered": "Piliin Lahat (Filtered)",
+  "library.selectedCount": "{count} napili",
+  "library.bulkFavorite": "Paborito",
+  "library.bulkUnfavorite": "Alisin Fav.",
+  "library.bulkAddTag": "Magdagdag Tag",
+  "library.bulkDelete": "Tanggalin"
 }

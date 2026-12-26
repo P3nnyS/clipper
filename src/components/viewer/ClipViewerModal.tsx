@@ -13,10 +13,12 @@ import {
   Play,
   Repeat,
   Scissors,
+  Star,
   Volume2,
   VolumeX,
   X,
 } from "lucide-react";
+import { TagPillsEditor } from "../ui/TagPillsEditor";
 import {
   type PlaybackRangeConstraint,
   readStoredMuted,
@@ -38,6 +40,10 @@ import type { ClipItem } from "../../types/app";
 interface ClipViewerModalProps {
   clip: ClipItem;
   clips: ClipItem[];
+  isFavorite?: boolean;
+  tags?: string[];
+  onToggleFavorite?: () => void;
+  onUpdateTags?: (tags: string[]) => void;
   onClose: () => void;
   onSelectClip: (clip: ClipItem) => void;
   onOpenInEditor: (clip: ClipItem) => void;
@@ -49,6 +55,10 @@ const CONTROLS_IDLE_MS = 2000;
 export function ClipViewerModal({
   clip,
   clips,
+  isFavorite = false,
+  tags = [],
+  onToggleFavorite,
+  onUpdateTags,
   onClose,
   onSelectClip,
   onOpenInEditor,
@@ -551,6 +561,25 @@ export function ClipViewerModal({
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
+            {onUpdateTags && (
+              <TagPillsEditor tags={tags} onChange={onUpdateTags} compact darkSurface />
+            )}
+            {onToggleFavorite && (
+              <button
+                type="button"
+                onClick={onToggleFavorite}
+                title={t("library.toggleFavorite")}
+                aria-label={t("library.toggleFavorite")}
+                className={cn(
+                  "inline-flex h-8 w-8 items-center justify-center rounded-lg border transition-colors",
+                  isFavorite
+                    ? "border-accent/60 bg-accent-soft text-accent-bright"
+                    : "border-white/20 bg-black/65 text-white/80 hover:text-accent-bright",
+                )}
+              >
+                <Star className={cn("h-3.5 w-3.5", isFavorite && "fill-current")} />
+              </button>
+            )}
             <button
               type="button"
               onClick={() => void revealClipInFolder(clip.path)}
