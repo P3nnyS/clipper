@@ -169,6 +169,7 @@ pub fn run() {
             commands::list_clips,
             commands::delete_clip,
             commands::reveal_clip_in_folder,
+            commands::copy_image_to_clipboard,
             commands::open_clips_folder,
             commands::pick_clips_directory,
             commands::pick_sound_file,

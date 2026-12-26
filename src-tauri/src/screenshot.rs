@@ -374,6 +374,57 @@ pub async fn capture_screenshot(app: &AppHandle) -> Result<ClipSavePayload, Stri
     Ok(payload)
 }
 
+/// Decodes a PNG file from disk and copies it to the Windows clipboard as `CF_DIB`
+/// using the existing `png` crate and Win32 clipboard helpers (zero extra dependencies).
+pub fn copy_png_file_to_clipboard(path: &Path) -> Result<(), String> {
+    let file =
+        std::fs::File::open(path).map_err(|err| format!("Failed to open image file: {err}"))?;
+    let mut decoder = png::Decoder::new(std::io::BufReader::new(file));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder
+        .read_info()
+        .map_err(|err| format!("Failed to read PNG header: {err}"))?;
+    let buf_size = reader
+        .output_buffer_size()
+        .ok_or_else(|| "Failed to determine PNG buffer size.".to_string())?;
+    let mut decoded = vec![0u8; buf_size];
+    let info = reader
+        .next_frame(&mut decoded)
+        .map_err(|err| format!("Failed to decode PNG frame: {err}"))?;
+    let pixels = &decoded[..info.buffer_size()];
+    let count = (info.width as usize) * (info.height as usize);
+    let mut bgra = Vec::with_capacity(count * 4);
+
+    match info.color_type {
+        png::ColorType::Rgb => {
+            for px in pixels.chunks_exact(3) {
+                bgra.extend_from_slice(&[px[2], px[1], px[0], 255]);
+            }
+        }
+        png::ColorType::Rgba => {
+            for px in pixels.chunks_exact(4) {
+                bgra.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
+            }
+        }
+        png::ColorType::Grayscale => {
+            for &g in pixels {
+                bgra.extend_from_slice(&[g, g, g, 255]);
+            }
+        }
+        png::ColorType::GrayscaleAlpha => {
+            for px in pixels.chunks_exact(2) {
+                bgra.extend_from_slice(&[px[0], px[0], px[0], px[1]]);
+            }
+        }
+        png::ColorType::Indexed => {
+            return Err("Indexed PNG format is not supported for clipboard copy.".to_string());
+        }
+    }
+
+    let dib = build_cf_dib_bytes(&bgra, info.width, info.height)?;
+    imp::copy_dib_to_clipboard(&dib)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
