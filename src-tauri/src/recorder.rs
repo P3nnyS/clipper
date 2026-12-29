@@ -693,52 +693,90 @@ pub fn effective_fps_for_monitor(requested_fps: u32, refresh_hz: Option<u32>) ->
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct AudioInputSpec {
+    is_mic: bool,
+    volume_pct: u32,
+    boost_enabled: bool,
+}
+
+impl AudioInputSpec {
+    fn sys(volume_pct: u32) -> Self {
+        Self {
+            is_mic: false,
+            volume_pct: volume_pct.min(200),
+            boost_enabled: false,
+        }
+    }
+
+    fn mic(volume_pct: u32, boost_enabled: bool) -> Self {
+        Self {
+            is_mic: true,
+            volume_pct: crate::settings::sanitize_mic_volume_pct(volume_pct),
+            boost_enabled,
+        }
+    }
+}
+
+fn build_channel_gain_filters(spec: AudioInputSpec) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if spec.is_mic && spec.boost_enabled {
+        parts.push("highpass=f=80".to_string());
+        parts.push("dynaudnorm=f=100:g=11:p=0.90:m=10.0".to_string());
+    }
+    if spec.volume_pct != 100 {
+        let gain = (spec.volume_pct as f32) / 100.0;
+        parts.push(format!("volume={gain:.2}"));
+    }
+    if spec.volume_pct > 100 || (spec.is_mic && spec.boost_enabled) {
+        parts.push("alimiter=level=disabled:limit=0.95".to_string());
+    }
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!(",{}", parts.join(","))
+    }
+}
+
 /// Builds audio filtergraph chains and `(map_spec, optional_title)` outputs.
 /// Adds `aresample=async=1:first_pts=0` on live multi-input streams so clock drift never
-/// stalls `ddagrab`. Omits `volume` at 100% and omits lookahead `alimiter` unless gain > 100%.
+/// stalls `ddagrab`. Applies mic gain (`0–400%`), optional boost/auto-level, and `alimiter`
+/// BEFORE `asplit=2` so BOTH Track 1 (`Mix`) and Track 3 (`Microphone`) receive identical polish.
+/// Omits `volume`/`alimiter` at 100% with boost off for zero extra CPU overhead.
 fn build_audio_filter_and_map(
-    volume_pcts: &[u32],
+    inputs: &[AudioInputSpec],
     multi_track: bool,
 ) -> (Vec<String>, Vec<(String, Option<&'static str>)>) {
-    match volume_pcts {
+    match inputs {
         [] => (Vec::new(), Vec::new()),
-        [vol] => {
-            if *vol == 100 {
+        [single] => {
+            let filters = build_channel_gain_filters(*single);
+            if filters.is_empty() {
                 (Vec::new(), vec![("1:a".to_string(), None)])
             } else {
-                let gain = (*vol as f32) / 100.0;
                 (
-                    vec![format!("[1:a]aresample=async=1:first_pts=0,volume={gain:.2}[aout]")],
+                    vec![format!("[1:a]aresample=async=1:first_pts=0{filters}[aout]")],
                     vec![("[aout]".to_string(), None)],
                 )
             }
         }
-        [sys_vol, mic_vol] if multi_track => {
-            let mut chains = Vec::with_capacity(3);
-            if *sys_vol == 100 {
-                chains.push("[1:a]aresample=async=1:first_pts=0,asplit=2[sys_m][sys_t]".to_string());
-            } else {
-                let gain = (*sys_vol as f32) / 100.0;
-                chains.push(format!(
-                    "[1:a]aresample=async=1:first_pts=0,volume={gain:.2},asplit=2[sys_m][sys_t]"
-                ));
-            }
-            if *mic_vol == 100 {
-                chains.push("[2:a]aresample=async=1:first_pts=0,asplit=2[mic_m][mic_t]".to_string());
-            } else {
-                let gain = (*mic_vol as f32) / 100.0;
-                chains.push(format!(
-                    "[2:a]aresample=async=1:first_pts=0,volume={gain:.2},asplit=2[mic_m][mic_t]"
-                ));
-            }
-            let limiter = if *sys_vol > 100 || *mic_vol > 100 {
+        [sys, mic] if multi_track => {
+            let sys_filters = build_channel_gain_filters(*sys);
+            let mic_filters = build_channel_gain_filters(*mic);
+            let needs_mix_limiter =
+                sys.volume_pct > 100 || mic.volume_pct > 100 || (mic.is_mic && mic.boost_enabled);
+            let mix_limiter = if needs_mix_limiter {
                 ",alimiter=level=disabled:limit=0.95"
             } else {
                 ""
             };
-            chains.push(format!(
-                "[sys_m][mic_m]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0{limiter}[a_mix]"
-            ));
+            let chains = vec![
+                format!("[1:a]aresample=async=1:first_pts=0{sys_filters},asplit=2[sys_m][sys_t]"),
+                format!("[2:a]aresample=async=1:first_pts=0{mic_filters},asplit=2[mic_m][mic_t]"),
+                format!(
+                    "[sys_m][mic_m]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0{mix_limiter}[a_mix]"
+                ),
+            ];
             (
                 chains,
                 vec![
@@ -748,27 +786,34 @@ fn build_audio_filter_and_map(
                 ],
             )
         }
-        vols => {
+        specs => {
             let mut chains = Vec::new();
             let mut mix_inputs = String::new();
-            for (i, vol) in vols.iter().enumerate() {
+            let mut needs_mix_limiter = false;
+            for (i, spec) in specs.iter().enumerate() {
                 let input_idx = i + 1;
-                if *vol == 100 {
-                    let label = format!("ar{input_idx}");
-                    chains.push(format!("[{input_idx}:a]aresample=async=1:first_pts=0[{label}]"));
-                    mix_inputs.push_str(&format!("[{label}]"));
-                } else {
-                    let gain = (*vol as f32) / 100.0;
-                    let label = format!("a{input_idx}");
-                    chains.push(format!(
-                        "[{input_idx}:a]aresample=async=1:first_pts=0,volume={gain:.2}[{label}]"
-                    ));
-                    mix_inputs.push_str(&format!("[{label}]"));
+                let filters = build_channel_gain_filters(*spec);
+                if spec.volume_pct > 100 || (spec.is_mic && spec.boost_enabled) {
+                    needs_mix_limiter = true;
                 }
+                let label = if filters.is_empty() {
+                    format!("ar{input_idx}")
+                } else {
+                    format!("a{input_idx}")
+                };
+                chains.push(format!(
+                    "[{input_idx}:a]aresample=async=1:first_pts=0{filters}[{label}]"
+                ));
+                mix_inputs.push_str(&format!("[{label}]"));
             }
+            let mix_limiter = if needs_mix_limiter {
+                ",alimiter=level=disabled:limit=0.95"
+            } else {
+                ""
+            };
             chains.push(format!(
-                "{mix_inputs}amix=inputs={}:duration=longest:dropout_transition=0:normalize=0[aout]",
-                vols.len()
+                "{mix_inputs}amix=inputs={}:duration=longest:dropout_transition=0:normalize=0{mix_limiter}[aout]",
+                specs.len()
             ));
             (chains, vec![("[aout]".to_string(), None)])
         }
@@ -785,7 +830,7 @@ fn build_ffmpeg_args_impl(
     capture_fps: u32,
     native_video_url: Option<&str>,
     audio_bridges: &[AudioBridge],
-    audio_volume_pcts: &[u32],
+    audio_inputs: &[AudioInputSpec],
     output_pattern: &Path,
     segment_start_number: u64,
     manual_mp4_path: Option<&Path>,
@@ -879,7 +924,7 @@ fn build_ffmpeg_args_impl(
     };
 
     let (audio_chains, audio_maps) =
-        build_audio_filter_and_map(audio_volume_pcts, settings.multi_track_audio);
+        build_audio_filter_and_map(audio_inputs, settings.multi_track_audio);
     filter_chains.extend(audio_chains);
 
     if !filter_chains.is_empty() {
@@ -1021,7 +1066,7 @@ fn spawn_session_target(
 
     let audio_stop = Arc::new(AtomicBool::new(false));
     let mut audio_bridges = Vec::new();
-    let mut audio_volume_pcts = Vec::new();
+    let mut audio_inputs = Vec::new();
     let mut has_system = false;
     let mut has_mic = false;
 
@@ -1030,16 +1075,23 @@ fn spawn_session_target(
             audio::start_system_audio_bridge(Arc::clone(&audio_stop), Arc::clone(&session_t0_100ns))
         {
             audio_bridges.push(bridge);
-            audio_volume_pcts.push(settings.system_audio_volume_pct);
+            audio_inputs.push(AudioInputSpec::sys(settings.system_audio_volume_pct));
             has_system = true;
         }
     }
     if settings.mic_enabled {
-        if let Ok(bridge) =
-            audio::start_mic_audio_bridge(Arc::clone(&audio_stop), Arc::clone(&session_t0_100ns))
-        {
+        let mic_device_id = (!settings.mic_device_id.trim().is_empty())
+            .then(|| settings.mic_device_id.trim().to_string());
+        if let Ok(bridge) = audio::start_mic_audio_bridge(
+            Arc::clone(&audio_stop),
+            Arc::clone(&session_t0_100ns),
+            mic_device_id,
+        ) {
             audio_bridges.push(bridge);
-            audio_volume_pcts.push(settings.mic_volume_pct);
+            audio_inputs.push(AudioInputSpec::mic(
+                settings.mic_volume_pct,
+                settings.mic_boost_enabled,
+            ));
             has_mic = true;
         }
     }
@@ -1054,7 +1106,7 @@ fn spawn_session_target(
         capture_fps,
         video_bridge.as_ref().map(|b| b.url()),
         &audio_bridges,
-        &audio_volume_pcts,
+        &audio_inputs,
         &output_pattern,
         segment_start_number,
         manual_mp4_path,
@@ -2122,7 +2174,7 @@ fn build_ffmpeg_args(
     encoder_kind: EncoderKind,
     settings: &AppSettings,
     audio_bridges: &[AudioBridge],
-    audio_volume_pcts: &[u32],
+    audio_inputs: &[AudioInputSpec],
     output_pattern: &Path,
     segment_start_number: u64,
 ) -> Vec<String> {
@@ -2135,7 +2187,7 @@ fn build_ffmpeg_args(
         settings.fps,
         None,
         audio_bridges,
-        audio_volume_pcts,
+        audio_inputs,
         output_pattern,
         segment_start_number,
         None,
@@ -2196,7 +2248,7 @@ mod tests {
             90,
             Some("tcp://127.0.0.1:41234"),
             &[],
-            &[100, 100],
+            &[AudioInputSpec::sys(100), AudioInputSpec::mic(100, false)],
             &out,
             7,
             None,
@@ -2228,7 +2280,7 @@ mod tests {
             120,
             Some("tcp://127.0.0.1:41235"),
             &[],
-            &[100, 100],
+            &[AudioInputSpec::sys(100), AudioInputSpec::mic(100, false)],
             &out,
             0,
             Some(&manual_mp4),
@@ -2276,11 +2328,15 @@ mod tests {
 
     #[test]
     fn skips_volume_filters_at_100_percent_and_applies_gain_when_changed() {
-        let (chains_single_default, map_single) = build_audio_filter_and_map(&[100], true);
+        let (chains_single_default, map_single) =
+            build_audio_filter_and_map(&[AudioInputSpec::sys(100)], true);
         assert!(chains_single_default.is_empty());
         assert_eq!(map_single, vec![("1:a".to_string(), None)]);
 
-        let (chains_dual_default, map_dual_single) = build_audio_filter_and_map(&[100, 100], false);
+        let (chains_dual_default, map_dual_single) = build_audio_filter_and_map(
+            &[AudioInputSpec::sys(100), AudioInputSpec::mic(100, false)],
+            false,
+        );
         assert_eq!(chains_dual_default.len(), 3);
         assert_eq!(chains_dual_default[0], "[1:a]aresample=async=1:first_pts=0[ar1]");
         assert_eq!(chains_dual_default[1], "[2:a]aresample=async=1:first_pts=0[ar2]");
@@ -2288,16 +2344,23 @@ mod tests {
         assert!(chains_dual_default[2].contains("[ar1][ar2]amix=inputs=2"));
         assert_eq!(map_dual_single, vec![("[aout]".to_string(), None)]);
 
-        let (chains_dual_boost, _) = build_audio_filter_and_map(&[100, 150], false);
+        let (chains_dual_boost, _) = build_audio_filter_and_map(
+            &[AudioInputSpec::sys(100), AudioInputSpec::mic(150, false)],
+            false,
+        );
         assert_eq!(chains_dual_boost.len(), 3);
         assert!(chains_dual_boost[0].contains("[1:a]aresample=async=1:first_pts=0[ar1]"));
-        assert!(chains_dual_boost[1].contains("[2:a]aresample=async=1:first_pts=0,volume=1.50[a2]"));
+        assert!(chains_dual_boost[1]
+            .contains("[2:a]aresample=async=1:first_pts=0,volume=1.50,alimiter=level=disabled:limit=0.95[a2]"));
         assert!(chains_dual_boost[2].contains("[ar1][a2]amix=inputs=2"));
     }
 
     #[test]
     fn builds_three_track_audio_graph_with_mix_system_and_mic_titles() {
-        let (chains, maps) = build_audio_filter_and_map(&[100, 100], true);
+        let (chains, maps) = build_audio_filter_and_map(
+            &[AudioInputSpec::sys(100), AudioInputSpec::mic(100, false)],
+            true,
+        );
         assert_eq!(chains.len(), 3);
         assert_eq!(chains[0], "[1:a]aresample=async=1:first_pts=0,asplit=2[sys_m][sys_t]");
         assert_eq!(chains[1], "[2:a]aresample=async=1:first_pts=0,asplit=2[mic_m][mic_t]");
@@ -2312,9 +2375,18 @@ mod tests {
             ]
         );
 
-        let (chains_gain, _) = build_audio_filter_and_map(&[80, 140], true);
-        assert!(chains_gain[0].contains("[1:a]aresample=async=1:first_pts=0,volume=0.80,asplit=2[sys_m][sys_t]"));
-        assert!(chains_gain[1].contains("[2:a]aresample=async=1:first_pts=0,volume=1.40,asplit=2[mic_m][mic_t]"));
+        let (chains_gain, _) = build_audio_filter_and_map(
+            &[AudioInputSpec::sys(80), AudioInputSpec::mic(400, true)],
+            true,
+        );
+        assert_eq!(
+            chains_gain[0],
+            "[1:a]aresample=async=1:first_pts=0,volume=0.80,asplit=2[sys_m][sys_t]"
+        );
+        assert!(chains_gain[1].contains("highpass=f=80"));
+        assert!(chains_gain[1].contains("dynaudnorm="));
+        assert!(chains_gain[1].contains("volume=4.00"));
+        assert!(chains_gain[1].contains("alimiter=level=disabled:limit=0.95,asplit=2[mic_m][mic_t]"));
         assert!(chains_gain[2].contains("alimiter=level=disabled:limit=0.95"));
 
         // 90 / 120 FPS allowed on 180 Hz monitor, capped safely on 90 Hz / 60 Hz monitors.
@@ -2933,13 +3005,13 @@ mod tests {
                 audio::start_system_audio_bridge(Arc::clone(&audio_stop), Arc::clone(&session_t0))
             {
                 audio_bridges.push(b);
-                audio_vols.push(100);
+                audio_vols.push(AudioInputSpec::sys(100));
             }
             if let Ok(b) =
-                audio::start_mic_audio_bridge(Arc::clone(&audio_stop), Arc::clone(&session_t0))
+                audio::start_mic_audio_bridge(Arc::clone(&audio_stop), Arc::clone(&session_t0), None)
             {
                 audio_bridges.push(b);
-                audio_vols.push(100);
+                audio_vols.push(AudioInputSpec::mic(100, false));
             }
             let output_pattern = dir.join("seg_%06d.ts");
             let args = build_ffmpeg_args_impl(
@@ -3501,11 +3573,11 @@ mod tests {
             let mut audio_vols = Vec::new();
             if let Ok(b) = audio::start_system_audio_bridge(Arc::clone(&audio_stop), Arc::clone(&session_t0)) {
                 audio_bridges.push(b);
-                audio_vols.push(100);
+                audio_vols.push(AudioInputSpec::sys(100));
             }
-            if let Ok(b) = audio::start_mic_audio_bridge(Arc::clone(&audio_stop), Arc::clone(&session_t0)) {
+            if let Ok(b) = audio::start_mic_audio_bridge(Arc::clone(&audio_stop), Arc::clone(&session_t0), None) {
                 audio_bridges.push(b);
-                audio_vols.push(100);
+                audio_vols.push(AudioInputSpec::mic(100, false));
             }
             let out_pat = dir.join("seg_%06d.ts");
             let args = build_ffmpeg_args_impl(

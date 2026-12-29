@@ -98,6 +98,8 @@ export interface AppSettings {
   multiTrackAudio: boolean;
   systemAudioVolumePct: number;
   micVolumePct: number;
+  micBoostEnabled: boolean;
+  micDeviceId: string;
   qualityProfile: QualityProfile;
   maxStorageGb: number;
   clipsDir: string;
@@ -129,6 +131,8 @@ export interface SettingsPatch {
   multiTrackAudio?: boolean;
   systemAudioVolumePct?: number;
   micVolumePct?: number;
+  micBoostEnabled?: boolean;
+  micDeviceId?: string;
   qualityProfile?: QualityProfile;
   maxStorageGb?: number;
   clipsDir?: string;
@@ -174,6 +178,18 @@ export interface EncoderReport {
 export interface AudioAvailability {
   systemAudioAvailable: boolean;
   micAudioAvailable: boolean;
+}
+
+export interface AudioDeviceInfo {
+  id: string;
+  name: string;
+  isDefault: boolean;
+}
+
+export interface MicLevelEvent {
+  rms: number;
+  peak: number;
+  clipped: boolean;
 }
 
 export type AudioMode = "preparing" | "system_mic" | "system_only" | "mic_only" | "muted";

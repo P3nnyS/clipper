@@ -11,6 +11,7 @@ import {
   HardDrive,
   Info,
   Keyboard,
+  Mic,
   Monitor,
   PanelBottomClose,
   Plus,
@@ -28,6 +29,7 @@ import { StatusBadge } from "../components/ui/StatusBadge";
 import { ToggleSwitch } from "../components/ui/ToggleSwitch";
 import { SUPPORTED_LANGUAGES, useI18n } from "../i18n";
 import {
+  listMicDevices,
   listMonitors,
   openClipsFolder,
   pickClipsDirectory,
@@ -35,12 +37,17 @@ import {
   pickSoundFile,
   previewOverlay,
   previewSound,
+  startMicLevelMonitor,
+  stopMicLevelMonitor,
+  subscribeMicLevel,
   toAssetUrl,
 } from "../lib/ipc";
 import { cn, formatBytes } from "../lib/utils";
 import type {
   AppSnapshot,
+  AudioDeviceInfo,
   FfmpegStatus,
+  MicLevelEvent,
   MonitorInfo,
   QualityProfile,
   SettingsPatch,
@@ -78,6 +85,10 @@ export function SettingsPage({
 
   const [monitors, setMonitors] = useState<MonitorInfo[]>([]);
   const [monitorsLoading, setMonitorsLoading] = useState(false);
+  const [micDevices, setMicDevices] = useState<AudioDeviceInfo[]>([]);
+  const [micDevicesLoading, setMicDevicesLoading] = useState(false);
+  const [micTesting, setMicTesting] = useState(false);
+  const [micLevel, setMicLevel] = useState<MicLevelEvent>({ rms: 0, peak: 0, clipped: false });
   const [draftSysVol, setDraftSysVol] = useState(settings?.systemAudioVolumePct ?? 100);
   const [draftMicVol, setDraftMicVol] = useState(settings?.micVolumePct ?? 100);
   const [draftSoundVol, setDraftSoundVol] = useState(settings?.soundVolumePct ?? 100);
@@ -230,9 +241,61 @@ export function SettingsPage({
     }
   }, []);
 
+  const refreshMicDevices = useCallback(async () => {
+    setMicDevicesLoading(true);
+    try {
+      const list = await listMicDevices();
+      setMicDevices(list);
+    } finally {
+      setMicDevicesLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     void refreshMonitors();
-  }, [refreshMonitors]);
+    void refreshMicDevices();
+  }, [refreshMonitors, refreshMicDevices]);
+
+  // Live microphone level monitor — active ONLY when user toggles Test Mic on SettingsPage.
+  useEffect(() => {
+    if (!micTesting) {
+      setMicLevel({ rms: 0, peak: 0, clipped: false });
+      return;
+    }
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    const deviceId = settings?.micDeviceId || undefined;
+
+    (async () => {
+      const fn = await subscribeMicLevel((lvl) => {
+        if (active) setMicLevel(lvl);
+      });
+      if (!active) {
+        fn();
+        return;
+      }
+      unlisten = fn;
+      try {
+        await startMicLevelMonitor(deviceId);
+      } catch {
+        if (active) setMicTesting(false);
+      }
+    })();
+
+    const onVisibility = () => {
+      if (document.visibilityState !== "visible" && active) {
+        setMicTesting(false);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    return () => {
+      active = false;
+      document.removeEventListener("visibilitychange", onVisibility);
+      unlisten?.();
+      void stopMicLevelMonitor();
+    };
+  }, [micTesting, settings?.micDeviceId]);
 
   const handleChooseClipsDir = async () => {
     const selected = await pickClipsDirectory();
@@ -707,7 +770,7 @@ export function SettingsPage({
               <input
                 type="range"
                 min={0}
-                max={200}
+                max={400}
                 step={5}
                 value={draftMicVol}
                 disabled={isBusy || !(settings?.micEnabled ?? true)}
@@ -727,6 +790,115 @@ export function SettingsPage({
               <span className="w-14 text-end font-mono text-xs tabular-nums text-ink">
                 {fmtPct(draftMicVol)}
               </span>
+            </div>
+
+            {draftMicVol > 100 && (
+              <p className="text-[11px] text-ink-subtle">{t("settings.micGainNote")}</p>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
+              <div className="flex min-w-0 flex-1 items-center gap-2">
+                <Mic className="h-3.5 w-3.5 shrink-0 text-ink-subtle" />
+                <label className="sr-only" htmlFor="mic-device-select">
+                  {t("settings.micDevice")}
+                </label>
+                <select
+                  id="mic-device-select"
+                  value={settings?.micDeviceId ?? ""}
+                  disabled={isBusy || !(settings?.micEnabled ?? true)}
+                  onChange={(e) => void onPatchSettings({ micDeviceId: e.target.value })}
+                  className="h-8 min-w-[180px] max-w-sm flex-1 rounded-lg border border-line-strong bg-canvas px-2.5 text-xs text-ink focus:border-accent/60 focus:outline-none disabled:opacity-45"
+                >
+                  <option value="" className="bg-[#151921] text-ink">
+                    {t("settings.micDeviceDefault")}
+                  </option>
+                  {micDevices.map((dev) => (
+                    <option key={dev.id} value={dev.id} className="bg-[#151921] text-ink">
+                      {dev.name}
+                      {dev.isDefault ? ` (${t("common.primary")})` : ""}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={micDevicesLoading}
+                  onClick={() => void refreshMicDevices()}
+                  title={t("common.refresh")}
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line-strong bg-elevated text-ink-muted hover:bg-interactive hover:text-ink disabled:opacity-50"
+                >
+                  <RefreshCw className={cn("h-3.5 w-3.5", micDevicesLoading && "animate-spin")} />
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  aria-pressed={micTesting}
+                  onClick={() => setMicTesting((prev) => !prev)}
+                  className={cn(
+                    "inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium transition-colors",
+                    micTesting
+                      ? "border-accent/60 bg-accent-soft text-accent-bright"
+                      : "border-line-strong bg-elevated text-ink hover:bg-interactive",
+                  )}
+                >
+                  {micTesting ? t("settings.micTestStop") : t("settings.micTest")}
+                </button>
+              </div>
+            </div>
+
+            {micTesting && (
+              <div className="space-y-1 rounded-lg border border-line bg-canvas/70 px-3 py-2">
+                <div className="flex items-center justify-between text-[10px]">
+                  <span className="font-medium text-ink-muted">{t("settings.micLevel")}</span>
+                  <span
+                    className={cn(
+                      "font-mono tabular-nums",
+                      micLevel.clipped || micLevel.peak * (draftMicVol / 100) >= 0.98
+                        ? "text-[#ff8a96]"
+                        : "text-ink-subtle",
+                    )}
+                  >
+                    {fmtPct(
+                      Math.round(Math.min(1, micLevel.peak * (draftMicVol / 100)) * 100),
+                    )}
+                  </span>
+                </div>
+                <div className="relative h-2 w-full overflow-hidden rounded-full bg-surface">
+                  <div
+                    className={cn(
+                      "h-full rounded-full transition-[width] duration-75",
+                      micLevel.clipped || micLevel.peak * (draftMicVol / 100) >= 0.98
+                        ? "bg-rec"
+                        : micLevel.rms * (draftMicVol / 100) >= 0.65
+                          ? "bg-accent"
+                          : "bg-ok",
+                    )}
+                    style={{
+                      width: `${Math.min(100, Math.round(micLevel.rms * (draftMicVol / 100) * 140))}%`,
+                    }}
+                  />
+                  <div
+                    className="absolute top-0 bottom-0 w-0.5 bg-white/80"
+                    style={{
+                      insetInlineStart: `${Math.min(99, Math.round(micLevel.peak * (draftMicVol / 100) * 100))}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="flex items-center justify-between gap-6 border-t border-line/60 pt-2.5">
+              <div>
+                <p className="text-xs font-medium text-ink">{t("settings.micBoost")}</p>
+                <p className="mt-0.5 text-[11px] text-ink-muted">{t("settings.micBoostDesc")}</p>
+              </div>
+              <ToggleSwitch
+                label={t("settings.micBoost")}
+                checked={settings?.micBoostEnabled ?? false}
+                disabled={isBusy || !snapshot || !(settings?.micEnabled ?? true)}
+                onChange={(next) => void onPatchSettings({ micBoostEnabled: next })}
+              />
             </div>
           </div>
 

@@ -176,6 +176,30 @@ pub async fn list_monitors() -> Result<Vec<MonitorInfo>, AppError> {
 }
 
 #[tauri::command]
+pub async fn list_mic_devices() -> Result<Vec<audio::AudioDeviceInfo>, AppError> {
+    tokio::task::spawn_blocking(audio::list_mic_devices)
+        .await
+        .map_err(|err| AppError::Recorder(err.to_string()))
+}
+
+#[tauri::command]
+pub fn start_mic_level_monitor(app: AppHandle, device_id: Option<String>) -> Result<(), AppError> {
+    let resolved = device_id
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    app.state::<audio::MicLevelMonitor>()
+        .start(app.clone(), resolved)
+        .map_err(AppError::Recorder)
+}
+
+#[tauri::command]
+pub fn stop_mic_level_monitor(app: AppHandle) {
+    if let Some(monitor) = app.try_state::<audio::MicLevelMonitor>() {
+        monitor.stop();
+    }
+}
+
+#[tauri::command]
 pub async fn reprobe_encoders(app: AppHandle) -> Result<AppSnapshot, AppError> {
     let state = app.state::<AppState>();
     let ffmpeg_status = tokio::task::spawn_blocking(ffmpeg::verify_ffmpeg)

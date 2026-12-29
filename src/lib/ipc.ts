@@ -3,6 +3,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type {
   AppSnapshot,
+  AudioDeviceInfo,
   AudioMixOptions,
   ClipFailedEvent,
   ClipItem,
@@ -12,6 +13,7 @@ import type {
   EditorTimelineAssets,
   GifExportResult,
   LibraryMetaMap,
+  MicLevelEvent,
   MonitorInfo,
   RecorderMetricsEvent,
   RecorderNoticeEvent,
@@ -30,6 +32,7 @@ export const CLIP_SAVED_EVENT = "clip-saved";
 export const CLIP_READY_EVENT = "clip-ready";
 export const CLIP_FAILED_EVENT = "clip-failed";
 export const CLIP_THUMBNAIL_READY_EVENT = "clip-thumbnail-ready";
+export const MIC_LEVEL_EVENT = "mic-level";
 
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -59,6 +62,8 @@ const BROWSER_PREVIEW_SNAPSHOT: AppSnapshot = {
     multiTrackAudio: true,
     systemAudioVolumePct: 100,
     micVolumePct: 100,
+    micBoostEnabled: false,
+    micDeviceId: "",
     qualityProfile: "high",
     maxStorageGb: 0,
     clipsDir: "Videos\\Clipper",
@@ -197,6 +202,38 @@ export async function listMonitors(): Promise<MonitorInfo[]> {
     return [];
   }
   return invoke<MonitorInfo[]>("list_monitors");
+}
+
+export async function listMicDevices(): Promise<AudioDeviceInfo[]> {
+  if (!isTauriRuntime()) {
+    return [];
+  }
+  return invoke<AudioDeviceInfo[]>("list_mic_devices");
+}
+
+export async function startMicLevelMonitor(deviceId?: string): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await invoke("start_mic_level_monitor", { deviceId: deviceId || null });
+}
+
+export async function stopMicLevelMonitor(): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await invoke("stop_mic_level_monitor");
+}
+
+export async function subscribeMicLevel(
+  handler: (level: MicLevelEvent) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<MicLevelEvent>(MIC_LEVEL_EVENT, (event) => {
+    handler(event.payload);
+  });
 }
 
 export async function reprobeEncoders(): Promise<AppSnapshot> {

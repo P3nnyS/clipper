@@ -68,9 +68,13 @@ pub struct AppSettings {
     pub system_audio_enabled: bool,
     /// Records 3 separate AAC tracks when both System and Mic are active (`Mix`, `System`, `Microphone`).
     pub multi_track_audio: bool,
-    /// Per-channel volume gain in percent (0..=200, default 100 = zero filter overhead).
+    /// Per-channel volume gain in percent (system: 0..=200, mic: 0..=400, default 100 = zero filter overhead).
     pub system_audio_volume_pct: u32,
     pub mic_volume_pct: u32,
+    /// Optional microphone auto-leveling & highpass + limiter boost (default false).
+    pub mic_boost_enabled: bool,
+    /// Optional specific WASAPI capture device ID; empty string uses system default.
+    pub mic_device_id: String,
     /// Quality profile (Balanced / High / Ultra, default High).
     pub quality_profile: QualityProfile,
     /// Auto storage cap in GB (0 = disabled; 10, 25, 50).
@@ -112,6 +116,8 @@ impl Default for AppSettings {
             multi_track_audio: true,
             system_audio_volume_pct: 100,
             mic_volume_pct: 100,
+            mic_boost_enabled: false,
+            mic_device_id: String::new(),
             quality_profile: QualityProfile::default(),
             max_storage_gb: 0,
             clips_dir: String::new(),
@@ -147,6 +153,8 @@ pub struct SettingsPatch {
     pub multi_track_audio: Option<bool>,
     pub system_audio_volume_pct: Option<u32>,
     pub mic_volume_pct: Option<u32>,
+    pub mic_boost_enabled: Option<bool>,
+    pub mic_device_id: Option<String>,
     pub quality_profile: Option<QualityProfile>,
     pub max_storage_gb: Option<u32>,
     pub clips_dir: Option<String>,
@@ -176,6 +184,8 @@ impl SettingsPatch {
             || self.multi_track_audio.is_some()
             || self.system_audio_volume_pct.is_some()
             || self.mic_volume_pct.is_some()
+            || self.mic_boost_enabled.is_some()
+            || self.mic_device_id.is_some()
             || self.quality_profile.is_some()
     }
 }
@@ -262,6 +272,10 @@ pub fn sanitize_volume_pct(pct: u32) -> u32 {
     pct.min(200)
 }
 
+pub fn sanitize_mic_volume_pct(pct: u32) -> u32 {
+    pct.min(400)
+}
+
 pub fn sanitize_privacy_blacklist(list: Vec<String>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for raw in list {
@@ -298,7 +312,8 @@ pub fn normalize_settings(mut settings: AppSettings, fallback_clips_dir: &Path) 
     settings.clip_duration_secs = sanitize_clip_duration(settings.clip_duration_secs);
     settings.fps = sanitize_fps(settings.fps);
     settings.system_audio_volume_pct = sanitize_volume_pct(settings.system_audio_volume_pct);
-    settings.mic_volume_pct = sanitize_volume_pct(settings.mic_volume_pct);
+    settings.mic_volume_pct = sanitize_mic_volume_pct(settings.mic_volume_pct);
+    settings.mic_device_id = settings.mic_device_id.trim().to_string();
     settings.sound_volume_pct = sanitize_volume_pct(settings.sound_volume_pct);
     settings.custom_sound_path = settings.custom_sound_path.trim().to_string();
     settings.overlay_scale_pct = sanitize_overlay_scale_pct(settings.overlay_scale_pct);
@@ -389,6 +404,8 @@ mod tests {
             multi_track_audio: false,
             system_audio_volume_pct: 125,
             mic_volume_pct: 250,
+            mic_boost_enabled: true,
+            mic_device_id: " {0.0.1.00000000}.{abc} ".to_string(),
             quality_profile: QualityProfile::Ultra,
             max_storage_gb: 25,
             clips_dir: "D:\\MyClips".to_string(),
@@ -422,7 +439,13 @@ mod tests {
         assert!(!reloaded.sound_enabled);
         assert!(reloaded.autostart_enabled);
         assert_eq!(reloaded.system_audio_volume_pct, 125);
-        assert_eq!(reloaded.mic_volume_pct, 200);
+        assert_eq!(reloaded.mic_volume_pct, 250);
+        assert!(reloaded.mic_boost_enabled);
+        assert_eq!(reloaded.mic_device_id, "{0.0.1.00000000}.{abc}");
+        assert_eq!(sanitize_mic_volume_pct(0), 0);
+        assert_eq!(sanitize_mic_volume_pct(100), 100);
+        assert_eq!(sanitize_mic_volume_pct(400), 400);
+        assert_eq!(sanitize_mic_volume_pct(650), 400);
         assert_eq!(reloaded.quality_profile, QualityProfile::Ultra);
         assert_eq!(reloaded.max_storage_gb, 25);
         assert_eq!(reloaded.sound_volume_pct, 140);

@@ -157,6 +157,7 @@ pub fn run() {
 
             let buffer_dir = recorder::resolve_temp_buffer_dir(app.handle());
             app.manage(RecorderManager::new(buffer_dir));
+            app.manage(audio::MicLevelMonitor::new());
 
             tray::setup_tray(app.handle())?;
 
@@ -192,6 +193,9 @@ pub fn run() {
                 let state = window.state::<AppState>();
                 if !state.is_quitting() && state.should_minimize_to_tray() {
                     api.prevent_close();
+                    if let Some(monitor) = window.app_handle().try_state::<audio::MicLevelMonitor>() {
+                        monitor.stop();
+                    }
                     let _ = window.hide();
                     power::enter_tray_efficiency_mode(window.app_handle());
                     let _ = window.emit(WINDOW_HIDDEN_TO_TRAY_EVENT, ());
@@ -208,6 +212,9 @@ pub fn run() {
             commands::add_manual_bookmark,
             commands::update_settings,
             commands::list_monitors,
+            commands::list_mic_devices,
+            commands::start_mic_level_monitor,
+            commands::stop_mic_level_monitor,
             commands::reprobe_encoders,
             commands::save_clip_now,
             commands::take_screenshot_now,
@@ -242,6 +249,9 @@ pub fn run() {
 
     app.run(|app_handle, event| {
         if let RunEvent::Exit = event {
+            if let Some(monitor) = app_handle.try_state::<audio::MicLevelMonitor>() {
+                monitor.stop();
+            }
             hotkey::unregister_all(app_handle);
             if let Some(recorder) = app_handle.try_state::<RecorderManager>() {
                 recorder.shutdown_blocking(true);

@@ -455,6 +455,12 @@ impl AppState {
         if let Some(vol) = patch.mic_volume_pct {
             next.mic_volume_pct = vol;
         }
+        if let Some(boost) = patch.mic_boost_enabled {
+            next.mic_boost_enabled = boost;
+        }
+        if let Some(dev_id) = patch.mic_device_id {
+            next.mic_device_id = dev_id;
+        }
         if let Some(profile) = patch.quality_profile {
             next.quality_profile = profile;
         }
