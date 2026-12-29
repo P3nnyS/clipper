@@ -305,42 +305,46 @@ mod imp {
 
     pub fn list_monitors() -> Vec<MonitorInfo> {
         let mut monitors = Vec::new();
+        let mut seen_devices = std::collections::HashSet::new();
         let Ok(factory) = (unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }) else {
             return monitors;
         };
 
+        let mut global_output_idx = 0u32;
         let mut adapter_idx = 0u32;
         while let Ok(adapter) = unsafe { factory.EnumAdapters1(adapter_idx) } {
-            let mut output_idx = 0u32;
-            while let Ok(output) = unsafe { adapter.EnumOutputs(output_idx) } {
+            let mut local_idx = 0u32;
+            while let Ok(output) = unsafe { adapter.EnumOutputs(local_idx) } {
+                let current_global = global_output_idx;
+                global_output_idx += 1;
                 if let Ok(desc) = unsafe { output.GetDesc() } {
                     if desc.AttachedToDesktop.as_bool() {
                         let device_name = utf16_null_to_string(&desc.DeviceName);
-                        let coords = desc.DesktopCoordinates;
-                        let width = (coords.right - coords.left).unsigned_abs();
-                        let height = (coords.bottom - coords.top).unsigned_abs();
-                        let (display_name, refresh_hz, is_primary) =
-                            query_display_details(&device_name, output_idx);
+                        let key = device_name.to_ascii_lowercase();
+                        if seen_devices.insert(key) {
+                            let coords = desc.DesktopCoordinates;
+                            let width = (coords.right - coords.left).unsigned_abs();
+                            let height = (coords.bottom - coords.top).unsigned_abs();
+                            let (display_name, refresh_hz, is_primary) =
+                                query_display_details(&device_name, current_global);
 
-                        monitors.push(MonitorInfo {
-                            output_idx,
-                            device_name,
-                            display_name,
-                            width,
-                            height,
-                            refresh_hz,
-                            is_primary,
-                            left: coords.left,
-                            top: coords.top,
-                            right: coords.right,
-                            bottom: coords.bottom,
-                        });
+                            monitors.push(MonitorInfo {
+                                output_idx: current_global,
+                                device_name,
+                                display_name,
+                                width,
+                                height,
+                                refresh_hz,
+                                is_primary,
+                                left: coords.left,
+                                top: coords.top,
+                                right: coords.right,
+                                bottom: coords.bottom,
+                            });
+                        }
                     }
                 }
-                output_idx += 1;
-            }
-            if !monitors.is_empty() {
-                break;
+                local_idx += 1;
             }
             adapter_idx += 1;
         }
@@ -658,7 +662,9 @@ mod tests {
         let (target, notice) = resolve_target_output_idx(&MonitorMode::Fixed { output_idx: 1 }, &monitors, None);
         assert_eq!(target, 0);
         assert!(notice.is_some());
-        assert!(notice.unwrap().contains("output_idx=1"));
+        let text = notice.unwrap();
+        assert!(text.contains("Display 2"), "expected 1-based Display 2, got: {text}");
+        assert!(text.contains("Display 1"), "expected 1-based Display 1, got: {text}");
     }
 
     #[test]
@@ -669,6 +675,7 @@ mod tests {
         assert!(notice.is_none());
     }
 
+    #[cfg(windows)]
     #[test]
     fn lists_real_dxgi_monitors_on_windows() {
         let monitors = list_monitors();

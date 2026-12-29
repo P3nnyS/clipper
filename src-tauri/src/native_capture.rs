@@ -14,8 +14,8 @@ const IDLE_HEARTBEAT_100NS: i64 = 2_500_000; // 250 ms
 const PCR_INTERVAL_90K: u64 = 3_600; // 40 ms @ 90 kHz
 const MIN_PTS_STEP_90K: u64 = 90; // 1 ms @ 90 kHz
 const MIN_SUBMIT_STEP_100NS: i64 = 10_000; // 1 ms @ 100 ns
-const NV12_MAILBOX_SLOTS: usize = 6;
-const IN_FLIGHT_PREV_CAP: usize = 2; // + 1 last_submitted = 3 in-flight MFT slots max
+const NV12_MAILBOX_SLOTS: usize = 8;
+const IN_FLIGHT_PREV_CAP: usize = 4; // + 1 last_submitted = 5 in-flight MFT slots max
 
 #[derive(Debug, Clone)]
 pub struct NativeCaptureConfig {
@@ -443,7 +443,7 @@ mod imp {
     use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
     use windows::Graphics::DirectX::DirectXPixelFormat;
     use windows::Graphics::SizeInt32;
-    use windows::Win32::Foundation::{HMODULE, RECT};
+    use windows::Win32::Foundation::{HMODULE, RECT, SIZE};
     use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
     use windows::Win32::Graphics::Direct3D10::ID3D10Multithread;
     use windows::Win32::Graphics::Direct3D11::{
@@ -475,7 +475,8 @@ mod imp {
         eAVEncH264VLevel5_2, eAVEncH264VProfile_High, ICodecAPI, IMFActivate,
         IMFDXGIDeviceManager, IMFMediaEventGenerator, IMFMediaType, IMFTransform,
         MFCreateDXGIDeviceManager, MFCreateDXGISurfaceBuffer, MFCreateMediaType, MFCreateSample,
-        MFMediaType_Video, MFNominalRange_16_235, MFStartup, MFTEnumEx, MFVideoFormat_H264,
+        MFMediaType_Video, MFNominalRange_16_235, MFOffset, MFStartup, MFTEnumEx,
+        MFVideoArea, MFVideoFormat_H264,
         MFVideoFormat_NV12, MFVideoInterlace_Progressive, MFVideoPrimaries_BT709,
         MFVideoTransFunc_709, MFVideoTransferMatrix_BT709, CODECAPI_AVEncCommonBufferSize,
         CODECAPI_AVEncCommonLowLatency, CODECAPI_AVEncCommonMaxBitRate,
@@ -489,8 +490,9 @@ mod imp {
         MFT_MESSAGE_SET_D3D_MANAGER, MFT_OUTPUT_DATA_BUFFER,
         MFT_OUTPUT_STREAM_PROVIDES_SAMPLES, MFT_REGISTER_TYPE_INFO, MF_EVENT_FLAG_NO_WAIT,
         MF_E_NOTACCEPTING, MF_E_NO_EVENTS_AVAILABLE, MF_E_TRANSFORM_NEED_MORE_INPUT,
-        MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE,
-        MF_MT_MAJOR_TYPE, MF_MT_MPEG2_LEVEL, MF_MT_MPEG2_PROFILE, MF_MT_SUBTYPE,
+        MF_MT_AVG_BITRATE, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE,
+        MF_MT_GEOMETRIC_APERTURE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE,
+        MF_MT_MINIMUM_DISPLAY_APERTURE, MF_MT_MPEG2_LEVEL, MF_MT_MPEG2_PROFILE, MF_MT_SUBTYPE,
         MF_MT_TRANSFER_FUNCTION, MF_MT_VIDEO_NOMINAL_RANGE, MF_MT_VIDEO_PRIMARIES,
         MF_MT_YUV_MATRIX, MF_SA_D3D11_AWARE, MF_TRANSFORM_ASYNC, MF_TRANSFORM_ASYNC_UNLOCK,
         MF_VERSION,
@@ -1106,6 +1108,20 @@ mod imp {
                     .SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High.0 as u32)
                     .map_err(|e| e.to_string())?;
                 let _ = out_type.SetUINT32(&MF_MT_MPEG2_LEVEL, eAVEncH264VLevel5_2.0 as u32);
+                let video_area = MFVideoArea {
+                    OffsetX: MFOffset { fract: 0, value: 0 },
+                    OffsetY: MFOffset { fract: 0, value: 0 },
+                    Area: SIZE {
+                        cx: width as i32,
+                        cy: height as i32,
+                    },
+                };
+                let area_bytes = std::slice::from_raw_parts(
+                    (&video_area as *const MFVideoArea).cast::<u8>(),
+                    std::mem::size_of::<MFVideoArea>(),
+                );
+                let _ = out_type.SetBlob(&MF_MT_MINIMUM_DISPLAY_APERTURE, area_bytes);
+                let _ = out_type.SetBlob(&MF_MT_GEOMETRIC_APERTURE, area_bytes);
                 mft.SetOutputType(0, &out_type, 0)
                     .map_err(|e| format!("MFT::SetOutputType failed: {e}"))?;
 
@@ -1126,6 +1142,9 @@ mod imp {
                 in_type
                     .SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)
                     .map_err(|e| e.to_string())?;
+                let _ = in_type.SetUINT32(&MF_MT_DEFAULT_STRIDE, width);
+                let _ = in_type.SetBlob(&MF_MT_MINIMUM_DISPLAY_APERTURE, area_bytes);
+                let _ = in_type.SetBlob(&MF_MT_GEOMETRIC_APERTURE, area_bytes);
                 let _ = in_type.SetUINT32(&MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709.0 as u32);
                 let _ = in_type.SetUINT32(&MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709.0 as u32);
                 let _ = in_type.SetUINT32(&MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709.0 as u32);
@@ -1394,6 +1413,28 @@ mod imp {
                                 .SystemRelativeTime()
                                 .map(|t| t.Duration)
                                 .unwrap_or_else(|_| qpc_now_100ns());
+
+                            let content_mismatch = frame
+                                .ContentSize()
+                                .ok()
+                                .map(|cs| cs.Width.max(0) as u32 != w || cs.Height.max(0) as u32 != h)
+                                .unwrap_or(false);
+                            if content_mismatch {
+                                if !stop_cb.swap(true, Ordering::SeqCst) {
+                                    if let Ok(cs) = frame.ContentSize() {
+                                        if let Ok(mut slot) = err_cb.lock() {
+                                            *slot = Some(format!(
+                                                "format changed: content size changed from {w}x{h} to {}x{}",
+                                                cs.Width, cs.Height
+                                            ));
+                                        }
+                                    }
+                                }
+                                let _ = frame.Close();
+                                mb_cb.1.notify_all();
+                                wake_cb.1.notify_all();
+                                return Ok(());
+                            }
 
                             if let Ok(surface) = frame.Surface() {
                                 if let Ok(access) = surface.cast::<IDirect3DDxgiInterfaceAccess>() {
@@ -1759,7 +1800,8 @@ mod imp {
                                     if is_new_slot {
                                         if let Some(prev) = last_submitted_slot.replace(slot) {
                                             in_flight_prev.push_back(prev);
-                                            while in_flight_prev.len() > IN_FLIGHT_PREV_CAP {
+                                            let max_keep = IN_FLIGHT_PREV_CAP.max(pts_fifo.len().saturating_add(1));
+                                            while in_flight_prev.len() > max_keep {
                                                 if let Some(free_s) = in_flight_prev.pop_front() {
                                                     recycle_slot(free_s);
                                                 }

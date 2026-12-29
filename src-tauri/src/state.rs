@@ -81,6 +81,7 @@ pub struct AppSnapshot {
 struct RecorderRuntimeState {
     capture_backend: Option<CaptureBackend>,
     active_output_idx: u32,
+    active_capture_fps: u32,
     monitor_notice: Option<String>,
     audio_mode: AudioMode,
     segment_count: usize,
@@ -105,6 +106,7 @@ impl Default for RecorderRuntimeState {
         Self {
             capture_backend: None,
             active_output_idx: 0,
+            active_capture_fps: 0,
             monitor_notice: None,
             audio_mode: AudioMode::Preparing,
             segment_count: 0,
@@ -252,6 +254,19 @@ impl AppState {
             .lock()
             .map(|guard| guard.recorder.active_output_idx)
             .unwrap_or(0)
+    }
+
+    pub fn active_capture_fps(&self) -> u32 {
+        self.inner
+            .lock()
+            .map(|guard| guard.recorder.active_capture_fps)
+            .unwrap_or(0)
+    }
+
+    pub fn set_active_capture_fps(&self, fps: u32) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.recorder.active_capture_fps = fps;
+        }
     }
 
     pub fn set_monitor_notice(&self, notice: Option<String>) {

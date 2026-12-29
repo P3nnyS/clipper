@@ -1457,8 +1457,9 @@ async fn start_recording_internal(
             let (eff_fps, capped_from) = effective_fps_for_monitor(settings.fps, refresh_hz);
             if let (Some(req_fps), Some(hz)) = (capped_from, refresh_hz) {
                 if notice.is_none() {
+                    let display_num = idx.saturating_add(1);
                     notice = Some(format!(
-                        "{req_fps} FPS exceeds Display {idx} refresh rate ({hz} Hz); capturing at {eff_fps} FPS."
+                        "{req_fps} FPS exceeds Display {display_num} refresh rate ({hz} Hz); capturing at {eff_fps} FPS."
                     ));
                 }
             }
@@ -1467,6 +1468,7 @@ async fn start_recording_internal(
         .await
         .unwrap_or((0, None, crate::settings::sanitize_fps(settings.fps), None));
 
+    state.set_active_capture_fps(capture_fps);
     state.set_monitor_notice(monitor_notice);
 
     if let Ok((st, app_settings)) = state.set_recording_status(RecordingStatus::Starting) {
@@ -3177,6 +3179,475 @@ mod tests {
             run_scenario(&ffmpeg, "mon1_switch_60", monitors[1].output_idx, 60, 4, None, false);
             run_scenario(&ffmpeg, "mon0_return_60", monitors[0].output_idx, 60, 4, None, false);
         }
+    }
+
+    #[test]
+    fn formats_1_based_display_labels_consistently() {
+        assert_eq!(
+            crate::i18n::format_capture_backend("en", CaptureBackend::NativeWgc, 0),
+            "WGC (DX11 · HW) · Display 1"
+        );
+        assert_eq!(
+            crate::i18n::format_capture_backend("en", CaptureBackend::NativeWgc, 1),
+            "WGC (DX11 · HW) · Display 2"
+        );
+        assert_eq!(
+            crate::i18n::format_monitor_disconnected("tr", 1, 0),
+            "Seçili monitör (Ekran 2) bağlantısı kesildi; otomatik olarak birincil monitöre (Ekran 1) geçildi."
+        );
+        let (eff, capped_from) = effective_fps_for_monitor(120, Some(60));
+        assert_eq!((eff, capped_from), (60, Some(120)));
+        let display_num = 1u32.saturating_add(1);
+        let notice = format!(
+            "{} FPS exceeds Display {display_num} refresh rate (60 Hz); capturing at {eff} FPS.",
+            capped_from.unwrap()
+        );
+        assert!(notice.contains("Display 2 refresh rate (60 Hz)"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "Live Display 2 (1920x1080 @ 60 Hz) direct 60 FPS, 120->60 clamp, and mixed-res concat verification"]
+    fn live_display2_60hz_and_mixed_res_verify() {
+        use windows::core::w;
+        use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+        use windows::Win32::Graphics::Gdi::{
+            BeginPaint, CreateSolidBrush, DeleteObject, EndPaint, FillRect, InvalidateRect,
+            PAINTSTRUCT,
+        };
+        use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
+            PeekMessageW, RegisterClassW, ShowWindow, TranslateMessage, MSG, PM_REMOVE,
+            SW_SHOWNOACTIVATE, WM_PAINT, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOPMOST, WS_POPUP,
+        };
+
+        struct MotionWindowAt {
+            stop: Arc<AtomicBool>,
+            handle: Option<thread::JoinHandle<()>>,
+        }
+
+        impl MotionWindowAt {
+            fn start(left: i32, top: i32) -> Self {
+                let stop = Arc::new(AtomicBool::new(false));
+                let stop_t = Arc::clone(&stop);
+                let (tx, rx) = std::sync::mpsc::sync_channel::<()>(1);
+                let handle = thread::spawn(move || {
+                    static COUNTER: std::sync::atomic::AtomicUsize =
+                        std::sync::atomic::AtomicUsize::new(0);
+                    unsafe extern "system" fn wnd_proc(
+                        hwnd: HWND,
+                        msg: u32,
+                        wparam: WPARAM,
+                        lparam: LPARAM,
+                    ) -> LRESULT {
+                        if msg == WM_PAINT {
+                            let mut ps = PAINTSTRUCT::default();
+                            let hdc = BeginPaint(hwnd, &mut ps);
+                            let mut rc = RECT::default();
+                            let _ = GetClientRect(hwnd, &mut rc);
+                            let bg = CreateSolidBrush(COLORREF(0x00201812));
+                            let _ = FillRect(hdc, &rc, bg);
+                            let _ = DeleteObject(bg.into());
+                            let n = COUNTER.fetch_add(1, Ordering::Relaxed) as i32;
+                            let w = (rc.right - rc.left).max(1);
+                            let x = (n * 11) % (w - 80).max(1);
+                            let bar = RECT {
+                                left: x,
+                                top: 20,
+                                right: x + 80,
+                                bottom: (rc.bottom - 20).max(40),
+                            };
+                            let color = match (n / 30) % 3 {
+                                0 => COLORREF(0x0038BDF8),
+                                1 => COLORREF(0x0022C55E),
+                                _ => COLORREF(0x00F59E0B),
+                            };
+                            let fg = CreateSolidBrush(color);
+                            let _ = FillRect(hdc, &bar, fg);
+                            let _ = DeleteObject(fg.into());
+                            let _ = EndPaint(hwnd, &ps);
+                            return LRESULT(0);
+                        }
+                        DefWindowProcW(hwnd, msg, wparam, lparam)
+                    }
+
+                    unsafe {
+                        let _timer = HighResTimerGuard::acquire();
+                        let hinst = GetModuleHandleW(None).unwrap_or_default();
+                        let class_name = w!("ClipperTestMotionBarD2");
+                        let wc = WNDCLASSW {
+                            lpfnWndProc: Some(wnd_proc),
+                            hInstance: hinst.into(),
+                            lpszClassName: class_name,
+                            ..Default::default()
+                        };
+                        let _ = RegisterClassW(&wc);
+                        let hwnd = CreateWindowExW(
+                            WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+                            class_name,
+                            w!("ClipperMotionD2"),
+                            WS_POPUP,
+                            left + 60,
+                            top + 60,
+                            960,
+                            420,
+                            None,
+                            None,
+                            Some(hinst.into()),
+                            None,
+                        )
+                        .expect("create animated window on display 2");
+                        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                        let _ = tx.send(());
+                        let mut msg = MSG::default();
+                        while !stop_t.load(Ordering::Relaxed) {
+                            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                                let _ = TranslateMessage(&msg);
+                                DispatchMessageW(&msg);
+                            }
+                            let _ = InvalidateRect(Some(hwnd), None, false);
+                            thread::sleep(Duration::from_millis(2));
+                        }
+                        let _ = DestroyWindow(hwnd);
+                    }
+                });
+                let _ = rx.recv_timeout(Duration::from_secs(2));
+                thread::sleep(Duration::from_millis(120));
+                Self {
+                    stop,
+                    handle: Some(handle),
+                }
+            }
+        }
+
+        impl Drop for MotionWindowAt {
+            fn drop(&mut self) {
+                self.stop.store(true, Ordering::SeqCst);
+                if let Some(h) = self.handle.take() {
+                    let _ = h.join();
+                }
+                thread::sleep(Duration::from_millis(200));
+            }
+        }
+
+        fn parse_last_time_secs(stderr: &str) -> Option<f64> {
+            let tok = stderr
+                .lines()
+                .filter_map(|l| l.find("time=").map(|i| &l[i + 5..]))
+                .filter_map(|s| s.split_whitespace().next())
+                .next_back()?;
+            let mut parts = tok.split(':');
+            let h: f64 = parts.next()?.parse().ok()?;
+            let m: f64 = parts.next()?.parse().ok()?;
+            let s: f64 = parts.next()?.parse().ok()?;
+            Some(h * 3600.0 + m * 60.0 + s)
+        }
+
+        fn count_audio_pts_jumps(ffmpeg: &Path, mp4: &Path) -> usize {
+            let out = Command::new(ffmpeg)
+                .args(["-hide_banner", "-i"])
+                .arg(mp4)
+                .args(["-map", "0:a:0", "-af", "ashowinfo", "-f", "null", "-"])
+                .output()
+                .expect("ashowinfo probe");
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let mut prev_pts: Option<i64> = None;
+            let mut jumps = 0usize;
+            for line in stderr.lines() {
+                if !line.contains("Parsed_ashowinfo") {
+                    continue;
+                }
+                if let Some(pos) = line.find("pts:") {
+                    let tok = line[pos + 4..].split_whitespace().next().unwrap_or("");
+                    if let Ok(pts) = tok.parse::<i64>() {
+                        if let Some(prev) = prev_pts {
+                            if ((pts - prev) - 1024).abs() > 2 {
+                                jumps += 1;
+                            }
+                        }
+                        prev_pts = Some(pts);
+                    }
+                }
+            }
+            jumps
+        }
+
+        fn inspect_mp4(ffmpeg: &Path, label: &str, mp4: &Path, wall_s: f64, warns: usize, wd: usize) {
+            let probe = Command::new(ffmpeg)
+                .args(["-hide_banner", "-i"])
+                .arg(mp4)
+                .args(["-vf", "showinfo", "-an", "-f", "null", "-"])
+                .output()
+                .expect("probe video");
+            let p_err = String::from_utf8_lossy(&probe.stderr);
+            let mut pts_ms = Vec::new();
+            let mut i_frames = 0usize;
+            for line in p_err.lines() {
+                if line.contains("Parsed_showinfo") {
+                    if line.contains("type:I") {
+                        i_frames += 1;
+                    }
+                    if let Some(pos) = line.find("pts_time:") {
+                        let tok = line[pos + 9..].split_whitespace().next().unwrap_or("");
+                        if let Ok(t) = tok.parse::<f64>() {
+                            pts_ms.push(t * 1000.0);
+                        }
+                    }
+                }
+            }
+            let total_frames = pts_ms.len();
+            let mut deltas: Vec<f64> = pts_ms
+                .windows(2)
+                .map(|w| w[1] - w[0])
+                .filter(|d| *d >= 0.0)
+                .collect();
+            deltas.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            let dt_med = deltas.get(deltas.len() / 2).copied().unwrap_or(0.0);
+            let dt_p95 = deltas
+                .get(((deltas.len() as f64) * 0.95) as usize)
+                .copied()
+                .unwrap_or(0.0);
+            let dt_max = deltas.last().copied().unwrap_or(0.0);
+            let vid_dur = match (pts_ms.first(), pts_ms.last()) {
+                (Some(&f), Some(&l)) if total_frames >= 2 => ((l - f) + dt_med) / 1000.0,
+                _ => 0.0,
+            };
+            let v_line = p_err
+                .lines()
+                .find(|l| l.contains("Stream #0:0") && l.contains("Video:"))
+                .unwrap_or("");
+            assert!(v_line.contains("yuv420p(tv, bt709"), "{label}: missing BT.709 tag: {v_line}");
+
+            let mut a_durs = Vec::new();
+            for a_idx in 0..3 {
+                let ap = Command::new(ffmpeg)
+                    .args(["-hide_banner", "-i"])
+                    .arg(mp4)
+                    .args(["-map", &format!("0:a:{a_idx}"), "-f", "null", "-"])
+                    .output()
+                    .expect("probe audio");
+                let a_err = String::from_utf8_lossy(&ap.stderr);
+                a_durs.push(parse_last_time_secs(&a_err).unwrap_or(0.0));
+            }
+            let max_drift_ms = a_durs
+                .iter()
+                .map(|&ad| (ad - vid_dur).abs() * 1000.0)
+                .fold(0.0f64, f64::max);
+            let audio_jumps = count_audio_pts_jumps(ffmpeg, mp4);
+            let ratio = if wall_s > 0.1 { vid_dur / wall_s } else { 0.0 };
+            println!(
+                "D2_SUITE | {label:<20} | wall={wall_s:.2}s vid={vid_dur:.2}s ratio={ratio:.3} | aud={:.2}/{:.2}/{:.2}s drift={max_drift_ms:.0}ms jumps={audio_jumps} | f={total_frames} I={i_frames} dt=[med={dt_med:.1}, p95={dt_p95:.1}, max={dt_max:.1}]ms | warn={warns} wd={wd}",
+                a_durs[0], a_durs[1], a_durs[2],
+            );
+            assert_eq!(warns, 0, "{label}: concat warnings={warns}");
+            assert_eq!(wd, 0, "{label}: watchdog trips={wd}");
+            assert_eq!(audio_jumps, 0, "{label}: audio PTS jumps={audio_jumps}");
+            if wall_s > 0.1 {
+                assert!(
+                    (0.985..=1.015).contains(&ratio),
+                    "{label}: speed_ratio={ratio:.4} outside [0.985, 1.015]"
+                );
+            }
+            assert!(
+                max_drift_ms < 80.0,
+                "{label}: av_drift_ms={max_drift_ms:.1} >= 80 ms"
+            );
+        }
+
+        let ffmpeg = crate::ffmpeg::resolve_sidecar_path().expect("sidecar ffmpeg");
+        let monitors = monitor::list_monitors();
+        assert!(monitors.len() >= 2, "Display 2 not connected; found {} monitors", monitors.len());
+        let d1 = &monitors[0];
+        let d2 = &monitors[1];
+        println!(
+            "D2_TEST monitors: D1={} {}x{}@{}Hz (idx={}), D2={} {}x{}@{}Hz (idx={})",
+            d1.display_name, d1.width, d1.height, d1.refresh_hz, d1.output_idx,
+            d2.display_name, d2.width, d2.height, d2.refresh_hz, d2.output_idx
+        );
+        let _anim = MotionWindowAt::start(d2.left, d2.top);
+
+        for (label, requested_fps, dur_s) in [("d2_direct_60", 60u32, 12u64), ("d2_clamp_120_to_60", 120u32, 12u64)] {
+            let (eff_fps, _) = effective_fps_for_monitor(requested_fps, Some(d2.refresh_hz));
+            assert_eq!(eff_fps, 60);
+            let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+            let dir = std::env::temp_dir().join(format!("clipper_{label}_{nonce}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            let out_mp4 = dir.join("merged.mp4");
+            let settings = AppSettings {
+                fps: requested_fps,
+                multi_track_audio: true,
+                system_audio_enabled: true,
+                mic_enabled: true,
+                quality_profile: crate::settings::QualityProfile::High,
+                ..Default::default()
+            };
+            let session_t0 = Arc::new(AtomicI64::new(0));
+            let video_stop = Arc::new(AtomicBool::new(false));
+            let mut video_bridge = crate::native_capture::start_native_capture_bridge(
+                crate::native_capture::NativeCaptureConfig {
+                    output_idx: d2.output_idx,
+                    fps: eff_fps,
+                    segment_duration_secs: SEGMENT_DURATION_SECS,
+                    quality_profile: settings.quality_profile,
+                    draw_mouse: true,
+                },
+                Arc::clone(&video_stop),
+                Arc::clone(&session_t0),
+            )
+            .expect("start D2 bridge");
+            let audio_stop = Arc::new(AtomicBool::new(false));
+            let mut audio_bridges = Vec::new();
+            let mut audio_vols = Vec::new();
+            if let Ok(b) = audio::start_system_audio_bridge(Arc::clone(&audio_stop), Arc::clone(&session_t0)) {
+                audio_bridges.push(b);
+                audio_vols.push(100);
+            }
+            if let Ok(b) = audio::start_mic_audio_bridge(Arc::clone(&audio_stop), Arc::clone(&session_t0)) {
+                audio_bridges.push(b);
+                audio_vols.push(100);
+            }
+            let out_pat = dir.join("seg_%06d.ts");
+            let args = build_ffmpeg_args_impl(
+                CaptureBackend::NativeWgc,
+                d2.output_idx,
+                Some((video_bridge.width(), video_bridge.height())),
+                EncoderKind::Nvenc,
+                &settings,
+                eff_fps,
+                Some(video_bridge.url()),
+                &audio_bridges,
+                &audio_vols,
+                &out_pat,
+                0,
+                None,
+            );
+            let mut child = Command::new(&ffmpeg)
+                .args(&args)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("spawn ffmpeg");
+            let wall_t0 = Instant::now();
+            let mut last_prog: Option<BufferProgressSnapshot> = None;
+            let mut last_prog_at = Instant::now();
+            let mut wd = 0usize;
+            while wall_t0.elapsed() < Duration::from_secs(dur_s) {
+                let segs = list_segments_sorted(&dir);
+                let snap = snapshot_buffer_progress(&segs);
+                if has_buffer_progressed(last_prog, snap) {
+                    last_prog = Some(snap);
+                    last_prog_at = Instant::now();
+                } else if wall_t0.elapsed() > STALE_STARTUP_GRACE
+                    && is_buffer_stale(last_prog_at.elapsed(), STALE_BUFFER_TIMEOUT)
+                {
+                    wd += 1;
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+            let stop_qpc = crate::power::qpc_now_100ns();
+            let anchored_t0 = session_t0.load(Ordering::SeqCst);
+            let wall_s = if anchored_t0 > 0 && stop_qpc > anchored_t0 {
+                (stop_qpc - anchored_t0) as f64 / 10_000_000.0
+            } else {
+                wall_t0.elapsed().as_secs_f64()
+            };
+            video_stop.store(true, Ordering::SeqCst);
+            audio_stop.store(true, Ordering::SeqCst);
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(b"q\n");
+                let _ = stdin.flush();
+            }
+            let _ = child.wait();
+            video_bridge.stop();
+            for mut ab in audio_bridges {
+                ab.stop();
+            }
+            assert!(video_bridge.take_error().is_none(), "{label} native error");
+
+            let mut segs = list_segments_sorted(&dir);
+            segs.retain(|(_, sz)| *sz > 0);
+            let seg_paths: Vec<PathBuf> = segs.iter().map(|(p, _)| p.clone()).collect();
+            let stream_ts = dir.join("stream.ts");
+            assert!(crate::clipper::are_mpegts_segments_continuous(&seg_paths), "{label}: TS not continuous");
+            crate::clipper::concat_mpegts_to_temp_file(&seg_paths, &stream_ts).expect("concat ts");
+            let co = Command::new(&ffmpeg)
+                .args(["-hide_banner", "-loglevel", "warning", "-y", "-f", "mpegts", "-i"])
+                .arg(&stream_ts)
+                .args(["-map", "0:v:0", "-map", "0:a?", "-c", "copy", "-fflags", "+genpts", "-avoid_negative_ts", "make_zero", "-movflags", "+faststart"])
+                .arg(&out_mp4)
+                .output()
+                .expect("mux mp4");
+            let cerr = String::from_utf8_lossy(&co.stderr);
+            let warns = cerr.lines().filter(|l| !l.trim().is_empty()).count();
+            assert!(co.status.success(), "{label}: mux failed: {cerr}");
+            inspect_mp4(&ffmpeg, label, &out_mp4, wall_s, warns, wd);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+
+        // Mixed-resolution D1 (4s) -> D2 (6s) unified filter_complex concat test
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let mix_dir = std::env::temp_dir().join(format!("clipper_d1_d2_mixed_{nonce}"));
+        std::fs::create_dir_all(&mix_dir).unwrap();
+        let settings = AppSettings {
+            fps: 60,
+            multi_track_audio: true,
+            system_audio_enabled: true,
+            mic_enabled: true,
+            quality_profile: crate::settings::QualityProfile::High,
+            ..Default::default()
+        };
+        let s1 = spawn_session_target(
+            &ffmpeg,
+            CaptureBackend::NativeWgc,
+            d1.output_idx,
+            Some((d1.width, d1.height)),
+            EncoderKind::Nvenc,
+            &settings,
+            60,
+            &mix_dir,
+            true,
+            None,
+        )
+        .expect("spawn D1");
+        thread::sleep(Duration::from_secs(4));
+        s1.terminate_gracefully();
+        let s2 = spawn_session_target(
+            &ffmpeg,
+            CaptureBackend::NativeWgc,
+            d2.output_idx,
+            Some((d2.width, d2.height)),
+            EncoderKind::Nvenc,
+            &settings,
+            60,
+            &mix_dir,
+            false,
+            None,
+        )
+        .expect("spawn D2");
+        thread::sleep(Duration::from_secs(6));
+        s2.terminate_gracefully();
+        let mut all_segs = list_segments_sorted(&mix_dir);
+        all_segs.retain(|(_, sz)| *sz > 0);
+        let seg_paths: Vec<PathBuf> = all_segs.into_iter().map(|(p, _)| p).collect();
+        let infos = crate::clipper::probe_segments_info_for_test(&ffmpeg, &seg_paths);
+        let mixed_mp4 = mix_dir.join("mixed_d1_d2.mp4");
+        crate::clipper::run_mixed_res_for_test(
+            &ffmpeg,
+            &seg_paths,
+            &infos,
+            d2.width,
+            d2.height,
+            EncoderKind::Nvenc,
+            60,
+            settings.quality_profile,
+            &mix_dir,
+            &mixed_mp4,
+        )
+        .expect("mixed res concat");
+        inspect_mp4(&ffmpeg, "mixed_d1_to_d2_60", &mixed_mp4, 0.0, 0, 0);
+        let _ = std::fs::remove_dir_all(&mix_dir);
     }
 
     #[test]

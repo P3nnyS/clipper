@@ -20,7 +20,7 @@ const AUDIO_NORMALIZE_FILTER: &str =
     "aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo";
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
-struct SegmentStreamInfo {
+pub(crate) struct SegmentStreamInfo {
     dims: Option<(u32, u32)>,
     has_audio: bool,
     audio_track_count: u32,
@@ -2076,20 +2076,24 @@ pub fn select_segments_for_target_duration(
 fn group_contiguous_resolution_runs(
     segments: &[PathBuf],
     infos: &[SegmentStreamInfo],
-) -> Vec<(bool, Vec<PathBuf>)> {
-    let mut runs: Vec<(SegmentStreamInfo, Vec<PathBuf>)> = Vec::new();
+) -> Vec<(SegmentStreamInfo, f64, Vec<PathBuf>)> {
+    let mut runs: Vec<(SegmentStreamInfo, f64, Vec<PathBuf>)> = Vec::new();
     for (seg, info) in segments.iter().zip(infos.iter()) {
-        if let Some((last_info, list)) = runs.last_mut() {
+        let seg_dur = if info.duration_secs.is_finite() && info.duration_secs > 0.0 {
+            info.duration_secs
+        } else {
+            SEGMENT_DURATION_SECS as f64
+        };
+        if let Some((last_info, total_dur, list)) = runs.last_mut() {
             if last_info.group_key() == info.group_key() {
+                *total_dur += seg_dur;
                 list.push(seg.clone());
                 continue;
             }
         }
-        runs.push((*info, vec![seg.clone()]));
+        runs.push((*info, seg_dur, vec![seg.clone()]));
     }
-    runs.into_iter()
-        .map(|(info, list)| (info.has_audio, list))
-        .collect()
+    runs
 }
 
 fn build_scale_pad_filter(
@@ -2109,117 +2113,6 @@ fn build_scale_pad_filter(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn normalize_run_to_ts(
-    ffmpeg_path: &Path,
-    run_idx: usize,
-    run_segments: &[PathBuf],
-    run_has_audio: bool,
-    any_audio: bool,
-    audio_copy: bool,
-    target_w: u32,
-    target_h: u32,
-    encoder_kind: EncoderKind,
-    fps: u32,
-    profile: QualityProfile,
-    temp_dir: &Path,
-    output_ts: &Path,
-) -> Result<(), String> {
-    let list_path = temp_dir.join(format!("norm_run_{run_idx}.txt"));
-    std::fs::write(&list_path, build_concat_list_content(run_segments))
-        .map_err(|err| format!("Failed to write temporary segment list: {err}"))?;
-
-    let vf = build_scale_pad_filter(target_w, target_h, encoder_kind, fps);
-    let mut cmd = Command::new(ffmpeg_path);
-    cmd.args([
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-y",
-        "-f",
-        "concat",
-        "-safe",
-        "0",
-        "-i",
-    ])
-    .arg(&list_path);
-
-    if any_audio && !run_has_audio {
-        cmd.args([
-            "-f",
-            "lavfi",
-            "-i",
-            "anullsrc=channel_layout=stereo:sample_rate=48000",
-        ]);
-    }
-
-    cmd.args(["-vf", &vf, "-fps_mode", "cfr"]);
-    if any_audio {
-        cmd.args(["-map", "0:v:0"]);
-        if run_has_audio && audio_copy {
-            cmd.args(["-map", "0:a?"]);
-        } else if run_has_audio {
-            cmd.args(["-map", "0:a:0"]);
-        } else {
-            cmd.args(["-map", "1:a:0", "-shortest"]);
-        }
-    } else {
-        cmd.args(["-map", "0:v:0"]);
-    }
-
-    cmd.args(crate::encoder::build_encoder_args(
-        encoder_kind,
-        fps,
-        SEGMENT_DURATION_SECS,
-        profile,
-        Some((target_w, target_h)),
-    ));
-
-    if any_audio {
-        if run_has_audio && audio_copy {
-            cmd.args(["-c:a", "copy"]);
-        } else {
-            cmd.args([
-                "-af",
-                AUDIO_NORMALIZE_FILTER,
-                "-c:a",
-                "aac",
-                "-b:a",
-                profile.audio_bitrate(),
-                "-ac",
-                "2",
-                "-ar",
-                "48000",
-            ]);
-        }
-    } else {
-        cmd.arg("-an");
-    }
-
-    cmd.args(["-f", "mpegts"])
-        .arg(output_ts)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
-    configure_background_command(&mut cmd);
-
-    let output = cmd.output();
-    let _ = std::fs::remove_file(&list_path);
-
-    let output = output.map_err(|err| format!("Failed to launch FFmpeg scaling: {err}"))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let detail = stderr.trim();
-        return Err(if detail.is_empty() {
-            format!("FFmpeg scaling error: {}", output.status)
-        } else {
-            format!("FFmpeg scaling error: {detail}")
-        });
-    }
-
-    Ok(())
-}
-
-#[allow(clippy::too_many_arguments)]
 fn run_mixed_resolution_concat_ffmpeg(
     ffmpeg_path: &Path,
     segments: &[PathBuf],
@@ -2232,85 +2125,207 @@ fn run_mixed_resolution_concat_ffmpeg(
     temp_dir: &Path,
     final_output: &Path,
 ) -> Result<(), String> {
+    let eff_fps = fps.clamp(15, 120);
     let any_audio = infos.iter().any(|info| info.has_audio);
     let runs = group_contiguous_resolution_runs(segments, infos);
+    if runs.is_empty() {
+        return Err("No valid segments available for mixed-resolution concat.".to_string());
+    }
+
+    let out_tracks = if any_audio && runs.iter().all(|(info, _, _)| info.audio_track_count >= 3) {
+        3u32
+    } else if any_audio {
+        1u32
+    } else {
+        0u32
+    };
+
+    // Merge each contiguous run byte-level first (preserving continuous PTS/CC with zero audio jumps)
+    // so FFmpeg receives at most one clean input per resolution change.
+    let mut temp_files: Vec<PathBuf> = Vec::with_capacity(runs.len());
+    let mut run_inputs: Vec<(bool, PathBuf)> = Vec::with_capacity(runs.len()); // (is_concat_txt, path)
+    for (run_idx, (_, _, run_segments)) in runs.iter().enumerate() {
+        if run_segments.len() == 1 {
+            run_inputs.push((false, run_segments[0].clone()));
+        } else if are_mpegts_segments_continuous(run_segments) {
+            let run_ts = temp_dir.join(format!("run_{run_idx:04}.ts"));
+            concat_mpegts_to_temp_file(run_segments, &run_ts)?;
+            temp_files.push(run_ts.clone());
+            run_inputs.push((false, run_ts));
+        } else {
+            let list_txt = temp_dir.join(format!("run_{run_idx:04}.txt"));
+            std::fs::write(&list_txt, build_concat_list_content(run_segments))
+                .map_err(|err| format!("Failed to write temporary run list: {err}"))?;
+            temp_files.push(list_txt.clone());
+            run_inputs.push((true, list_txt));
+        }
+    }
+
     let mut attempts = vec![preferred_encoder];
     if preferred_encoder != EncoderKind::Libx264 {
         attempts.push(EncoderKind::Libx264);
     }
 
-    let mut normalized_paths = Vec::with_capacity(runs.len());
+    let part_output = final_output.with_extension("part.mp4");
     let mut last_err = String::new();
+    let run_count = runs.len();
 
     for enc in attempts {
-        for old in normalized_paths.drain(..) {
-            let _ = std::fs::remove_file(old);
-        }
+        let _ = std::fs::remove_file(&part_output);
+        let scale_pad_vf = build_scale_pad_filter(target_w, target_h, enc, eff_fps);
 
-        let mut failed = false;
-        for (run_idx, (run_has_audio, run_segments)) in runs.iter().enumerate() {
-            let out_ts = temp_dir.join(format!("norm_{run_idx:04}.ts"));
-            // Prefer lossless `-c:a copy` when audio exists; retry with explicit stereo aformat if needed.
-            let audio_modes: &[bool] = if any_audio && *run_has_audio {
-                &[true, false]
+        let mut cmd = Command::new(ffmpeg_path);
+        cmd.args(["-hide_banner", "-loglevel", "error", "-y"]);
+        for (is_list, path) in &run_inputs {
+            if *is_list {
+                cmd.args(["-f", "concat", "-safe", "0", "-i"]).arg(path);
             } else {
-                &[false]
-            };
-
-            let mut run_ok = false;
-            for &audio_copy in audio_modes {
-                match normalize_run_to_ts(
-                    ffmpeg_path,
-                    run_idx,
-                    run_segments,
-                    *run_has_audio,
-                    any_audio,
-                    audio_copy,
-                    target_w,
-                    target_h,
-                    enc,
-                    fps.clamp(15, 60),
-                    profile,
-                    temp_dir,
-                    &out_ts,
-                ) {
-                    Ok(()) => {
-                        run_ok = true;
-                        break;
-                    }
-                    Err(err) => {
-                        last_err = err;
-                        let _ = std::fs::remove_file(&out_ts);
-                    }
-                }
+                cmd.args(["-f", "mpegts", "-i"]).arg(path);
             }
-
-            if !run_ok {
-                failed = true;
-                break;
-            }
-            normalized_paths.push(out_ts);
         }
 
-        if !failed {
-            let max_tracks = infos
-                .iter()
-                .map(|i| i.audio_track_count)
-                .max()
-                .unwrap_or(0);
-            let same_multi = infos.iter().all(|i| i.audio_track_count == max_tracks);
-            let final_tracks = if same_multi { max_tracks } else { u32::from(any_audio) };
-            return run_concat_ffmpeg(
-                ffmpeg_path,
-                &normalized_paths,
-                temp_dir,
-                final_output,
-                final_tracks,
-            );
+        let mut chains: Vec<String> = Vec::with_capacity(run_count * 4 + 2);
+        let mut concat_ins = String::new();
+        for (i, (info, run_dur, _)) in runs.iter().enumerate() {
+            chains.push(format!("[{i}:v:0]{scale_pad_vf},setpts=PTS-STARTPTS[rv{i}]"));
+            concat_ins.push_str(&format!("[rv{i}]"));
+
+            if out_tracks == 3 {
+                for t in 0..3 {
+                    chains.push(format!(
+                        "[{i}:a:{t}]aresample=48000:async=1:first_pts=0,{AUDIO_NORMALIZE_FILTER},asetpts=PTS-STARTPTS[ra{i}_{t}]"
+                    ));
+                    concat_ins.push_str(&format!("[ra{i}_{t}]"));
+                }
+            } else if out_tracks == 1 {
+                if info.has_audio {
+                    chains.push(format!(
+                        "[{i}:a:0]aresample=48000:async=1:first_pts=0,{AUDIO_NORMALIZE_FILTER},asetpts=PTS-STARTPTS[ra{i}_0]"
+                    ));
+                } else {
+                    chains.push(format!(
+                        "anullsrc=channel_layout=stereo:sample_rate=48000,atrim=duration={:.3},asetpts=PTS-STARTPTS[ra{i}_0]",
+                        run_dur.max(0.1)
+                    ));
+                }
+                concat_ins.push_str(&format!("[ra{i}_0]"));
+            }
+        }
+
+        let mut concat_outs = String::from("[vout]");
+        for t in 0..out_tracks {
+            concat_outs.push_str(&format!("[aout{t}]"));
+        }
+        chains.push(format!(
+            "{concat_ins}concat=n={run_count}:v=1:a={out_tracks}{concat_outs}"
+        ));
+
+        cmd.args(["-filter_complex", &chains.join(";")])
+            .args(["-map", "[vout]"]);
+        for t in 0..out_tracks {
+            cmd.args(["-map", &format!("[aout{t}]")]);
+        }
+
+        cmd.args(crate::encoder::build_export_encoder_args(
+            enc,
+            eff_fps,
+            profile,
+            Some((target_w, target_h)),
+        ));
+
+        if out_tracks > 0 {
+            cmd.args([
+                "-c:a",
+                "aac",
+                "-b:a",
+                profile.audio_bitrate(),
+                "-ac",
+                "2",
+                "-ar",
+                "48000",
+            ]);
+            let mut meta_args = Vec::new();
+            append_multitrack_titles(&mut meta_args, out_tracks);
+            cmd.args(&meta_args);
+        } else {
+            cmd.arg("-an");
+        }
+
+        cmd.args(["-movflags", "+faststart"])
+            .arg(&part_output)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped());
+        configure_background_command(&mut cmd);
+
+        match cmd.output() {
+            Ok(output) if output.status.success() => {
+                for tmp in temp_files {
+                    let _ = std::fs::remove_file(tmp);
+                }
+                std::fs::rename(&part_output, final_output).map_err(|err| {
+                    let _ = std::fs::remove_file(&part_output);
+                    format!("Failed to move mixed-resolution clip: {err}")
+                })?;
+                return Ok(());
+            }
+            Ok(output) => {
+                let _ = std::fs::remove_file(&part_output);
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                let detail = stderr.trim();
+                last_err = if detail.is_empty() {
+                    format!("FFmpeg mixed-resolution concat error: {}", output.status)
+                } else {
+                    format!("FFmpeg mixed-resolution concat error: {detail}")
+                };
+            }
+            Err(err) => {
+                let _ = std::fs::remove_file(&part_output);
+                last_err = format!("Failed to launch FFmpeg mixed-resolution concat: {err}");
+            }
         }
     }
 
+    for tmp in temp_files {
+        let _ = std::fs::remove_file(tmp);
+    }
     Err(last_err)
+}
+
+#[cfg(test)]
+pub(crate) fn probe_segments_info_for_test(
+    ffmpeg_path: &Path,
+    segments: &[PathBuf],
+) -> Vec<SegmentStreamInfo> {
+    probe_segments_info(ffmpeg_path, segments)
+}
+
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_mixed_res_for_test(
+    ffmpeg_path: &Path,
+    segments: &[PathBuf],
+    infos: &[SegmentStreamInfo],
+    target_w: u32,
+    target_h: u32,
+    preferred_encoder: EncoderKind,
+    fps: u32,
+    profile: QualityProfile,
+    temp_dir: &Path,
+    final_output: &Path,
+) -> Result<(), String> {
+    run_mixed_resolution_concat_ffmpeg(
+        ffmpeg_path,
+        segments,
+        infos,
+        target_w,
+        target_h,
+        preferred_encoder,
+        fps,
+        profile,
+        temp_dir,
+        final_output,
+    )
 }
 
 pub(crate) fn read_first_mpegts_pts_90k(path: &Path) -> Option<u64> {
@@ -2621,7 +2636,12 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
         .map(|(_, kind, _)| kind)
         .unwrap_or(EncoderKind::Libx264);
     let settings = state.current_settings();
-    let fps = settings.fps;
+    let active_fps = state.active_capture_fps();
+    let fps = if active_fps > 0 {
+        active_fps
+    } else {
+        crate::settings::sanitize_fps(settings.fps)
+    };
     let target_duration_secs = settings.clip_duration_secs as f64;
     let quality_profile = settings.quality_profile;
     let clips_dir = PathBuf::from(&settings.clips_dir);
@@ -3045,10 +3065,10 @@ mod tests {
         ];
         let runs = group_contiguous_resolution_runs(&segs, &parsed);
         assert_eq!(runs.len(), 2);
-        assert_eq!(runs[0].1.len(), 2);
-        assert!(runs[0].0);
-        assert_eq!(runs[1].1.len(), 1);
-        assert!(!runs[1].0);
+        assert_eq!(runs[0].2.len(), 2);
+        assert!(runs[0].0.has_audio);
+        assert_eq!(runs[1].2.len(), 1);
+        assert!(!runs[1].0.has_audio);
 
         let vf = build_scale_pad_filter(1920, 1080, EncoderKind::Nvenc, 60);
         assert!(vf.contains("scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1"));

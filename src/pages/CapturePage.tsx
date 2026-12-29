@@ -294,7 +294,7 @@ export function CapturePage({
                         : recorder.captureBackend === "ddagrab"
                           ? t("capture.backendDxgi")
                           : t("capture.backendFallback")
-                    } · ${t("common.display", { index: recorder.activeOutputIdx })}`
+                    } · ${t("common.display", { index: recorder.activeOutputIdx + 1 })}`
                   : t("capture.standby")
               }
               icon={Monitor}

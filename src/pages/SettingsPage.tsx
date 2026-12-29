@@ -1010,9 +1010,9 @@ export function SettingsPage({
               tone="ok"
               label={
                 monitorMode.kind === "auto_focus"
-                  ? t("settings.monitorAutoBadge", { idx: recorder?.activeOutputIdx ?? 0 })
+                  ? t("settings.monitorAutoBadge", { idx: (recorder?.activeOutputIdx ?? 0) + 1 })
                   : t("settings.monitorFixedBadge", {
-                      idx: recorder?.activeOutputIdx ?? monitorMode.outputIdx,
+                      idx: (recorder?.activeOutputIdx ?? monitorMode.outputIdx) + 1,
                     })
               }
             />
@@ -1121,7 +1121,7 @@ export function SettingsPage({
                           </span>
                         )}
                         <span className="rounded bg-canvas px-1.5 py-0.5 font-mono text-[10px] font-semibold text-accent-bright">
-                          #{mon.outputIdx}
+                          #{mon.outputIdx + 1}
                         </span>
                       </div>
                     </div>
