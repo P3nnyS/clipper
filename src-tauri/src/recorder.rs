@@ -3,7 +3,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -295,10 +295,12 @@ struct RunningSession {
     started_instant: Instant,
     _timer_guard: HighResTimerGuard,
     pid: u32,
+    terminated: bool,
 }
 
 impl RunningSession {
     fn terminate_gracefully(mut self) {
+        self.terminated = true;
         let _ = self.pruner_stop_tx.send(true);
         self.video_stop.store(true, Ordering::SeqCst);
         self.audio_stop.store(true, Ordering::SeqCst);
@@ -347,6 +349,29 @@ impl RunningSession {
     }
 }
 
+impl Drop for RunningSession {
+    fn drop(&mut self) {
+        if self.terminated {
+            return;
+        }
+        self.terminated = true;
+        let _ = self.pruner_stop_tx.send(true);
+        self.video_stop.store(true, Ordering::SeqCst);
+        self.audio_stop.store(true, Ordering::SeqCst);
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        if let Some(mut bridge) = self.video_bridge.take() {
+            bridge.stop();
+        }
+        for bridge in &mut self.audio_bridges {
+            bridge.stop();
+        }
+        if let Some(handle) = self.stderr_thread.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
 struct ManualRecordingSession {
     session: RunningSession,
     part_path: PathBuf,
@@ -354,6 +379,22 @@ struct ManualRecordingSession {
     started_instant: Instant,
     resume_buffer_after: bool,
     markers: Vec<f64>,
+}
+
+pub struct SnapshotGuard {
+    state: Arc<(Mutex<u32>, Condvar)>,
+}
+
+impl Drop for SnapshotGuard {
+    fn drop(&mut self) {
+        let (lock, cvar) = &*self.state;
+        if let Ok(mut active) = lock.lock() {
+            *active = active.saturating_sub(1);
+            if *active == 0 {
+                cvar.notify_all();
+            }
+        }
+    }
 }
 
 pub struct RecorderManager {
@@ -364,6 +405,7 @@ pub struct RecorderManager {
     recovery_count: AtomicU32,
     consecutive_empty_failures: AtomicU32,
     op_lock: tokio::sync::Mutex<()>,
+    snapshot_state: Arc<(Mutex<u32>, Condvar)>,
 }
 
 impl RecorderManager {
@@ -376,6 +418,21 @@ impl RecorderManager {
             recovery_count: AtomicU32::new(0),
             consecutive_empty_failures: AtomicU32::new(0),
             op_lock: tokio::sync::Mutex::new(()),
+            snapshot_state: Arc::new((Mutex::new(0), Condvar::new())),
+        }
+    }
+
+    pub async fn lock_op(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.op_lock.lock().await
+    }
+
+    pub fn acquire_snapshot_guard(&self) -> SnapshotGuard {
+        let (lock, _) = &*self.snapshot_state;
+        if let Ok(mut active) = lock.lock() {
+            *active = active.saturating_add(1);
+        }
+        SnapshotGuard {
+            state: Arc::clone(&self.snapshot_state),
         }
     }
 
@@ -448,6 +505,21 @@ impl RecorderManager {
             session.terminate_gracefully();
         }
         if cleanup_buffer_dir {
+            let (lock, cvar) = &*self.snapshot_state;
+            let deadline = Instant::now() + Duration::from_secs(5);
+            if let Ok(mut active) = lock.lock() {
+                while *active > 0 {
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        crate::logger::warn("Timed out waiting for active clip snapshot(s) before shutdown cleanup.");
+                        break;
+                    }
+                    match cvar.wait_timeout(active, remaining) {
+                        Ok((guard, _)) => active = guard,
+                        Err(_) => break,
+                    }
+                }
+            }
             clear_buffer_dir_sync(&self.temp_buffer_dir, true);
         }
     }
@@ -618,6 +690,7 @@ pub fn prune_segments_sync(dir: &Path, max_segments_on_disk: usize) -> (usize, u
 
 /// Prunes only the oldest segments when both count exceeds `min_keep_count` AND the
 /// segment is older than `min_keep_age` (guarantees the last `clipDurationSecs + 6` seconds stay intact).
+/// Tolerates backward system clock jumps and transient metadata errors without halting cleanup.
 pub fn prune_segments_with_margin_sync(
     dir: &Path,
     min_keep_count: usize,
@@ -626,28 +699,56 @@ pub fn prune_segments_with_margin_sync(
     let mut segments = list_segments_sorted(dir);
     let keep = min_keep_count.max(1);
     let now = std::time::SystemTime::now();
+    let max_rollback_keep = keep.saturating_add(10);
 
-    let mut idx = 0usize;
-    while segments.len() - idx > keep {
-        let (ref old_path, _) = segments[idx];
-        let is_old_enough = std::fs::metadata(old_path)
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|modified| now.duration_since(modified).ok())
-            .is_some_and(|age| age >= min_keep_age);
-        if !is_old_enough {
+    let mut removed = Vec::new();
+    let mut remaining = segments.len();
+    for (idx, (old_path, _)) in segments.iter().enumerate() {
+        if remaining <= keep {
             break;
         }
-        let _ = std::fs::remove_file(old_path);
-        idx += 1;
+        let age_check = std::fs::metadata(old_path)
+            .and_then(|m| m.modified())
+            .ok()
+            .map(|modified| now.duration_since(modified));
+        let should_remove = match age_check {
+            Some(Ok(age)) => age >= min_keep_age,
+            Some(Err(_)) => remaining > max_rollback_keep,
+            None => continue,
+        };
+        if !should_remove {
+            continue;
+        }
+        if std::fs::remove_file(old_path).is_ok() {
+            removed.push(idx);
+            remaining -= 1;
+        }
     }
 
-    if idx > 0 {
-        segments.drain(0..idx);
+    if !removed.is_empty() {
+        let mut cursor = 0usize;
+        segments.retain(|_| {
+            let drop_it = removed.contains(&cursor);
+            cursor += 1;
+            !drop_it
+        });
     }
 
     let total_bytes: u64 = segments.iter().map(|(_, size)| *size).sum();
     (segments.len(), total_bytes)
+}
+
+/// Escapes `%` in the directory portion of an FFmpeg segment muxer pattern so usernames/paths
+/// containing `%` never get interpreted as format specifiers before joining `seg_%06d.ts`.
+pub fn format_ffmpeg_segment_pattern(dir: &Path) -> String {
+    let raw = dir.to_string_lossy();
+    let escaped = raw.replace('%', "%%");
+    let sep = if cfg!(windows) { '\\' } else { '/' };
+    if escaped.ends_with(['\\', '/']) {
+        format!("{escaped}seg_%06d.ts")
+    } else {
+        format!("{escaped}{sep}seg_%06d.ts")
+    }
 }
 
 pub fn clear_buffer_dir_sync(dir: &Path, remove_dir: bool) {
@@ -1010,7 +1111,12 @@ fn build_ffmpeg_args_impl(
             segment_start_number.to_string(),
             "-reset_timestamps".to_string(),
             "0".to_string(),
-            output_pattern.to_string_lossy().into_owned(),
+            match output_pattern.parent() {
+                Some(parent) if output_pattern.file_name().and_then(|n| n.to_str()) == Some("seg_%06d.ts") => {
+                    format_ffmpeg_segment_pattern(parent)
+                }
+                _ => output_pattern.to_string_lossy().into_owned(),
+            },
         ]);
     }
 
@@ -1194,6 +1300,7 @@ fn spawn_session_target(
         started_instant: Instant::now(),
         _timer_guard: timer_guard,
         pid,
+        terminated: false,
     })
 }
 
@@ -1388,14 +1495,22 @@ fn spawn_pruner_task(
                                     && !rec.is_manual_recording()
                                     && !rec.is_running()
                                 {
-                                    let _ = start_recording_internal(
-                                        &app_recover,
-                                        None,
-                                        None,
-                                        preserve_on_recover,
-                                        true,
-                                    )
-                                    .await;
+                                    let op_guard = rec.lock_op().await;
+                                    if !st.is_quitting()
+                                        && !st.is_privacy_paused()
+                                        && !rec.is_manual_recording()
+                                        && !rec.is_running()
+                                    {
+                                        let _ = start_recording_internal_locked(
+                                            &app_recover,
+                                            None,
+                                            None,
+                                            preserve_on_recover,
+                                            true,
+                                            &op_guard,
+                                        )
+                                        .await;
+                                    }
                                 }
                             });
                         } else {
@@ -1467,19 +1582,20 @@ fn spawn_pruner_task(
 }
 
 pub async fn start_recording(app: &AppHandle) -> Result<(), String> {
-    start_recording_internal(app, None, None, false, false).await
+    let recorder = app.state::<RecorderManager>();
+    let op_guard = recorder.op_lock.lock().await;
+    start_recording_internal_locked(app, None, None, false, false, &op_guard).await
 }
 
-async fn start_recording_internal(
+async fn start_recording_internal_locked(
     app: &AppHandle,
     explicit_output_idx: Option<u32>,
     explicit_notice: Option<String>,
     preserve_buffer: bool,
     from_recovery: bool,
+    _op_guard: &tokio::sync::MutexGuard<'_, ()>,
 ) -> Result<(), String> {
     let recorder = app.state::<RecorderManager>();
-    let _op_guard = recorder.op_lock.lock().await;
-
     let state = app.state::<AppState>();
     if recorder.is_running() {
         return Ok(());
@@ -1552,20 +1668,24 @@ async fn start_recording_internal(
     let max_completed = max_completed_segments_for(clip_duration_secs) as usize;
 
     let start_result = tokio::task::spawn_blocking(move || -> Result<RunningSession, String> {
-        let backends = [
-            CaptureBackend::NativeWgc,
-            CaptureBackend::Ddagrab,
-            CaptureBackend::Gdigrab,
+        let mut attempts: Vec<(CaptureBackend, EncoderKind)> = vec![
+            (CaptureBackend::NativeWgc, encoder_kind),
+            (CaptureBackend::Ddagrab, encoder_kind),
+            (CaptureBackend::Gdigrab, encoder_kind),
         ];
+        if encoder_kind.is_hardware() {
+            attempts.push((CaptureBackend::Ddagrab, EncoderKind::Libx264));
+            attempts.push((CaptureBackend::Gdigrab, EncoderKind::Libx264));
+        }
         let mut last_err = String::from("Failed to start capture.");
 
-        for backend in backends {
+        for (backend, enc) in attempts {
             match spawn_session_target(
                 &ffmpeg_path,
                 backend,
                 target_output_idx,
                 monitor_resolution,
-                encoder_kind,
+                enc,
                 &settings,
                 capture_fps,
                 &buffer_dir,
@@ -1695,8 +1815,16 @@ async fn start_recording_internal(
 
 pub async fn pause_recording(app: &AppHandle, clear_segments: bool) {
     let recorder = app.state::<RecorderManager>();
-    let _op_guard = recorder.op_lock.lock().await;
+    let op_guard = recorder.op_lock.lock().await;
+    pause_recording_locked(app, clear_segments, &op_guard).await;
+}
 
+async fn pause_recording_locked(
+    app: &AppHandle,
+    clear_segments: bool,
+    _op_guard: &tokio::sync::MutexGuard<'_, ()>,
+) {
+    let recorder = app.state::<RecorderManager>();
     let maybe_session = recorder.session.lock().ok().and_then(|mut guard| guard.take());
     let buffer_dir = recorder.temp_buffer_dir().to_path_buf();
 
@@ -1733,36 +1861,38 @@ pub async fn pause_recording(app: &AppHandle, clear_segments: bool) {
 }
 
 pub async fn toggle_recording(app: &AppHandle) -> Result<(), String> {
-    let should_pause = {
-        let recorder = app.state::<RecorderManager>();
-        let state = app.state::<AppState>();
-        recorder.is_running() || state.current_status() == RecordingStatus::Starting
-    };
+    let recorder = app.state::<RecorderManager>();
+    let op_guard = recorder.op_lock.lock().await;
+    let state = app.state::<AppState>();
+    let should_pause =
+        recorder.is_running() || state.current_status() == RecordingStatus::Starting;
 
     if should_pause {
-        pause_recording(app, false).await;
+        pause_recording_locked(app, false, &op_guard).await;
         Ok(())
     } else {
-        start_recording(app).await
+        start_recording_internal_locked(app, None, None, false, false, &op_guard).await
     }
 }
 
 pub async fn restart_if_running(app: &AppHandle) -> Result<(), String> {
-    let was_running = app.state::<RecorderManager>().is_running();
-    if !was_running {
+    let recorder = app.state::<RecorderManager>();
+    let op_guard = recorder.op_lock.lock().await;
+    if !recorder.is_running() {
         return Ok(());
     }
-    pause_recording(app, true).await;
-    start_recording_internal(app, None, None, false, false).await
+    pause_recording_locked(app, true, &op_guard).await;
+    start_recording_internal_locked(app, None, None, false, false, &op_guard).await
 }
 
 pub async fn restart_preserving_buffer(app: &AppHandle) -> Result<(), String> {
-    let was_running = app.state::<RecorderManager>().is_running();
-    if !was_running {
+    let recorder = app.state::<RecorderManager>();
+    let op_guard = recorder.op_lock.lock().await;
+    if !recorder.is_running() {
         return Ok(());
     }
-    pause_recording(app, false).await;
-    start_recording_internal(app, None, None, true, false).await
+    pause_recording_locked(app, false, &op_guard).await;
+    start_recording_internal_locked(app, None, None, true, false, &op_guard).await
 }
 
 pub async fn restart_for_monitor(
@@ -1770,28 +1900,26 @@ pub async fn restart_for_monitor(
     target_output_idx: u32,
     notice: Option<String>,
 ) -> Result<(), String> {
-    let was_running = app.state::<RecorderManager>().is_running();
-    if !was_running {
+    let recorder = app.state::<RecorderManager>();
+    let op_guard = recorder.op_lock.lock().await;
+    if !recorder.is_running() {
         return Ok(());
     }
-    pause_recording(app, false).await;
-    start_recording_internal(app, Some(target_output_idx), notice, true, false).await
+    pause_recording_locked(app, false, &op_guard).await;
+    start_recording_internal_locked(app, Some(target_output_idx), notice, true, false, &op_guard)
+        .await
 }
 
 pub async fn start_manual_recording(app: &AppHandle) -> Result<(), String> {
     let recorder = app.state::<RecorderManager>();
+    let op_guard = recorder.op_lock.lock().await;
     if recorder.is_manual_recording() {
         return Ok(());
     }
     let state = app.state::<AppState>();
     let resume_buffer_after = recorder.is_running();
     if resume_buffer_after {
-        pause_recording(app, false).await;
-    }
-
-    let _op_guard = recorder.op_lock.lock().await;
-    if recorder.is_manual_recording() {
-        return Ok(());
+        pause_recording_locked(app, false, &op_guard).await;
     }
     let (ffmpeg_path, encoder_kind, settings) = state.capture_launch_params()?;
     let clips_root = PathBuf::from(&settings.clips_dir);
@@ -1825,19 +1953,23 @@ pub async fn start_manual_recording(app: &AppHandle) -> Result<(), String> {
 
     let part_clone = part_path.clone();
     let start_result = tokio::task::spawn_blocking(move || -> Result<RunningSession, String> {
-        let backends = [
-            CaptureBackend::NativeWgc,
-            CaptureBackend::Ddagrab,
-            CaptureBackend::Gdigrab,
+        let mut attempts: Vec<(CaptureBackend, EncoderKind)> = vec![
+            (CaptureBackend::NativeWgc, encoder_kind),
+            (CaptureBackend::Ddagrab, encoder_kind),
+            (CaptureBackend::Gdigrab, encoder_kind),
         ];
+        if encoder_kind.is_hardware() {
+            attempts.push((CaptureBackend::Ddagrab, EncoderKind::Libx264));
+            attempts.push((CaptureBackend::Gdigrab, EncoderKind::Libx264));
+        }
         let mut last_err = String::from("Failed to start manual recording.");
-        for backend in backends {
+        for (backend, enc) in attempts {
             match spawn_session_target(
                 &ffmpeg_path,
                 backend,
                 target_output_idx,
                 monitor_resolution,
-                encoder_kind,
+                enc,
                 &settings,
                 capture_fps,
                 &buffer_dir,
@@ -1944,8 +2076,7 @@ pub async fn start_manual_recording(app: &AppHandle) -> Result<(), String> {
         Err(err) => {
             let _ = std::fs::remove_file(&part_path);
             if resume_buffer_after && !state.is_privacy_paused() {
-                drop(_op_guard);
-                let _ = start_recording(app).await;
+                let _ = start_recording_internal_locked(app, None, None, false, false, &op_guard).await;
             }
             Err(err)
         }
@@ -3733,5 +3864,34 @@ mod tests {
         assert_eq!(n.kind, "bookmark_added");
         assert_eq!(n.title, "Bookmark Added");
         assert_eq!(n.body, "00:42");
+    }
+
+    #[test]
+    fn escapes_percent_in_segment_pattern_directory() {
+        let pat = format_ffmpeg_segment_pattern(Path::new(r"C:\Users\100%Test\buf"));
+        assert!(pat.contains("100%%Test"));
+        assert!(pat.ends_with("seg_%06d.ts"));
+    }
+
+    #[test]
+    fn prunes_excess_segments_even_when_file_timestamp_is_in_future() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("clipper_prune_rollback_{nonce}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let future_time = std::time::SystemTime::now() + Duration::from_secs(3600);
+        for idx in 0..20 {
+            let path = dir.join(format!("seg_{idx:06}.ts"));
+            std::fs::write(&path, vec![0x47u8; 188]).unwrap();
+            if let Ok(file) = std::fs::OpenOptions::new().write(true).open(&path) {
+                let _ = file.set_modified(future_time);
+            }
+        }
+        let (left, _) = prune_segments_with_margin_sync(&dir, 5, Duration::from_secs(30));
+        // Should tolerate backward clock jumps and cap backlog at keep + 10 = 15.
+        assert_eq!(left, 15);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

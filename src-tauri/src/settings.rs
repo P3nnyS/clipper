@@ -340,15 +340,41 @@ pub fn normalize_settings(mut settings: AppSettings, fallback_clips_dir: &Path) 
     settings
 }
 
+fn backup_corrupt_settings(path: &Path, reason: &str) {
+    let backup_path = path.with_extension("json.bak");
+    if let Err(err) = std::fs::rename(path, &backup_path) {
+        if std::fs::copy(path, &backup_path).is_err() {
+            crate::logger::warn(&format!(
+                "Failed to load settings.json ({reason}) and failed to back it up: {err}"
+            ));
+            return;
+        }
+    }
+    crate::logger::warn(&format!(
+        "Corrupt or unreadable settings.json ({reason}); backed up to {} and reverted to defaults.",
+        backup_path.display()
+    ));
+}
+
 pub fn load_settings(path: &Path, fallback_clips_dir: &Path) -> AppSettings {
-    let loaded = std::fs::read_to_string(path)
-        .ok()
-        .and_then(|raw| serde_json::from_str::<AppSettings>(raw.trim_start_matches('\u{feff}')).ok())
-        .unwrap_or_default();
+    let loaded = match std::fs::read_to_string(path) {
+        Ok(raw) => match serde_json::from_str::<AppSettings>(raw.trim_start_matches('\u{feff}')) {
+            Ok(parsed) => parsed,
+            Err(err) => {
+                backup_corrupt_settings(path, &format!("parse error: {err}"));
+                AppSettings::default()
+            }
+        },
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => AppSettings::default(),
+        Err(err) => {
+            backup_corrupt_settings(path, &format!("read error: {err}"));
+            AppSettings::default()
+        }
+    };
     normalize_settings(loaded, fallback_clips_dir)
 }
 
-/// Atomically persists settings JSON via write-then-rename so crashes never corrupt user prefs.
+/// Atomically persists settings JSON via write + sync_all + rename so crashes never corrupt user prefs.
 pub fn save_settings(path: &Path, settings: &AppSettings) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
@@ -358,8 +384,15 @@ pub fn save_settings(path: &Path, settings: &AppSettings) -> Result<(), String> 
         .map_err(|err| format!("Failed to serialize settings: {err}"))?;
 
     let tmp_path = path.with_extension("json.tmp");
-    std::fs::write(&tmp_path, json)
-        .map_err(|err| format!("Failed to write temporary settings file: {err}"))?;
+    {
+        use std::io::Write;
+        let mut file = std::fs::File::create(&tmp_path)
+            .map_err(|err| format!("Failed to write temporary settings file: {err}"))?;
+        file.write_all(json.as_bytes())
+            .map_err(|err| format!("Failed to write temporary settings file: {err}"))?;
+        file.sync_all()
+            .map_err(|err| format!("Failed to flush temporary settings file: {err}"))?;
+    }
 
     if let Err(err) = std::fs::rename(&tmp_path, path) {
         let _ = std::fs::remove_file(&tmp_path);

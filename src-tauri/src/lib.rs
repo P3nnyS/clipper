@@ -230,6 +230,7 @@ pub fn run() {
             commands::crop_screenshot,
             commands::copy_cropped_screenshot_to_clipboard,
             commands::open_clips_folder,
+            commands::open_logs_folder,
             commands::pick_clips_directory,
             commands::pick_sound_file,
             commands::pick_overlay_image,

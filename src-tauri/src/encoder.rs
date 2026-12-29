@@ -145,6 +145,8 @@ fn build_probe_result(kind: EncoderKind, available: bool, error: Option<String>)
     }
 }
 
+const MAX_PROBE_STDERR_BYTES: usize = 64 * 1024;
+
 fn run_single_probe(ffmpeg_path: &Path, kind: EncoderKind) -> EncoderProbeResult {
     let mut cmd = Command::new(ffmpeg_path);
     cmd.args([
@@ -176,37 +178,48 @@ fn run_single_probe(ffmpeg_path: &Path, kind: EncoderKind) -> EncoderProbeResult
         Err(err) => return build_probe_result(kind, false, Some(err.to_string())),
     };
 
+    // Drain stderr concurrently (bounded to 64 KiB) so FFmpeg never blocks on a full pipe.
+    let stderr_pipe = child.stderr.take();
+    let stderr_thread = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(pipe) = stderr_pipe {
+            let _ = pipe.take(MAX_PROBE_STDERR_BYTES as u64).read_to_end(&mut buf);
+        }
+        String::from_utf8_lossy(&buf).into_owned()
+    });
+
     let deadline = Instant::now() + PROBE_TIMEOUT;
     let status = loop {
         match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
+            Ok(Some(status)) => break Ok(Some(status)),
             Ok(None) => {
                 if Instant::now() >= deadline {
                     let _ = child.kill();
                     let _ = child.wait();
-                    break None;
+                    break Ok(None);
                 }
                 std::thread::sleep(Duration::from_millis(25));
             }
             Err(err) => {
                 let _ = child.kill();
-                return build_probe_result(kind, false, Some(err.to_string()));
+                let _ = child.wait();
+                break Err(err.to_string());
             }
         }
     };
 
-    let Some(exit_status) = status else {
-        return build_probe_result(kind, false, Some("Timed out (6 s).".to_string()));
+    let stderr_buf = stderr_thread.join().unwrap_or_default();
+
+    let exit_status = match status {
+        Ok(Some(st)) => st,
+        Ok(None) => return build_probe_result(kind, false, Some("Timed out (6 s).".to_string())),
+        Err(err) => return build_probe_result(kind, false, Some(err)),
     };
 
     if exit_status.success() {
         return build_probe_result(kind, true, None);
     }
 
-    let mut stderr_buf = String::new();
-    if let Some(mut stderr) = child.stderr.take() {
-        let _ = stderr.read_to_string(&mut stderr_buf);
-    }
     let summary = summarize_probe_error(&stderr_buf, exit_status.code());
     build_probe_result(kind, false, Some(summary))
 }
@@ -218,7 +231,10 @@ fn summarize_probe_error(stderr: &str, code: Option<i32>) -> String {
         .find(|line| !line.is_empty());
 
     match first_meaningful {
-        Some(line) if line.len() > 140 => format!("{}…", &line[..140]),
+        Some(line) if line.chars().count() > 140 => {
+            let truncated: String = line.chars().take(140).collect();
+            format!("{truncated}…")
+        }
         Some(line) => line.to_string(),
         None => format!(
             "Unsupported (exit code: {})",
@@ -813,6 +829,15 @@ mod tests {
         assert!(x264.windows(2).any(|w| w == ["-crf", "20"]));
         assert!(x264.windows(2).any(|w| w == ["-pix_fmt", "yuv420p"]));
         assert!(!x264.windows(2).any(|w| w == ["-tune", "zerolatency"]));
+    }
+
+    #[test]
+    fn truncates_non_ascii_probe_stderr_on_char_boundaries() {
+        let msg = "ğüşiöçĞÜŞİÖÇ ".repeat(20);
+        assert!(msg.len() > 200);
+        let summary = summarize_probe_error(&msg, Some(1));
+        assert!(summary.ends_with('…'));
+        assert_eq!(summary.chars().count(), 141);
     }
 
     #[test]

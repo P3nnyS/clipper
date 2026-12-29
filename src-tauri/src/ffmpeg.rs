@@ -1,5 +1,7 @@
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
@@ -166,6 +168,9 @@ fn find_system_ffmpeg() -> Option<PathBuf> {
     None
 }
 
+const VERSION_PROBE_TIMEOUT: Duration = Duration::from_millis(3500);
+const MAX_VERSION_STDOUT_BYTES: usize = 16 * 1024;
+
 fn read_ffmpeg_version(binary: &Path) -> Result<String, String> {
     let mut cmd = Command::new(binary);
     cmd.args(["-hide_banner", "-version"])
@@ -174,15 +179,46 @@ fn read_ffmpeg_version(binary: &Path) -> Result<String, String> {
         .stderr(Stdio::null());
     configure_background_command(&mut cmd);
 
-    let output = cmd
-        .output()
+    let mut child = cmd
+        .spawn()
         .map_err(|err| format!("Failed to run FFmpeg: {err}"))?;
 
-    if !output.status.success() {
-        return Err(format!("FFmpeg exit code: {}", output.status));
+    let stdout_pipe = child.stdout.take();
+    let stdout_thread = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(pipe) = stdout_pipe {
+            let _ = pipe.take(MAX_VERSION_STDOUT_BYTES as u64).read_to_end(&mut buf);
+        }
+        String::from_utf8_lossy(&buf).into_owned()
+    });
+
+    let deadline = Instant::now() + VERSION_PROBE_TIMEOUT;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Ok(status),
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break Err("FFmpeg version check timed out.".to_string());
+            }
+            Err(err) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break Err(format!("Failed to wait for FFmpeg: {err}"));
+            }
+        }
+    };
+
+    let stdout = stdout_thread.join().unwrap_or_default();
+    let exit_status = status?;
+
+    if !exit_status.success() {
+        return Err(format!("FFmpeg exit code: {exit_status}"));
     }
 
-    let stdout = String::from_utf8_lossy(&output.stdout);
     let first_line = stdout.lines().next().unwrap_or_default();
     Ok(parse_version_line(first_line))
 }
@@ -197,18 +233,24 @@ pub fn parse_version_line(line: &str) -> String {
     }
 }
 
-/// Verifies the bundled sidecar FFmpeg binary first, falling back to PATH only if missing.
+/// Verifies the bundled sidecar FFmpeg binary first, falling back to PATH if missing or broken.
 pub fn verify_ffmpeg() -> FfmpegStatus {
+    let mut sidecar_err: Option<String> = None;
     if let Some(sidecar) = resolve_sidecar_path() {
-        return match read_ffmpeg_version(&sidecar) {
-            Ok(version) => FfmpegStatus::SidecarReady {
-                path: sidecar.to_string_lossy().into_owned(),
-                version,
-            },
-            Err(reason) => FfmpegStatus::Missing {
-                reason: format!("Failed to verify bundled sidecar: {reason}"),
-            },
-        };
+        match read_ffmpeg_version(&sidecar) {
+            Ok(version) => {
+                return FfmpegStatus::SidecarReady {
+                    path: sidecar.to_string_lossy().into_owned(),
+                    version,
+                };
+            }
+            Err(reason) => {
+                crate::logger::warn(&format!(
+                    "Bundled FFmpeg sidecar verification failed ({reason}); trying system PATH fallback."
+                ));
+                sidecar_err = Some(reason);
+            }
+        }
     }
 
     if let Some(system_bin) = find_system_ffmpeg() {
@@ -220,6 +262,12 @@ pub fn verify_ffmpeg() -> FfmpegStatus {
             Err(reason) => FfmpegStatus::Missing {
                 reason: format!("Failed to verify system FFmpeg: {reason}"),
             },
+        };
+    }
+
+    if let Some(reason) = sidecar_err {
+        return FfmpegStatus::Missing {
+            reason: format!("Failed to verify bundled sidecar: {reason}"),
         };
     }
 

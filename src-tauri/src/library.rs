@@ -1243,14 +1243,18 @@ pub fn enforce_storage_limit_bytes_with_ids(
 pub fn reveal_in_explorer(target_path: &Path) -> Result<(), String> {
     #[cfg(windows)]
     {
-        if !target_path.exists() {
+        let clean_path = strip_verbatim_prefix(target_path);
+        if !clean_path.exists() {
             return Err("File or folder not found.".to_string());
         }
+        if clean_path.is_file() && reveal_file_with_shell(&clean_path).is_ok() {
+            return Ok(());
+        }
         let mut cmd = Command::new("explorer.exe");
-        if target_path.is_file() {
-            cmd.arg(format!("/select,{}", target_path.display()));
+        if clean_path.is_file() {
+            cmd.arg(format!("/select,{}", clean_path.display()));
         } else {
-            cmd.arg(target_path);
+            cmd.arg(&clean_path);
         }
         cmd.spawn()
             .map_err(|err| format!("Failed to open File Explorer: {err}"))?;
@@ -1261,6 +1265,48 @@ pub fn reveal_in_explorer(target_path: &Path) -> Result<(), String> {
         let _ = target_path;
         Err("File Explorer is only supported on Windows.".to_string())
     }
+}
+
+#[cfg(windows)]
+fn reveal_file_with_shell(path: &Path) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{RPC_E_CHANGED_MODE, S_FALSE, S_OK};
+    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+    use windows::Win32::UI::Shell::{ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems};
+
+    struct StaGuard(bool);
+    impl Drop for StaGuard {
+        fn drop(&mut self) {
+            if self.0 {
+                unsafe { CoUninitialize() };
+            }
+        }
+    }
+
+    let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+    let should_uninit = if hr == S_OK || hr == S_FALSE {
+        true
+    } else if hr == RPC_E_CHANGED_MODE {
+        false
+    } else {
+        return Err(format!("CoInitializeEx failed: {hr:?}"));
+    };
+    let _sta = StaGuard(should_uninit);
+
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let pidl = unsafe { ILCreateFromPathW(PCWSTR(wide.as_ptr())) };
+    if pidl.is_null() {
+        return Err("ILCreateFromPathW returned null.".to_string());
+    }
+
+    let res = unsafe { SHOpenFolderAndSelectItems(pidl, None, 0) };
+    unsafe { ILFree(Some(pidl)) };
+    res.map_err(|err| format!("SHOpenFolderAndSelectItems failed: {err}"))
 }
 
 fn generate_trimmed_path(clips_dir: &Path, source_path: &Path, target_size_mb: Option<f64>) -> PathBuf {
@@ -1367,7 +1413,7 @@ pub fn export_gif(
         export_speed,
         width_px,
         fps,
-    );
+    )?;
 
     let mut cmd = Command::new(ffmpeg_path);
     cmd.args(&args)
@@ -1565,7 +1611,7 @@ pub fn trim_clip_with_mode(
                         export_speed,
                         target_size_mb,
                         downscale_720p_30fps,
-                    )
+                    )?
                 } else {
                     clipper::build_trim_ffmpeg_args_full(
                         &canonical_source,
@@ -1586,7 +1632,7 @@ pub fn trim_clip_with_mode(
                         export_speed,
                         target_size_mb,
                         downscale_720p_30fps,
-                    )
+                    )?
                 }
             } else {
                 clipper::build_trim_ffmpeg_args_full(
@@ -1608,7 +1654,7 @@ pub fn trim_clip_with_mode(
                     export_speed,
                     target_size_mb,
                     downscale_720p_30fps,
-                )
+                )?
             };
 
             let mut cmd = Command::new(ffmpeg_path);

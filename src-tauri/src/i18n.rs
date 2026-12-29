@@ -33,6 +33,7 @@ pub struct LocaleStrings {
     pub recording_started_title: &'static str,
     pub recording_saved_title: &'static str,
     pub bookmark_added_title: &'static str,
+    pub clip_failed_title: &'static str,
 }
 
 pub fn normalize_language(code: &str) -> &'static str {
@@ -73,6 +74,7 @@ pub fn strings(code: &str) -> LocaleStrings {
             recording_started_title: "Grabación iniciada",
             recording_saved_title: "Grabación guardada",
             bookmark_added_title: "Marcador añadido",
+            clip_failed_title: "No se pudo guardar el clip",
         },
         "pt-BR" => LocaleStrings {
             open_ui: "Abrir Clipper",
@@ -101,6 +103,7 @@ pub fn strings(code: &str) -> LocaleStrings {
             recording_started_title: "Gravação iniciada",
             recording_saved_title: "Gravação salva",
             bookmark_added_title: "Marcador adicionado",
+            clip_failed_title: "Falha ao salvar clipe",
         },
         "de" => LocaleStrings {
             open_ui: "Clipper öffnen",
@@ -129,6 +132,7 @@ pub fn strings(code: &str) -> LocaleStrings {
             recording_started_title: "Aufnahme gestartet",
             recording_saved_title: "Aufnahme gespeichert",
             bookmark_added_title: "Lesezeichen gesetzt",
+            clip_failed_title: "Clip konnte nicht gespeichert werden",
         },
         "ko" => LocaleStrings {
             open_ui: "Clipper 열기",
@@ -157,6 +161,7 @@ pub fn strings(code: &str) -> LocaleStrings {
             recording_started_title: "녹화 시작됨",
             recording_saved_title: "녹화 저장됨",
             bookmark_added_title: "북마크 추가됨",
+            clip_failed_title: "클립 저장 실패",
         },
         "ar" => LocaleStrings {
             open_ui: "فتح Clipper",
@@ -185,6 +190,7 @@ pub fn strings(code: &str) -> LocaleStrings {
             recording_started_title: "بدأ التسجيل",
             recording_saved_title: "تم حفظ التسجيل",
             bookmark_added_title: "تمت إضافة إشارة",
+            clip_failed_title: "فشل حفظ المقطع",
         },
         "fr" => LocaleStrings {
             open_ui: "Ouvrir Clipper",
@@ -213,6 +219,7 @@ pub fn strings(code: &str) -> LocaleStrings {
             recording_started_title: "Enregistrement démarré",
             recording_saved_title: "Enregistrement sauvegardé",
             bookmark_added_title: "Marqueur ajouté",
+            clip_failed_title: "Échec de l’enregistrement du clip",
         },
         "id" => LocaleStrings {
             open_ui: "Buka Clipper",
@@ -241,6 +248,7 @@ pub fn strings(code: &str) -> LocaleStrings {
             recording_started_title: "Perekaman dimulai",
             recording_saved_title: "Perekaman disimpan",
             bookmark_added_title: "Penanda ditambahkan",
+            clip_failed_title: "Gagal menyimpan klip",
         },
         "pl" => LocaleStrings {
             open_ui: "Otwórz Clipper",
@@ -269,6 +277,7 @@ pub fn strings(code: &str) -> LocaleStrings {
             recording_started_title: "Nagrywanie rozpoczęte",
             recording_saved_title: "Nagranie zapisane",
             bookmark_added_title: "Dodano znacznik",
+            clip_failed_title: "Nie udało się zapisać klipu",
         },
         "tl" => LocaleStrings {
             open_ui: "Buksan ang Clipper",
@@ -297,6 +306,7 @@ pub fn strings(code: &str) -> LocaleStrings {
             recording_started_title: "Nagsimula ang pag-record",
             recording_saved_title: "Na-save ang recording",
             bookmark_added_title: "Naidagdag ang bookmark",
+            clip_failed_title: "Hindi na-save ang clip",
         },
         "th" => LocaleStrings {
             open_ui: "เปิด Clipper",
@@ -325,6 +335,7 @@ pub fn strings(code: &str) -> LocaleStrings {
             recording_started_title: "เริ่มการบันทึกแล้ว",
             recording_saved_title: "บันทึกวิดีโอแล้ว",
             bookmark_added_title: "เพิ่มบุ๊กมาร์กแล้ว",
+            clip_failed_title: "บันทึกคลิปไม่สำเร็จ",
         },
         "tr" => LocaleStrings {
             open_ui: "Arayüzü Aç",
@@ -353,6 +364,7 @@ pub fn strings(code: &str) -> LocaleStrings {
             recording_started_title: "Kayıt Başlatıldı",
             recording_saved_title: "Kayıt Kaydedildi",
             bookmark_added_title: "İşaret Eklendi",
+            clip_failed_title: "Klip kaydedilemedi",
         },
         "zh-CN" => LocaleStrings {
             open_ui: "打开 Clipper",
@@ -381,6 +393,7 @@ pub fn strings(code: &str) -> LocaleStrings {
             recording_started_title: "已开始录制",
             recording_saved_title: "录制已保存",
             bookmark_added_title: "已添加书签",
+            clip_failed_title: "保存剪辑失败",
         },
         "zh-TW" => LocaleStrings {
             open_ui: "開啟 Clipper",
@@ -409,6 +422,7 @@ pub fn strings(code: &str) -> LocaleStrings {
             recording_started_title: "已開始錄製",
             recording_saved_title: "錄製已儲存",
             bookmark_added_title: "已新增書籤",
+            clip_failed_title: "儲存剪輯失敗",
         },
         "it" => LocaleStrings {
             open_ui: "Apri Clipper",
@@ -437,6 +451,7 @@ pub fn strings(code: &str) -> LocaleStrings {
             recording_started_title: "Registrazione avviata",
             recording_saved_title: "Registrazione salvata",
             bookmark_added_title: "Segnalibro aggiunto",
+            clip_failed_title: "Salvataggio clip non riuscito",
         },
         "ru" => LocaleStrings {
             open_ui: "Открыть Clipper",
@@ -465,6 +480,7 @@ pub fn strings(code: &str) -> LocaleStrings {
             recording_started_title: "Запись начата",
             recording_saved_title: "Запись сохранена",
             bookmark_added_title: "Закладка добавлена",
+            clip_failed_title: "Не удалось сохранить клип",
         },
         "ja" => LocaleStrings {
             open_ui: "Clipper を開く",
@@ -493,6 +509,7 @@ pub fn strings(code: &str) -> LocaleStrings {
             recording_started_title: "録画を開始しました",
             recording_saved_title: "録画を保存しました",
             bookmark_added_title: "ブックマークを追加しました",
+            clip_failed_title: "クリップの保存に失敗しました",
         },
         "nl" => LocaleStrings {
             open_ui: "Clipper openen",
@@ -521,6 +538,7 @@ pub fn strings(code: &str) -> LocaleStrings {
             recording_started_title: "Opname gestart",
             recording_saved_title: "Opname opgeslagen",
             bookmark_added_title: "Bladwijzer toegevoegd",
+            clip_failed_title: "Clip opslaan mislukt",
         },
         "vi" => LocaleStrings {
             open_ui: "Mở Clipper",
@@ -549,6 +567,7 @@ pub fn strings(code: &str) -> LocaleStrings {
             recording_started_title: "Đã bắt đầu quay",
             recording_saved_title: "Đã lưu bản quay",
             bookmark_added_title: "Đã thêm dấu trang",
+            clip_failed_title: "Lưu clip thất bại",
         },
         "ro" => LocaleStrings {
             open_ui: "Deschide Clipper",
@@ -577,6 +596,7 @@ pub fn strings(code: &str) -> LocaleStrings {
             recording_started_title: "Înregistrare pornită",
             recording_saved_title: "Înregistrare salvată",
             bookmark_added_title: "Marcaj adăugat",
+            clip_failed_title: "Nu s-a putut salva clipul",
         },
         "el" => LocaleStrings {
             open_ui: "Άνοιγμα Clipper",
@@ -605,6 +625,7 @@ pub fn strings(code: &str) -> LocaleStrings {
             recording_started_title: "Η εγγραφή ξεκίνησε",
             recording_saved_title: "Η εγγραφή αποθηκεύτηκε",
             bookmark_added_title: "Προστέθηκε σελιδοδείκτης",
+            clip_failed_title: "Αποτυχία αποθήκευσης κλιπ",
         },
         "bg" => LocaleStrings {
             open_ui: "Отвори Clipper",
@@ -633,6 +654,7 @@ pub fn strings(code: &str) -> LocaleStrings {
             recording_started_title: "Записът започна",
             recording_saved_title: "Записът е запазен",
             bookmark_added_title: "Добавен е отметка",
+            clip_failed_title: "Неуспешно запазване на клипа",
         },
         _ => LocaleStrings {
             open_ui: "Open Clipper",
@@ -661,6 +683,7 @@ pub fn strings(code: &str) -> LocaleStrings {
             recording_started_title: "Recording Started",
             recording_saved_title: "Recording Saved",
             bookmark_added_title: "Bookmark Added",
+            clip_failed_title: "Failed to save clip",
         },
     }
 }
@@ -741,6 +764,7 @@ mod tests {
             assert!(!s.recording_started_title.trim().is_empty());
             assert!(!s.recording_saved_title.trim().is_empty());
             assert!(!s.bookmark_added_title.trim().is_empty());
+            assert!(!s.clip_failed_title.trim().is_empty());
             assert!(s.display_fmt.contains("{index}"), "locale {code} missing {{index}}");
             assert!(
                 s.monitor_disconnected_fmt.contains("{output}")

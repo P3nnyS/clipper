@@ -84,6 +84,7 @@ pub async fn update_settings(
     app: AppHandle,
     patch: SettingsPatch,
 ) -> Result<AppSnapshot, AppError> {
+    let prev = app.state::<AppState>().current_settings();
     let needs_restart = patch.requires_recorder_restart();
     let reset_buffer = patch.requires_buffer_reset();
     let new_hotkey = patch.hotkey.clone();
@@ -97,6 +98,46 @@ pub async fn update_settings(
         .is_some_and(|p| p.trim().is_empty());
     let new_autostart = patch.autostart_enabled;
 
+    let mut changed_autostart = false;
+    let mut changed_hotkey = false;
+    let mut changed_shot_hotkey = false;
+    let mut changed_manual_hotkey = false;
+    let mut changed_bookmark_hotkey = false;
+
+    let rollback = |app: &AppHandle,
+                    changed_autostart: bool,
+                    changed_hotkey: bool,
+                    changed_shot_hotkey: bool,
+                    changed_manual_hotkey: bool,
+                    changed_bookmark_hotkey: bool| {
+        if changed_autostart {
+            let autolaunch = app.autolaunch();
+            let _ = if prev.autostart_enabled {
+                autolaunch.enable()
+            } else {
+                autolaunch.disable()
+            };
+        }
+        let st = app.state::<AppState>();
+        if changed_hotkey {
+            let ok = hotkey::apply_hotkey(app, &prev.hotkey).is_ok();
+            st.set_hotkey_registered(ok);
+        }
+        if changed_shot_hotkey {
+            let ok = hotkey::apply_screenshot_hotkey(app, &prev.screenshot_hotkey).is_ok();
+            st.set_screenshot_hotkey_registered(ok);
+        }
+        if changed_manual_hotkey {
+            let reg = hotkey::apply_manual_record_hotkey(app, &prev.manual_record_hotkey)
+                .unwrap_or(false);
+            st.set_manual_record_hotkey_registered(reg);
+        }
+        if changed_bookmark_hotkey {
+            let reg = hotkey::apply_bookmark_hotkey(app, &prev.bookmark_hotkey).unwrap_or(false);
+            st.set_bookmark_hotkey_registered(reg);
+        }
+    };
+
     if let Some(enabled) = new_autostart {
         let autolaunch = app.autolaunch();
         let res = if enabled {
@@ -109,34 +150,104 @@ pub async fn update_settings(
                 "Failed to update autostart: {err}"
             )));
         }
+        changed_autostart = true;
     }
 
     if let Some(ref spec) = new_hotkey {
-        let applied = hotkey::apply_hotkey(&app, spec).map_err(AppError::Hotkey)?;
-        app.state::<AppState>().set_hotkey_registered(true);
-        let _ = applied;
+        match hotkey::apply_hotkey(&app, spec) {
+            Ok(_) => {
+                app.state::<AppState>().set_hotkey_registered(true);
+                changed_hotkey = true;
+            }
+            Err(err) => {
+                rollback(
+                    &app,
+                    changed_autostart,
+                    changed_hotkey,
+                    changed_shot_hotkey,
+                    changed_manual_hotkey,
+                    changed_bookmark_hotkey,
+                );
+                return Err(AppError::Hotkey(err));
+            }
+        }
     }
 
     if let Some(ref spec) = new_screenshot_hotkey {
-        let applied = hotkey::apply_screenshot_hotkey(&app, spec).map_err(AppError::Hotkey)?;
-        app.state::<AppState>().set_screenshot_hotkey_registered(true);
-        let _ = applied;
+        match hotkey::apply_screenshot_hotkey(&app, spec) {
+            Ok(_) => {
+                app.state::<AppState>().set_screenshot_hotkey_registered(true);
+                changed_shot_hotkey = true;
+            }
+            Err(err) => {
+                rollback(
+                    &app,
+                    changed_autostart,
+                    changed_hotkey,
+                    changed_shot_hotkey,
+                    changed_manual_hotkey,
+                    changed_bookmark_hotkey,
+                );
+                return Err(AppError::Hotkey(err));
+            }
+        }
     }
 
     if let Some(ref spec) = new_manual_hotkey {
-        let reg = hotkey::apply_manual_record_hotkey(&app, spec).map_err(AppError::Hotkey)?;
-        app.state::<AppState>().set_manual_record_hotkey_registered(reg);
+        match hotkey::apply_manual_record_hotkey(&app, spec) {
+            Ok(reg) => {
+                app.state::<AppState>().set_manual_record_hotkey_registered(reg);
+                changed_manual_hotkey = true;
+            }
+            Err(err) => {
+                rollback(
+                    &app,
+                    changed_autostart,
+                    changed_hotkey,
+                    changed_shot_hotkey,
+                    changed_manual_hotkey,
+                    changed_bookmark_hotkey,
+                );
+                return Err(AppError::Hotkey(err));
+            }
+        }
     }
 
     if let Some(ref spec) = new_bookmark_hotkey {
-        let reg = hotkey::apply_bookmark_hotkey(&app, spec).map_err(AppError::Hotkey)?;
-        app.state::<AppState>().set_bookmark_hotkey_registered(reg);
+        match hotkey::apply_bookmark_hotkey(&app, spec) {
+            Ok(reg) => {
+                app.state::<AppState>().set_bookmark_hotkey_registered(reg);
+                changed_bookmark_hotkey = true;
+            }
+            Err(err) => {
+                rollback(
+                    &app,
+                    changed_autostart,
+                    changed_hotkey,
+                    changed_shot_hotkey,
+                    changed_manual_hotkey,
+                    changed_bookmark_hotkey,
+                );
+                return Err(AppError::Hotkey(err));
+            }
+        }
     }
 
     let fallback = settings::default_clips_dir(&app);
-    let (status, updated) = app
-        .state::<AppState>()
-        .apply_settings_patch(patch, &fallback)?;
+    let (status, updated) = match app.state::<AppState>().apply_settings_patch(patch, &fallback) {
+        Ok(res) => res,
+        Err(err) => {
+            rollback(
+                &app,
+                changed_autostart,
+                changed_hotkey,
+                changed_shot_hotkey,
+                changed_manual_hotkey,
+                changed_bookmark_hotkey,
+            );
+            return Err(err);
+        }
+    };
 
     if new_clips_dir.is_some() {
         let path = PathBuf::from(&updated.clips_dir);
@@ -412,6 +523,14 @@ pub fn open_clips_folder(app: AppHandle, subfolder: Option<String>) -> Result<()
     std::fs::create_dir_all(&target)
         .map_err(|err| AppError::Clip(format!("Failed to create folder: {err}")))?;
     library::reveal_in_explorer(&target).map_err(AppError::Clip)
+}
+
+#[tauri::command]
+pub fn open_logs_folder(app: AppHandle) -> Result<(), AppError> {
+    let dir = crate::logger::log_dir(&app);
+    std::fs::create_dir_all(&dir)
+        .map_err(|err| AppError::Clip(format!("Failed to create logs folder: {err}")))?;
+    library::reveal_in_explorer(&dir).map_err(AppError::Clip)
 }
 
 #[tauri::command]

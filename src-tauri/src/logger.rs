@@ -70,12 +70,16 @@ fn write_line_to(path: &Path, level: &str, msg: &str) {
     }
 }
 
-pub fn init(app: &AppHandle) {
+pub fn log_dir(app: &AppHandle) -> PathBuf {
     let base = app
         .path()
         .app_local_data_dir()
         .unwrap_or_else(|_| std::env::temp_dir().join("clipper_logs"));
-    let path = base.join(LOG_DIR_NAME).join(LOG_FILE_NAME);
+    base.join(LOG_DIR_NAME)
+}
+
+pub fn init(app: &AppHandle) {
+    let path = log_dir(app).join(LOG_FILE_NAME);
     let _ = LOG_PATH.set(path);
     info(&format!(
         "Clipper v{} logger initialized ({})",

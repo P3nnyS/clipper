@@ -363,6 +363,13 @@ export async function openClipsFolder(
   await invoke("open_clips_folder", { subfolder: subfolder ?? null });
 }
 
+export async function openLogsFolder(): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await invoke("open_logs_folder");
+}
+
 export async function pickClipsDirectory(): Promise<string | null> {
   if (!isTauriRuntime()) {
     return null;

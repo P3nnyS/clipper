@@ -32,6 +32,7 @@ import {
   listMicDevices,
   listMonitors,
   openClipsFolder,
+  openLogsFolder,
   pickClipsDirectory,
   pickOverlayImage,
   pickSoundFile,
@@ -1583,6 +1584,14 @@ export function SettingsPage({
           </div>
           <div className="flex items-center gap-2">
             <StatusBadge tone={ffmpeg.badgeTone} label={ffmpeg.badgeLabel} />
+            <button
+              type="button"
+              onClick={() => void openLogsFolder()}
+              className="inline-flex h-7 items-center gap-1 rounded-md border border-line-strong bg-elevated px-2 text-[11px] font-medium text-ink-muted hover:bg-interactive hover:text-ink"
+            >
+              <FolderOpen className="h-3 w-3" />
+              {t("settings.openLogs")}
+            </button>
             <button
               type="button"
               disabled={isBusy}

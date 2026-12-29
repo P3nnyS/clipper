@@ -376,7 +376,7 @@ pub fn build_gif_export_ffmpeg_args(
     speed: f64,
     width_px: u32,
     fps: u32,
-) -> Vec<String> {
+) -> Result<Vec<String>, String> {
     let safe_width = width_px.clamp(240, 1280) & !1;
     let safe_fps = fps.clamp(5, 30);
     let safe_speed = sanitize_export_speed(speed);
@@ -398,7 +398,10 @@ pub fn build_gif_export_ffmpeg_args(
         "0:v"
     };
 
-    if let (Some(region), Some((sw, sh))) = (crop_region, resolution) {
+    if let Some(region) = crop_region {
+        let Some((sw, sh)) = resolution else {
+            return Err("Cannot apply crop/spotlight without known source video resolution.".to_string());
+        };
         let mapped = if matches!(region.scope, CropScope::SelectedRange) {
             if let (Some(rs), Some(re)) = (region.range_start_secs, region.range_end_secs) {
                 let kept: Vec<TimeRange> = match segments {
@@ -412,17 +415,16 @@ pub fn build_gif_export_ffmpeg_args(
         } else {
             None
         };
-        if let Ok(chain) = build_crop_filter_chain_with_ranges(
+        let chain = build_crop_filter_chain_with_ranges(
             current_v,
             "gcrop",
             region,
             sw,
             sh,
             mapped.as_deref(),
-        ) {
-            filter_parts.push(chain);
-            current_v = "gcrop";
-        }
+        )?;
+        filter_parts.push(chain);
+        current_v = "gcrop";
     }
 
     let mut post_v = Vec::new();
@@ -464,7 +466,7 @@ pub fn build_gif_export_ffmpeg_args(
         "0".to_string(),
         output_path.to_string_lossy().into_owned(),
     ]);
-    args
+    Ok(args)
 }
 
 pub const CLIP_SAVED_EVENT: &str = "clip-saved";
@@ -1000,7 +1002,7 @@ pub fn build_trim_ffmpeg_args_full(
     export_speed: f64,
     target_size_mb: Option<f64>,
     downscale_720p_30fps: bool,
-) -> Vec<String> {
+) -> Result<Vec<String>, String> {
     let safe_speed = sanitize_export_speed(export_speed);
     let custom_speed = is_custom_export_speed(safe_speed);
     let is_multi_track = audio_track_count >= 3;
@@ -1083,9 +1085,12 @@ pub fn build_trim_ffmpeg_args_full(
             let mut filter_parts: Vec<String> = Vec::new();
             let mut mapped_video = "0:v:0";
             let mut v_label = "0:v";
-            if let (Some(region), Some((sw, sh))) = (crop_region, resolution) {
-                let chain_res = if use_cuda_4strip {
-                    build_cuda_4strip_spotlight_chain("0:v", "vout_c", region, sw, sh)
+            if let Some(region) = crop_region {
+                let Some((sw, sh)) = resolution else {
+                    return Err("Cannot apply crop/spotlight without known source video resolution.".to_string());
+                };
+                let chain = if use_cuda_4strip {
+                    build_cuda_4strip_spotlight_chain("0:v", "vout_c", region, sw, sh)?
                 } else if matches!(region.effect, CropEffect::Spotlight)
                     && matches!(region.scope, CropScope::SelectedRange)
                 {
@@ -1105,7 +1110,7 @@ pub fn build_trim_ffmpeg_args_full(
                                 (sw, sh),
                                 clip_len,
                                 (mapped[0].start_secs, mapped[0].end_secs),
-                            )
+                            )?
                         } else {
                             build_crop_filter_chain_with_ranges(
                                 "0:v",
@@ -1114,10 +1119,10 @@ pub fn build_trim_ffmpeg_args_full(
                                 sw,
                                 sh,
                                 Some(&mapped),
-                            )
+                            )?
                         }
                     } else {
-                        build_crop_filter_chain_with_ranges("0:v", "vout_c", region, sw, sh, None)
+                        build_crop_filter_chain_with_ranges("0:v", "vout_c", region, sw, sh, None)?
                     }
                 } else {
                     let mapped = if matches!(region.scope, CropScope::SelectedRange) {
@@ -1142,14 +1147,12 @@ pub fn build_trim_ffmpeg_args_full(
                         sw,
                         sh,
                         mapped.as_deref(),
-                    )
+                    )?
                 };
 
-                if let Ok(chain) = chain_res {
-                    filter_parts.push(chain);
-                    v_label = "vout_c";
-                    mapped_video = "[vout_c]";
-                }
+                filter_parts.push(chain);
+                v_label = "vout_c";
+                mapped_video = "[vout_c]";
             }
 
             if custom_speed || downscale_720p_30fps {
@@ -1278,7 +1281,7 @@ pub fn build_trim_ffmpeg_args_full(
     }
 
     args.push(output_path.to_string_lossy().into_owned());
-    args
+    Ok(args)
 }
 
 #[cfg(test)]
@@ -1318,6 +1321,7 @@ pub fn build_trim_ffmpeg_args_with_accel(
         None,
         false,
     )
+    .expect("valid trim ffmpeg args")
 }
 
 #[cfg(test)]
@@ -1404,7 +1408,7 @@ pub fn build_multi_segment_trim_ffmpeg_args_full(
     export_speed: f64,
     target_size_mb: Option<f64>,
     downscale_720p_30fps: bool,
-) -> Vec<String> {
+) -> Result<Vec<String>, String> {
     let safe_speed = sanitize_export_speed(export_speed);
     let custom_speed = is_custom_export_speed(safe_speed);
     let is_multi_track = has_audio && audio_track_count >= 3;
@@ -1420,8 +1424,11 @@ pub fn build_multi_segment_trim_ffmpeg_args_full(
     let total_out_dur = (raw_out_dur / safe_speed).max(0.1);
     let effective_fps = if downscale_720p_30fps { 30 } else { fps.max(1) };
 
-    let crop_chain = match (crop_region, resolution) {
-        (Some(region), Some((sw, sh))) => {
+    let crop_chain = match crop_region {
+        Some(region) => {
+            let Some((sw, sh)) = resolution else {
+                return Err("Cannot apply crop/spotlight without known source video resolution.".to_string());
+            };
             let mapped = if matches!(region.scope, CropScope::SelectedRange) {
                 if let (Some(rs), Some(re)) = (region.range_start_secs, region.range_end_secs) {
                     Some(map_source_range_to_output_timeline(segments, rs, re))
@@ -1431,10 +1438,16 @@ pub fn build_multi_segment_trim_ffmpeg_args_full(
             } else {
                 None
             };
-            build_crop_filter_chain_with_ranges("vraw", "v_post_in", region, sw, sh, mapped.as_deref())
-                .ok()
+            Some(build_crop_filter_chain_with_ranges(
+                "vraw",
+                "v_post_in",
+                region,
+                sw,
+                sh,
+                mapped.as_deref(),
+            )?)
         }
-        _ => None,
+        None => None,
     };
     let has_post_v = custom_speed || downscale_720p_30fps;
     let concat_v_label = if crop_chain.is_some() {
@@ -1643,7 +1656,7 @@ pub fn build_multi_segment_trim_ffmpeg_args_full(
 
     args.extend(["-movflags", "+faststart"].into_iter().map(str::to_string));
     args.push(output_path.to_string_lossy().into_owned());
-    args
+    Ok(args)
 }
 
 #[cfg(test)]
@@ -1679,6 +1692,7 @@ pub fn build_multi_segment_trim_ffmpeg_args_with_hwaccel(
         None,
         false,
     )
+    .expect("valid multi-segment ffmpeg args")
 }
 
 #[cfg(test)]
@@ -2573,6 +2587,17 @@ fn run_concat_ffmpeg(
     Ok(())
 }
 
+/// Returns `true` when the first 1 KiB of a segment contains an MPEG-TS sync byte (`0x47`).
+fn has_mpegts_sync_byte(path: &Path) -> bool {
+    use std::io::Read;
+    let Ok(file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut buf = [0u8; 1024];
+    let n = file.take(buf.len() as u64).read(&mut buf).unwrap_or(0);
+    buf[..n].contains(&0x47)
+}
+
 /// Freezes completed ring-buffer segments via instant NTFS hardlinks (with copy fallback)
 /// so the background pruner can never delete a segment while FFmpeg concats it.
 fn freeze_segment_snapshot(
@@ -2646,29 +2671,45 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
     let quality_profile = settings.quality_profile;
     let clips_dir = PathBuf::from(&settings.clips_dir);
     let buffer_dir = app.state::<RecorderManager>().temp_buffer_dir().to_path_buf();
-    let is_recording = app.state::<RecorderManager>().is_running();
     let active_output_idx = state.active_output_idx();
     let max_storage_gb = settings.max_storage_gb;
     let started = std::time::Instant::now();
     let app_prefix = foreground_app_prefix();
 
-    // Step 1: Synchronously freeze ALL completed segments (0 = no fixed count truncation)
+    // Step 1: Under RecorderManager's op_lock, freeze ALL completed valid MPEG-TS segments
     // preserving original `seg_XXXXXX.ts` names for exact descending numeric selection.
-    let raw_segments = recorder::list_segments_sorted(&buffer_dir);
-    let selected = select_completed_segments(raw_segments, is_recording, 0);
-    if selected.is_empty() {
-        clear_saving_flag(app);
-        return Err(
-            "No completed recording segments yet. Wait a few seconds and try again."
-                .to_string(),
-        );
-    }
-    let (snap_dir, frozen_segments) = match freeze_segment_snapshot(&selected, &buffer_dir) {
-        Ok(pair) => pair,
-        Err(err) => {
+    let (snap_dir, frozen_segments, snapshot_guard) = {
+        let recorder = app.state::<RecorderManager>();
+        let op_guard = recorder.lock_op().await;
+        let is_recording = recorder.is_running();
+        let raw_segments = recorder::list_segments_sorted(&buffer_dir);
+        let selected: Vec<PathBuf> = select_completed_segments(raw_segments, is_recording, 0)
+            .into_iter()
+            .filter(|p| {
+                std::fs::metadata(p).map(|m| m.len() > 0).unwrap_or(false)
+                    && has_mpegts_sync_byte(p)
+            })
+            .collect();
+        if selected.is_empty() {
+            drop(op_guard);
             clear_saving_flag(app);
-            return Err(err);
+            return Err(
+                "No completed recording segments yet. Wait a few seconds and try again."
+                    .to_string(),
+            );
         }
+        let guard = recorder.acquire_snapshot_guard();
+        let (dir, frozen) = match freeze_segment_snapshot(&selected, &buffer_dir) {
+            Ok(pair) => pair,
+            Err(err) => {
+                drop(guard);
+                drop(op_guard);
+                clear_saving_flag(app);
+                return Err(err);
+            }
+        };
+        drop(op_guard);
+        (dir, frozen, guard)
     };
 
     // Reserve unique output filename inside `<root>/clips/` immediately so placeholder and final card match.
@@ -2808,6 +2849,7 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
                 Ok((item, segs_used, pruned_ids))
             })();
             let _ = std::fs::remove_dir_all(&snap_dir);
+            drop(snapshot_guard);
             work
         })
         .await;
@@ -2877,22 +2919,53 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
                 }
             }
             Ok(Err(err)) => {
+                crate::logger::error(&format!("Instant clip save failed: {err}"));
                 let _ = app_bg.emit(
                     CLIP_FAILED_EVENT,
                     ClipFailedPayload {
                         id: placeholder_id,
-                        error: err,
+                        error: err.clone(),
                     },
                 );
+                let fail_title = app_bg
+                    .try_state::<AppState>()
+                    .map(|st| crate::i18n::strings(&st.current_settings().language).clip_failed_title)
+                    .unwrap_or("Failed to save clip");
+                let _ = app_bg.emit(
+                    crate::recorder::RECORDER_NOTICE_EVENT,
+                    crate::recorder::build_recorder_notice("clip_failed", fail_title, &err),
+                );
+                let _ = app_bg
+                    .notification()
+                    .builder()
+                    .title(fail_title)
+                    .body(err)
+                    .show();
             }
             Err(join_err) => {
+                let err = format!("Clip save task failed: {join_err}");
+                crate::logger::error(&format!("Instant clip save task failed: {err}"));
                 let _ = app_bg.emit(
                     CLIP_FAILED_EVENT,
                     ClipFailedPayload {
                         id: placeholder_id,
-                        error: format!("Clip save task failed: {join_err}"),
+                        error: err.clone(),
                     },
                 );
+                let fail_title = app_bg
+                    .try_state::<AppState>()
+                    .map(|st| crate::i18n::strings(&st.current_settings().language).clip_failed_title)
+                    .unwrap_or("Failed to save clip");
+                let _ = app_bg.emit(
+                    crate::recorder::RECORDER_NOTICE_EVENT,
+                    crate::recorder::build_recorder_notice("clip_failed", fail_title, &err),
+                );
+                let _ = app_bg
+                    .notification()
+                    .builder()
+                    .title(fail_title)
+                    .body(err)
+                    .show();
             }
         }
     });
@@ -3791,7 +3864,8 @@ mod tests {
             1.0,
             None,
             false,
-        );
+        )
+        .unwrap();
         assert!(copy_args.windows(2).any(|w| w == ["-map", "0:v:0"]));
         assert!(copy_args.windows(2).any(|w| w == ["-map", "0:a?"]));
         assert!(copy_args.iter().any(|a| a == "title=Mix"));
@@ -3829,7 +3903,8 @@ mod tests {
             1.0,
             None,
             false,
-        );
+        )
+        .unwrap();
         let fc = &mix_args[mix_args.iter().position(|a| a == "-filter_complex").unwrap() + 1];
         assert!(fc.contains("[0:a:1]volume=0.80[as_g]"));
         assert!(fc.contains("[0:a:2]volume=1.50[am_g]"));
@@ -3899,7 +3974,8 @@ mod tests {
             1.5,
             Some(10.0),
             true,
-        );
+        )
+        .unwrap();
         let tfc = &target_args[target_args.iter().position(|a| a == "-filter_complex").unwrap() + 1];
         assert!(tfc.contains("setpts=PTS/1.5000"));
         assert!(tfc.contains("scale='min(1280,iw)':-2"));
@@ -3920,7 +3996,8 @@ mod tests {
             1.25,
             640,
             20,
-        );
+        )
+        .unwrap();
         let gfc = &gif_args[gif_args.iter().position(|a| a == "-filter_complex").unwrap() + 1];
         assert!(gfc.contains("setpts=PTS/1.2500"));
         assert!(gfc.contains("fps=20"));
@@ -3984,5 +4061,62 @@ mod tests {
         assert_eq!(merged_bytes[379] & 0x0F, 2);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rejects_crop_without_resolution_or_with_invalid_bounds() {
+        let src = Path::new("C:/Clips/Game.mp4");
+        let dst = Path::new("C:/Clips/Game_out.mp4");
+        let valid_crop = CropRegion {
+            x: 0.1,
+            y: 0.1,
+            width: 0.5,
+            height: 0.5,
+            effect: CropEffect::Crop,
+            strength: SpotlightStrength::Balanced,
+            scope: CropScope::WholeClip,
+            range_start_secs: None,
+            range_end_secs: None,
+        };
+        let tiny_crop = CropRegion {
+            x: 0.5,
+            y: 0.5,
+            width: 0.001,
+            height: 0.001,
+            effect: CropEffect::Crop,
+            strength: SpotlightStrength::Balanced,
+            scope: CropScope::WholeClip,
+            range_start_secs: None,
+            range_end_secs: None,
+        };
+        let segs = [
+            TimeRange { start_secs: 0.0, end_secs: 2.0 },
+            TimeRange { start_secs: 4.0, end_secs: 6.0 },
+        ];
+
+        assert!(build_trim_ffmpeg_args_full(
+            src, dst, 0.0, 5.0, TrimMode::FrameAccurate, false, EncoderKind::Libx264, 60,
+            QualityProfile::High, None, Some(valid_crop), None, FilterAccel::Cpu, 1, None, 1.0,
+            None, false
+        ).is_err());
+        assert!(build_trim_ffmpeg_args_full(
+            src, dst, 0.0, 5.0, TrimMode::FrameAccurate, false, EncoderKind::Libx264, 60,
+            QualityProfile::High, Some((1920, 1080)), Some(tiny_crop), None, FilterAccel::Cpu, 1,
+            None, 1.0, None, false
+        ).is_err());
+        assert!(build_multi_segment_trim_ffmpeg_args_full(
+            src, dst, &segs, true, false, EncoderKind::Libx264, 60, QualityProfile::High, None,
+            Some(valid_crop), None, 1, None, 1.0, None, false
+        ).is_err());
+        assert!(build_multi_segment_trim_ffmpeg_args_full(
+            src, dst, &segs, true, false, EncoderKind::Libx264, 60, QualityProfile::High,
+            Some((1920, 1080)), Some(tiny_crop), None, 1, None, 1.0, None, false
+        ).is_err());
+        assert!(build_gif_export_ffmpeg_args(
+            src, dst, 0.0, 5.0, None, None, Some(valid_crop), 1.0, 640, 15
+        ).is_err());
+        assert!(build_gif_export_ffmpeg_args(
+            src, dst, 0.0, 5.0, None, Some((1920, 1080)), Some(tiny_crop), 1.0, 640, 15
+        ).is_err());
     }
 }
