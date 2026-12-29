@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Keyboard, X } from "lucide-react";
 import { useI18n } from "../../i18n";
 import { resumeHotkey, suspendHotkey } from "../../lib/ipc";
@@ -69,8 +69,18 @@ export function HotkeyInput({
 }: HotkeyInputProps) {
   const { t } = useI18n();
   const [recording, setRecording] = useState(false);
+  const recordingRef = useRef(false);
+  recordingRef.current = recording;
   const [preview, setPreview] = useState<string | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (recordingRef.current) {
+        void resumeHotkey();
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!recording) {
@@ -114,7 +124,7 @@ export function HotkeyInput({
     return () => {
       window.removeEventListener("keydown", handleKeyDown, true);
     };
-  }, [recording, onSave]);
+  }, [recording, onSave, t]);
 
   const startCapture = () => {
     if (disabled) return;

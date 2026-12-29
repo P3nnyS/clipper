@@ -123,6 +123,7 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
               snapshot={snapshot}
               clips={videoClips}
               libraryMeta={libraryMeta}
+              mediaVersions={mediaVersions}
               clipsLoading={clipsLoading}
               isSavingClip={isSavingClip}
               onCaptureClipNow={() => void captureClipNow()}
@@ -192,7 +193,10 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
               onUpdateTags={(id, tags) => void updateMediaTags(id, tags)}
               onSelectClip={setEditingClip}
               onSelectScreenshot={setEditingScreenshot}
-              onClipUpdated={(updated) => {
+              onClipUpdated={(updated, overwritten) => {
+                if (overwritten) {
+                  setMediaVersions((prev) => ({ ...prev, [updated.path]: Date.now() }));
+                }
                 setEditingClip(updated);
                 void refreshClips();
               }}
@@ -229,6 +233,8 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
             >
               {noticeToast.kind === "bookmark_added" ? (
                 <Bookmark className="h-4 w-4 shrink-0 text-emerald-400" />
+              ) : noticeToast.kind === "clip_failed" ? (
+                <AlertCircle className="h-4 w-4 shrink-0 text-[#ff8a96]" />
               ) : (
                 <CircleDot className="h-4 w-4 shrink-0 text-rec" />
               )}

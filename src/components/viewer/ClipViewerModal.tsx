@@ -40,6 +40,7 @@ import type { ClipItem } from "../../types/app";
 interface ClipViewerModalProps {
   clip: ClipItem;
   clips: ClipItem[];
+  mediaVersion?: number;
   isFavorite?: boolean;
   tags?: string[];
   onToggleFavorite?: () => void;
@@ -55,6 +56,7 @@ const CONTROLS_IDLE_MS = 2000;
 export function ClipViewerModal({
   clip,
   clips,
+  mediaVersion,
   isFavorite = false,
   tags = [],
   onToggleFavorite,
@@ -143,7 +145,7 @@ export function ClipViewerModal({
     if (el) el.playbackRate = playbackRate;
   }, [playbackRate, clip.path]);
 
-  const activeVideoKey = `${clip.path}:${reloadNonce}`;
+  const activeVideoKey = `${clip.path}:${mediaVersion ?? 0}:${reloadNonce}`;
 
   // Reset per-clip metadata without tearing down the mounted <video> node.
   useEffect(() => {
@@ -178,14 +180,16 @@ export function ClipViewerModal({
     getEditorTimelineAssets(clip.path)
       .then((assets) => {
         if (!cancelled && assets.filmstripPath) {
-          setFilmstripUrl(toAssetUrl(assets.filmstripPath));
+          setFilmstripUrl(
+            `${toAssetUrl(assets.filmstripPath)}${mediaVersion ? `?v=${mediaVersion}` : ""}`,
+          );
         }
       })
       .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [clip.path]);
+  }, [clip.path, mediaVersion]);
 
   useEffect(() => {
     scheduleAutoHide(isPlaying);
@@ -243,7 +247,7 @@ export function ClipViewerModal({
       if (el.currentTime >= duration - 0.05) {
         el.currentTime = 0;
       }
-      void el.play();
+      void el.play().catch(() => {});
     } else {
       el.pause();
     }
@@ -407,7 +411,7 @@ export function ClipViewerModal({
 
   const pct = duration > 0 ? Math.max(0, Math.min(100, (currentTime / duration) * 100)) : 0;
   const effectiveVolume = muted ? 0 : volume;
-  const videoSrc = toAssetUrl(clip.path);
+  const videoSrc = `${toAssetUrl(clip.path)}${mediaVersion ? `?v=${mediaVersion}` : ""}`;
 
   return (
     <div
@@ -462,7 +466,7 @@ export function ClipViewerModal({
           onEnded={() => {
             if (loop && videoRef.current) {
               videoRef.current.currentTime = 0;
-              void videoRef.current.play();
+              void videoRef.current.play().catch(() => {});
             } else {
               setIsPlaying(false);
             }

@@ -76,7 +76,7 @@ interface EditorPageProps {
   onUpdateTags: (id: string, tags: string[]) => void;
   onSelectClip: (clip: ClipItem) => void;
   onSelectScreenshot: (item: ClipItem) => void;
-  onClipUpdated: (clip: ClipItem) => void;
+  onClipUpdated: (clip: ClipItem, overwritten?: boolean) => void;
   onScreenshotUpdated: (item: ClipItem, overwritten: boolean) => void;
   onNavigate: (page: NavPage) => void;
 }
@@ -167,6 +167,22 @@ export function EditorPage({
   >(null);
   const effectBandOriginRef = useRef<{ start: number; end: number; anchor: number } | null>(null);
   const nextSegIdRef = useRef(2);
+  const isMountedRef = useRef(true);
+  const loadedClipKeyRef = useRef<string>("");
+  const overwriteTimerRef = useRef<number | null>(null);
+  const segmentsRef = useRef<EditorSegment[]>([]);
+  const undoStackRef = useRef<EditorSegment[][]>([]);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (overwriteTimerRef.current !== null) {
+        window.clearTimeout(overwriteTimerRef.current);
+        overwriteTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const [duration, setDuration] = useState(0);
   const [muted, setMuted] = useState(false);
@@ -221,8 +237,10 @@ export function EditorPage({
   const [canScrollRight, setCanScrollRight] = useState(false);
 
   const [segments, setSegments] = useState<EditorSegment[]>([]);
+  segmentsRef.current = segments;
   const [selectedSegmentId, setSelectedSegmentId] = useState<number | null>(null);
   const [undoStack, setUndoStack] = useState<EditorSegment[][]>([]);
+  undoStackRef.current = undoStack;
 
   const [timelineAssets, setTimelineAssets] = useState<EditorTimelineAssets | null>(null);
   const [assetsLoading, setAssetsLoading] = useState(false);
@@ -373,6 +391,12 @@ export function EditorPage({
     setCurrentTime(0);
     setTrimStart(0);
     setTrimEnd(initDur);
+    setEffectStart(0);
+    setEffectEnd(initDur);
+    setMuteExportAudio(false);
+    setOverwrite(false);
+    setVideoError(null);
+    loadedClipKeyRef.current = "";
     setSegments(initDur > 0 ? [{ id: 1, start: 0, end: initDur, removed: false }] : []);
     nextSegIdRef.current = 2;
     setSelectedSegmentId(null);
@@ -402,7 +426,7 @@ export function EditorPage({
   // Because `<video>` is keyed by `activeVideoKey`, React always swaps in a fresh DOM node
   // before this cleanup runs, so `releaseVideoElement(el)` can never wipe the new clip's `src`.
   useEffect(() => {
-    if (releaseVideoForOverwrite || !activeVideoPath) {
+    if (releaseVideoForOverwrite || !activeVideoPath || editorMode === "screenshot") {
       setVideoReady(false);
       return;
     }
@@ -421,6 +445,7 @@ export function EditorPage({
     activeVideoKey,
     activeVideoPath,
     bindSeekListeners,
+    editorMode,
     releaseVideoForOverwrite,
     resetSeekState,
     setIsPlaying,
@@ -466,7 +491,7 @@ export function EditorPage({
     return () => {
       cancelled = true;
     };
-  }, [clip?.path, cacheBust]);
+  }, [clip?.path, cacheBust, editorMode]);
 
   // Sync volume, mute, and playback rate to <video> (and dual <audio> tracks on multi-track clips).
   useEffect(() => {
@@ -488,14 +513,14 @@ export function EditorPage({
       el.volume = Math.max(0, Math.min(1, volume * (audioMix.volumePct / 100)));
       el.muted = muted || volume === 0 || audioMix.volumePct === 0 || muteExportAudio;
     }
-  }, [volume, muted, audioMix, isMultiTrack, muteExportAudio, clip?.path]);
+  }, [volume, muted, audioMix, isMultiTrack, muteExportAudio, clip?.path, editorMode]);
 
   useEffect(() => {
     const el = videoRef.current;
     if (el) el.playbackRate = playbackRate;
     if (sysAudioRef.current) sysAudioRef.current.playbackRate = playbackRate;
     if (micAudioRef.current) micAudioRef.current.playbackRate = playbackRate;
-  }, [playbackRate, clip?.path, isMultiTrack]);
+  }, [playbackRate, clip?.path, isMultiTrack, editorMode]);
 
   // Track fullscreen transitions (e.g. pressing Esc)
   useEffect(() => {
@@ -558,49 +583,49 @@ export function EditorPage({
 
   const handleSplitAtPlayhead = useCallback(() => {
     if (duration <= 0) return;
-    setSegments((prev) => {
-      const idx = prev.findIndex(
-        (s) =>
-          currentTime > s.start + MIN_SPLIT_PIECE_SECS &&
-          currentTime < s.end - MIN_SPLIT_PIECE_SECS,
-      );
-      if (idx === -1) return prev;
-      setUndoStack((stack) => [...stack.slice(-24), prev]);
-      const target = prev[idx];
-      const leftId = target.id;
-      const rightId = nextSegIdRef.current++;
-      const next = [
-        ...prev.slice(0, idx),
-        { id: leftId, start: target.start, end: currentTime, removed: target.removed },
-        { id: rightId, start: currentTime, end: target.end, removed: target.removed },
-        ...prev.slice(idx + 1),
-      ];
-      setSelectedSegmentId(rightId);
-      return next;
-    });
+    const prev = segmentsRef.current;
+    const idx = prev.findIndex(
+      (s) =>
+        currentTime > s.start + MIN_SPLIT_PIECE_SECS &&
+        currentTime < s.end - MIN_SPLIT_PIECE_SECS,
+    );
+    if (idx === -1) return;
+    const target = prev[idx];
+    const leftId = target.id;
+    const rightId = nextSegIdRef.current++;
+    const next = [
+      ...prev.slice(0, idx),
+      { id: leftId, start: target.start, end: currentTime, removed: target.removed },
+      { id: rightId, start: currentTime, end: target.end, removed: target.removed },
+      ...prev.slice(idx + 1),
+    ];
+    setUndoStack((stack) => [...stack.slice(-24), prev]);
+    setSegments(next);
+    setSelectedSegmentId(rightId);
   }, [currentTime, duration]);
 
   const handleToggleSelectedSegmentRemoved = useCallback(() => {
     if (selectedSegmentId === null) return;
-    setSegments((prev) => {
-      const target = prev.find((s) => s.id === selectedSegmentId);
-      if (!target) return prev;
-      const keptCount = prev.filter((s) => !s.removed).length;
-      if (!target.removed && keptCount <= 1) {
-        return prev;
-      }
-      setUndoStack((stack) => [...stack.slice(-24), prev]);
-      return prev.map((s) => (s.id === selectedSegmentId ? { ...s, removed: !s.removed } : s));
-    });
+    const prev = segmentsRef.current;
+    const target = prev.find((s) => s.id === selectedSegmentId);
+    if (!target) return;
+    const keptCount = prev.filter((s) => !s.removed).length;
+    if (!target.removed && keptCount <= 1) {
+      return;
+    }
+    const next = prev.map((s) =>
+      s.id === selectedSegmentId ? { ...s, removed: !s.removed } : s,
+    );
+    setUndoStack((stack) => [...stack.slice(-24), prev]);
+    setSegments(next);
   }, [selectedSegmentId]);
 
   const handleUndo = useCallback(() => {
-    setUndoStack((stack) => {
-      if (stack.length === 0) return stack;
-      const previous = stack[stack.length - 1];
-      setSegments(previous);
-      return stack.slice(0, -1);
-    });
+    const stack = undoStackRef.current;
+    if (stack.length === 0) return;
+    const previous = stack[stack.length - 1];
+    setUndoStack(stack.slice(0, -1));
+    setSegments(previous);
   }, []);
 
   const togglePlay = useCallback(() => {
@@ -612,7 +637,7 @@ export function EditorPage({
       } else if (el.currentTime >= duration - 0.05) {
         el.currentTime = trimStart;
       }
-      void el.play();
+      void el.play().catch(() => {});
     } else {
       el.pause();
       setPreviewingRange(false);
@@ -710,7 +735,7 @@ export function EditorPage({
     if (!el) return;
     el.currentTime = keptRanges[0]?.startSecs ?? trimStart;
     setPreviewingRange(true);
-    void el.play();
+    void el.play().catch(() => {});
   };
 
   const handleSaveCurrentFrame = async () => {
@@ -865,7 +890,13 @@ export function EditorPage({
       if (overwrite && !isTargetExport && el) {
         setReleaseVideoForOverwrite(true);
         releaseVideoElement(el);
-        await new Promise((resolve) => window.setTimeout(resolve, 120));
+        await new Promise<void>((resolve) => {
+          overwriteTimerRef.current = window.setTimeout(() => {
+            overwriteTimerRef.current = null;
+            resolve();
+          }, 120);
+        });
+        if (!isMountedRef.current) return;
       }
       const effectiveMode: TrimMode =
         requiresFrameAccurate || isTargetExport ? "frame_accurate" : trimMode;
@@ -882,11 +913,12 @@ export function EditorPage({
           }
         : undefined;
 
+      const didOverwrite = Boolean(overwrite && !isTargetExport);
       const result = await trimClip({
         sourcePath: clip.path,
         startSecs: exportStart,
         endSecs: exportEnd,
-        overwrite: isTargetExport ? false : overwrite,
+        overwrite: didOverwrite,
         trimMode: effectiveMode,
         segments: segments.length > 1 || skippedRanges.length > 0 ? keptRanges : undefined,
         muteAudio: muteExportAudio,
@@ -896,8 +928,9 @@ export function EditorPage({
         targetSizeMb: targetMb,
         downscale720p30fps: isTargetExport ? downscale720p : false,
       });
+      if (!isMountedRef.current) return;
       setCacheBust(Date.now());
-      onClipUpdated(result);
+      onClipUpdated(result, didOverwrite);
       if (isTargetExport) {
         setShareOpen(false);
         setLastExportInfo({
@@ -910,7 +943,7 @@ export function EditorPage({
             name: `${result.fileName} (${formatBytes(result.sizeBytes)})`,
           }),
         );
-      } else if (overwrite) {
+      } else if (didOverwrite) {
         setStatusMessage(t("editor.savedOverwrite", { name: result.fileName }));
       } else if (effectiveMode === "frame_accurate") {
         setStatusMessage(t("editor.savedAccurate", { name: result.fileName }));
@@ -918,10 +951,14 @@ export function EditorPage({
         setStatusMessage(t("editor.savedNew", { name: result.fileName }));
       }
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : String(err));
+      if (isMountedRef.current) {
+        setErrorMessage(err instanceof Error ? err.message : String(err));
+      }
     } finally {
-      setReleaseVideoForOverwrite(false);
-      setIsTrimming(false);
+      if (isMountedRef.current) {
+        setReleaseVideoForOverwrite(false);
+        setIsTrimming(false);
+      }
     }
   };
 
@@ -1185,13 +1222,19 @@ export function EditorPage({
                 e.currentTarget.muted = isMultiTrack || muted || volume === 0 || muteExportAudio;
                 e.currentTarget.playbackRate = playbackRate;
                 if (Number.isFinite(dur) && dur > 0) {
+                  const contentKey = `${activeVideoPath}:${cacheBust}`;
                   setDuration(dur);
-                  setTrimStart(0);
-                  setTrimEnd(dur);
-                  setSegments([{ id: 1, start: 0, end: dur, removed: false }]);
-                  nextSegIdRef.current = 2;
-                  setSelectedSegmentId(null);
-                  setUndoStack([]);
+                  if (loadedClipKeyRef.current !== contentKey) {
+                    loadedClipKeyRef.current = contentKey;
+                    setTrimStart(0);
+                    setTrimEnd(dur);
+                    setSegments([{ id: 1, start: 0, end: dur, removed: false }]);
+                    nextSegIdRef.current = 2;
+                    setSelectedSegmentId(null);
+                    setUndoStack([]);
+                  } else {
+                    setTrimEnd((prevEnd) => (prevEnd > 0 ? Math.min(prevEnd, dur) : dur));
+                  }
                 }
                 if (e.currentTarget.videoWidth > 0 && e.currentTarget.videoHeight > 0) {
                   setVideoNaturalSize({
@@ -1234,7 +1277,7 @@ export function EditorPage({
                   for (const a of [sysAudioRef.current, micAudioRef.current]) {
                     if (a) a.currentTime = trimStart;
                   }
-                  void videoRef.current.play();
+                  void videoRef.current.play().catch(() => {});
                 } else {
                   setIsPlaying(false);
                   setPreviewingRange(false);

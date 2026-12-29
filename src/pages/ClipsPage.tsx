@@ -30,6 +30,7 @@ interface ClipsPageProps {
   snapshot: AppSnapshot | null;
   clips: ClipItem[];
   libraryMeta: LibraryMetaMap;
+  mediaVersions?: Record<string, number>;
   clipsLoading: boolean;
   isSavingClip: boolean;
   onCaptureClipNow: () => void;
@@ -47,6 +48,7 @@ export function ClipsPage({
   snapshot,
   clips,
   libraryMeta,
+  mediaVersions,
   clipsLoading,
   isSavingClip,
   onCaptureClipNow,
@@ -520,7 +522,10 @@ export function ClipsPage({
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
           {filteredClips.map((clip) => {
             const isProcessing = Boolean(clip.isProcessing);
-            const thumbUrl = clip.thumbnailPath ? toAssetUrl(clip.thumbnailPath) : "";
+            const ver = mediaVersions?.[clip.path];
+            const thumbUrl = clip.thumbnailPath
+              ? `${toAssetUrl(clip.thumbnailPath)}${ver ? `?v=${ver}` : ""}`
+              : "";
             const isConfirming = confirmDeleteId === clip.id;
             const isDeleting = deletingId === clip.id;
             const resolutionBadge = clip.height ? `${clip.height}p` : null;
@@ -888,6 +893,7 @@ export function ClipsPage({
         <ClipViewerModal
           clip={viewingClip}
           clips={filteredClips.filter((c) => !c.isProcessing)}
+          mediaVersion={mediaVersions?.[viewingClip.path]}
           isFavorite={Boolean(libraryMeta[viewingClip.id]?.favorite)}
           tags={libraryMeta[viewingClip.id]?.tags ?? []}
           onToggleFavorite={() => onToggleFavorite(viewingClip.id)}

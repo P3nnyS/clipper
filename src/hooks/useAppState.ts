@@ -27,7 +27,6 @@ import {
   toggleRecordingStatus,
   updateSettings,
 } from "../lib/ipc";
-import { formatUptime } from "../lib/utils";
 import type {
   AppSnapshot,
   ClipItem,
@@ -49,7 +48,6 @@ interface UseAppStateResult {
   error: string | null;
   isBusy: boolean;
   isDesktop: boolean;
-  uptimeLabel: string;
   toggleRecording: () => Promise<void>;
   toggleManualRecord: () => Promise<void>;
   addBookmark: () => Promise<void>;
@@ -85,7 +83,6 @@ export function useAppState(): UseAppStateResult {
   const [noticeToast, setNoticeToast] = useState<RecorderNoticeEvent | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isBusy, setIsBusy] = useState(false);
-  const [nowUnixSecs, setNowUnixSecs] = useState(() => Math.floor(Date.now() / 1000));
 
   const refreshLibraryMeta = useCallback(async () => {
     try {
@@ -129,29 +126,18 @@ export function useAppState(): UseAppStateResult {
     let unlistenNotice: (() => void) | undefined;
 
     (async () => {
-      try {
-        const initial = await getAppSnapshot();
-        if (active) {
-          setSnapshot(initial);
-          setError(null);
-        }
-      } catch (err) {
-        if (active) {
-          setError(err instanceof Error ? err.message : String(err));
-        }
-      }
-
-      if (active) {
-        await refreshClips();
-      }
-
-      unlistenState = await subscribeAppStateChanged((nextSnapshot) => {
+      const stateFn = await subscribeAppStateChanged((nextSnapshot) => {
         if (active) {
           setSnapshot(nextSnapshot);
         }
       });
+      if (!active) {
+        stateFn();
+        return;
+      }
+      unlistenState = stateFn;
 
-      unlistenMetrics = await subscribeRecorderMetrics((metrics) => {
+      const metricsFn = await subscribeRecorderMetrics((metrics) => {
         if (active) {
           setSnapshot((prev) =>
             prev
@@ -168,20 +154,35 @@ export function useAppState(): UseAppStateResult {
           );
         }
       });
+      if (!active) {
+        metricsFn();
+        return;
+      }
+      unlistenMetrics = metricsFn;
 
-      unlistenClips = await subscribeClipsChanged(() => {
+      const clipsFn = await subscribeClipsChanged(() => {
         if (active) {
           void refreshClips();
         }
       });
+      if (!active) {
+        clipsFn();
+        return;
+      }
+      unlistenClips = clipsFn;
 
-      unlistenMeta = await subscribeLibraryMetaChanged(() => {
+      const metaFn = await subscribeLibraryMetaChanged(() => {
         if (active) {
           void refreshLibraryMeta();
         }
       });
+      if (!active) {
+        metaFn();
+        return;
+      }
+      unlistenMeta = metaFn;
 
-      unlistenSaved = await subscribeClipSaved((payload) => {
+      const savedFn = await subscribeClipSaved((payload) => {
         if (active) {
           // Instantly prepend the new placeholder or screenshot card without rescanning clips_dir.
           setClips((prev) => [
@@ -194,8 +195,13 @@ export function useAppState(): UseAppStateResult {
           setError(null);
         }
       });
+      if (!active) {
+        savedFn();
+        return;
+      }
+      unlistenSaved = savedFn;
 
-      unlistenReady = await subscribeClipReady((payload) => {
+      const readyFn = await subscribeClipReady((payload) => {
         if (active) {
           setClips((prev) => {
             const exists = prev.some((item) => item.id === payload.clip.id);
@@ -212,15 +218,25 @@ export function useAppState(): UseAppStateResult {
           setError(null);
         }
       });
+      if (!active) {
+        readyFn();
+        return;
+      }
+      unlistenReady = readyFn;
 
-      unlistenFailed = await subscribeClipFailed((failed) => {
+      const failedFn = await subscribeClipFailed((failed) => {
         if (active) {
           setClips((prev) => prev.filter((item) => item.id !== failed.id));
           setError(failed.error);
         }
       });
+      if (!active) {
+        failedFn();
+        return;
+      }
+      unlistenFailed = failedFn;
 
-      unlistenThumb = await subscribeClipThumbnailReady((ready) => {
+      const thumbFn = await subscribeClipThumbnailReady((ready) => {
         if (active) {
           setClips((prev) =>
             prev.map((item) =>
@@ -229,12 +245,38 @@ export function useAppState(): UseAppStateResult {
           );
         }
       });
+      if (!active) {
+        thumbFn();
+        return;
+      }
+      unlistenThumb = thumbFn;
 
-      unlistenNotice = await subscribeRecorderNotice((notice) => {
+      const noticeFn = await subscribeRecorderNotice((notice) => {
         if (active) {
           setNoticeToast(notice);
         }
       });
+      if (!active) {
+        noticeFn();
+        return;
+      }
+      unlistenNotice = noticeFn;
+
+      try {
+        const initial = await getAppSnapshot();
+        if (active) {
+          setSnapshot(initial);
+          setError(null);
+        }
+      } catch (err) {
+        if (active) {
+          setError(err instanceof Error ? err.message : String(err));
+        }
+      }
+
+      if (active) {
+        await refreshClips();
+      }
     })();
 
     const onVisibilityChange = () => {
@@ -278,13 +320,6 @@ export function useAppState(): UseAppStateResult {
     }, 3500);
     return () => window.clearTimeout(timer);
   }, [noticeToast]);
-
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      setNowUnixSecs(Math.floor(Date.now() / 1000));
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, []);
 
   const toggleRecording = useCallback(async () => {
     setIsBusy(true);
@@ -469,10 +504,6 @@ export function useAppState(): UseAppStateResult {
     }
   }, []);
 
-  const uptimeLabel = snapshot
-    ? formatUptime(snapshot.startedAtUnixSecs, nowUnixSecs)
-    : "00:00:00";
-
   return {
     snapshot,
     clips,
@@ -485,7 +516,6 @@ export function useAppState(): UseAppStateResult {
     error,
     isBusy,
     isDesktop: isTauriRuntime(),
-    uptimeLabel,
     toggleRecording,
     toggleManualRecord,
     addBookmark,

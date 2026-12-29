@@ -57,6 +57,27 @@ export interface PlaybackRangeConstraint {
   skippedRanges?: Array<{ start: number; end: number }>;
 }
 
+export function findFirstKeptTime(
+  start: number,
+  end: number,
+  skippedRanges?: Array<{ start: number; end: number }>,
+): number {
+  if (!skippedRanges || skippedRanges.length === 0 || end <= start) {
+    return start;
+  }
+  const sorted = [...skippedRanges].sort((a, b) => a.start - b.start);
+  let cursor = start;
+  for (const r of sorted) {
+    if (r.end <= cursor + 0.01) continue;
+    if (cursor >= r.start - 0.01 && cursor < r.end - 0.01) {
+      cursor = Math.min(end, r.end + 0.01);
+    } else if (r.start > cursor) {
+      break;
+    }
+  }
+  return Math.min(end, cursor);
+}
+
 /**
  * High-smoothness video playback controller using `requestVideoFrameCallback`
  * (with `requestAnimationFrame` fallback) and `seeking`/`seeked` coalescing so
@@ -167,25 +188,30 @@ export function useVideoPlayback(
           if (hit) {
             const target = Math.min(c.end, hit.end + 0.01);
             if (target >= c.end - 0.02) {
-              if (c.loopRange) {
-                el.currentTime = c.start;
-              } else {
-                el.pause();
-                c.onStopPreview?.();
+              if (c.loopRange && c.end > c.start) {
+                const firstKept = findFirstKeptTime(c.start, c.end, c.skippedRanges);
+                el.currentTime = firstKept;
+                void el.play().catch(() => {});
+                setCurrentTime(firstKept);
+                schedule();
+                return;
               }
-            } else {
-              el.currentTime = target;
-              setCurrentTime(target);
-              schedule();
+              el.pause();
+              c.onStopPreview?.();
               return;
             }
+            el.currentTime = target;
+            setCurrentTime(target);
+            schedule();
+            return;
           }
         }
 
-        if (c.loopRange && now >= c.end - 0.02) {
-          el.currentTime = c.start;
-          void el.play();
-          setCurrentTime(c.start);
+        if (c.loopRange && c.end > c.start && now >= c.end - 0.02) {
+          const firstKept = findFirstKeptTime(c.start, c.end, c.skippedRanges);
+          el.currentTime = firstKept;
+          void el.play().catch(() => {});
+          setCurrentTime(firstKept);
           schedule();
           return;
         }
