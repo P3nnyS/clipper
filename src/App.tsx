@@ -113,13 +113,17 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
 
         <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-canvas">
           {error && (
-            <div className="mx-6 mt-4 flex items-center justify-between gap-2 rounded-lg border border-[#ff4557]/35 bg-rec-soft px-3.5 py-2 text-xs text-[#ff8a96]">
+            <div
+              role="alert"
+              className="mx-6 mt-4 flex items-center justify-between gap-2 rounded-lg border border-[#ff4557]/35 bg-rec-soft px-3.5 py-2 text-xs text-[#ff8a96]"
+            >
               <div className="flex min-w-0 items-center gap-2">
                 <AlertCircle className="h-4 w-4 shrink-0" />
                 <span className="truncate">{error}</span>
               </div>
               <button
                 type="button"
+                aria-label={t("common.close")}
                 onClick={clearError}
                 className="shrink-0 text-[#ff8a96]/80 hover:text-white"
               >
@@ -250,6 +254,8 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
 
           {noticeToast && (
             <div
+              role={noticeToast.kind === "clip_failed" ? "alert" : "status"}
+              aria-live={noticeToast.kind === "clip_failed" ? "assertive" : "polite"}
               className={
                 lastSavedToast
                   ? "fixed bottom-24 end-5 z-50 flex max-w-xs items-center gap-2.5 rounded-xl border border-line-strong bg-[#151a23] px-3.5 py-2.5 shadow-2xl"
@@ -273,6 +279,7 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
               </div>
               <button
                 type="button"
+                aria-label={t("common.close")}
                 onClick={dismissNoticeToast}
                 className="shrink-0 text-ink-subtle hover:text-ink"
               >
@@ -282,7 +289,11 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
           )}
 
           {lastSavedToast && (
-            <div className="fixed bottom-5 end-5 z-50 flex max-w-md items-center gap-2.5 rounded-xl border border-accent/45 bg-[#151a23] px-4 py-3 shadow-2xl">
+            <div
+              role="status"
+              aria-live="polite"
+              className="fixed bottom-5 end-5 z-50 flex max-w-md items-center gap-2.5 rounded-xl border border-accent/45 bg-[#151a23] px-4 py-3 shadow-2xl"
+            >
               <CheckCircle2 className="h-5 w-5 shrink-0 text-ok" />
               <div className="min-w-0 flex-1">
                 <p className="text-xs font-semibold text-ink">
@@ -336,6 +347,7 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
               </button>
               <button
                 type="button"
+                aria-label={t("common.close")}
                 onClick={dismissToast}
                 className="shrink-0 text-ink-subtle hover:text-ink"
               >

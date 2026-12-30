@@ -39,7 +39,6 @@
   "common.folder": "Folder",
   "common.open": "Buka",
   "common.refresh": "Segarkan",
-  "common.search": "Cari",
   "common.sortNewest": "Terbaru",
   "common.sortLongest": "Terpanjang",
   "common.sortLargest": "Terbesar",
@@ -51,7 +50,6 @@
   "common.cancel": "Batal",
   "common.close": "Tutup",
   "common.reset": "Reset",
-  "common.enabled": "Aktif",
   "common.disabled": "Mati",
   "common.sec": "{n} dtk",
   "common.fps": "{n} FPS",
@@ -103,7 +101,6 @@
   "encoder.cpuFallback": "CPU (Cadangan)",
   "capture.backendDxgi": "ddagrab (DXGI)",
   "capture.backendFallback": "gdigrab (Cadangan)",
-  "capture.monitorDisconnected": "Monitor terpilih (Layar {output}) terputus; beralih otomatis ke monitor utama (Layar {fallback}).",
   "capture.drmNote": "Catatan: jika konten DRM (Prime, Netflix) hitam, matikan akselerasi grafis di browser.",
   "capture.traySync": "Sinkronisasi Tray",
   "capture.traySyncDesc": "{hotkey} tetap aktif di system tray.",
@@ -395,7 +392,6 @@
   "settings.micTest": "Tes Mikrofon",
   "settings.micTestStop": "Hentikan Tes",
   "settings.micLevel": "Level Input",
-  "toast.clipFailed": "Gagal menyimpan klip",
   "settings.inputOverlayTitle": "Overlay Input (Keyboard & Mouse)",
   "settings.inputOverlayDesc": "Menampilkan tombol keyboard dan mouse yang ditekan di monitor aktif. Hanya-baca (tanpa hook) dan ikut terekam ke klip.",
   "settings.inputOverlayPosition": "Posisi",
@@ -424,5 +420,8 @@
   "gifs.emptyDesc": "Buka klip di Editor lalu pilih Ekspor GIF untuk membuat animasi.",
   "settings.privacyBrowse": "Pilih .exe",
   "settings.privacyRunningApps": "Aplikasi Berjalan",
-  "settings.privacyNoRunningApps": "Tidak ada aplikasi desktop aktif."
+  "settings.privacyNoRunningApps": "Tidak ada aplikasi desktop aktif.",
+  "editor.rangeIn": "Masuk",
+  "editor.rangeOut": "Keluar",
+  "viewer.seekBarAria": "Bilah pencarian"
 }

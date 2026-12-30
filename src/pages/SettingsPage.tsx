@@ -844,9 +844,20 @@ export function SettingsPage({
                 max={200}
                 step={5}
                 value={draftSysVol}
+                aria-label={`${t("capture.sysAudio")} ${t("settings.gain")}`}
                 disabled={isBusy || !(settings?.systemAudioEnabled ?? true)}
                 onChange={(e) => setDraftSysVol(Number(e.target.value))}
                 onPointerUp={() => {
+                  if (draftSysVol !== settings?.systemAudioVolumePct) {
+                    void onPatchSettings({ systemAudioVolumePct: draftSysVol });
+                  }
+                }}
+                onPointerCancel={() => {
+                  if (draftSysVol !== settings?.systemAudioVolumePct) {
+                    void onPatchSettings({ systemAudioVolumePct: draftSysVol });
+                  }
+                }}
+                onBlur={() => {
                   if (draftSysVol !== settings?.systemAudioVolumePct) {
                     void onPatchSettings({ systemAudioVolumePct: draftSysVol });
                   }
@@ -887,9 +898,20 @@ export function SettingsPage({
                 max={400}
                 step={5}
                 value={draftMicVol}
+                aria-label={`${t("capture.mic")} ${t("settings.gain")}`}
                 disabled={isBusy || !(settings?.micEnabled ?? true)}
                 onChange={(e) => setDraftMicVol(Number(e.target.value))}
                 onPointerUp={() => {
+                  if (draftMicVol !== settings?.micVolumePct) {
+                    void onPatchSettings({ micVolumePct: draftMicVol });
+                  }
+                }}
+                onPointerCancel={() => {
+                  if (draftMicVol !== settings?.micVolumePct) {
+                    void onPatchSettings({ micVolumePct: draftMicVol });
+                  }
+                }}
+                onBlur={() => {
                   if (draftMicVol !== settings?.micVolumePct) {
                     void onPatchSettings({ micVolumePct: draftMicVol });
                   }
@@ -1054,9 +1076,20 @@ export function SettingsPage({
                 max={200}
                 step={5}
                 value={draftSoundVol}
+                aria-label={t("settings.soundVolume")}
                 disabled={isBusy || !(settings?.soundEnabled ?? true)}
                 onChange={(e) => setDraftSoundVol(Number(e.target.value))}
                 onPointerUp={() => {
+                  if (draftSoundVol !== settings?.soundVolumePct) {
+                    void onPatchSettings({ soundVolumePct: draftSoundVol });
+                  }
+                }}
+                onPointerCancel={() => {
+                  if (draftSoundVol !== settings?.soundVolumePct) {
+                    void onPatchSettings({ soundVolumePct: draftSoundVol });
+                  }
+                }}
+                onBlur={() => {
                   if (draftSoundVol !== settings?.soundVolumePct) {
                     void onPatchSettings({ soundVolumePct: draftSoundVol });
                   }
@@ -1074,7 +1107,7 @@ export function SettingsPage({
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-canvas/70 px-3 py-2">
-              <span className="truncate font-mono text-[11px] text-ink-muted">
+              <span dir="ltr" className="truncate font-mono text-[11px] text-ink-muted">
                 {settings?.customSoundPath ? settings.customSoundPath : t("settings.soundDefault")}
               </span>
               <div className="flex flex-wrap items-center gap-1.5">
@@ -1163,9 +1196,20 @@ export function SettingsPage({
                 max={180}
                 step={5}
                 value={draftOverlayScale}
+                aria-label={t("settings.overlayScale")}
                 disabled={isBusy || !(settings?.overlayEnabled ?? true)}
                 onChange={(e) => setDraftOverlayScale(Number(e.target.value))}
                 onPointerUp={() => {
+                  if (draftOverlayScale !== settings?.overlayScalePct) {
+                    void onPatchSettings({ overlayScalePct: draftOverlayScale });
+                  }
+                }}
+                onPointerCancel={() => {
+                  if (draftOverlayScale !== settings?.overlayScalePct) {
+                    void onPatchSettings({ overlayScalePct: draftOverlayScale });
+                  }
+                }}
+                onBlur={() => {
                   if (draftOverlayScale !== settings?.overlayScalePct) {
                     void onPatchSettings({ overlayScalePct: draftOverlayScale });
                   }

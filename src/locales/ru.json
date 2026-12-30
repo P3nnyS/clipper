@@ -39,7 +39,6 @@
   "common.folder": "Папка",
   "common.open": "Открыть",
   "common.refresh": "Обновить",
-  "common.search": "Поиск",
   "common.sortNewest": "Сначала новые",
   "common.sortLongest": "По длине",
   "common.sortLargest": "По размеру",
@@ -51,7 +50,6 @@
   "common.cancel": "Отмена",
   "common.close": "Закрыть",
   "common.reset": "Сброс",
-  "common.enabled": "Вкл",
   "common.disabled": "Выкл",
   "common.sec": "{n} с",
   "common.fps": "{n} FPS",
@@ -103,7 +101,6 @@
   "encoder.cpuFallback": "ЦП (Резервный)",
   "capture.backendDxgi": "ddagrab (DXGI)",
   "capture.backendFallback": "gdigrab (Резервный)",
-  "capture.monitorDisconnected": "Выбранный монитор (Экран {output}) отключён; выполнено автоматическое переключение на основной монитор (Экран {fallback}).",
   "capture.drmNote": "Примечание: если DRM-контент (Prime, Netflix) чёрный, отключите аппаратное ускорение в браузере.",
   "capture.traySync": "Синхронизация с треем",
   "capture.traySyncDesc": "{hotkey} работает даже в трее.",
@@ -395,7 +392,6 @@
   "settings.micTest": "Тест мик.",
   "settings.micTestStop": "Стоп тест",
   "settings.micLevel": "Уровень входа",
-  "toast.clipFailed": "Не удалось сохранить клип",
   "settings.inputOverlayTitle": "Оверлей ввода (Клавиатура и мышь)",
   "settings.inputOverlayDesc": "Показывает нажатые клавиши и кнопки мыши на активном мониторе. Только чтение (без хуков), записывается прямо в клип.",
   "settings.inputOverlayPosition": "Положение",
@@ -424,5 +420,8 @@
   "gifs.emptyDesc": "Откройте клип в Редакторе и выберите «Экспорт GIF» для создания анимации.",
   "settings.privacyBrowse": "Обзор .exe",
   "settings.privacyRunningApps": "Запущенные",
-  "settings.privacyNoRunningApps": "Активных приложений не найдено."
+  "settings.privacyNoRunningApps": "Активных приложений не найдено.",
+  "editor.rangeIn": "Вход",
+  "editor.rangeOut": "Выход",
+  "viewer.seekBarAria": "Полоса перемотки"
 }

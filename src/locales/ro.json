@@ -39,7 +39,6 @@
   "common.folder": "Folder",
   "common.open": "Deschide",
   "common.refresh": "Reîmprospătare",
-  "common.search": "Caută",
   "common.sortNewest": "Cele mai noi",
   "common.sortLongest": "Cele mai lungi",
   "common.sortLargest": "Cele mai mari",
@@ -51,7 +50,6 @@
   "common.cancel": "Anulează",
   "common.close": "Închide",
   "common.reset": "Resetare",
-  "common.enabled": "Activat",
   "common.disabled": "Oprit",
   "common.sec": "{n} s",
   "common.fps": "{n} FPS",
@@ -103,7 +101,6 @@
   "encoder.cpuFallback": "CPU (Rezervă)",
   "capture.backendDxgi": "ddagrab (DXGI)",
   "capture.backendFallback": "gdigrab (Rezervă)",
-  "capture.monitorDisconnected": "Monitorul selectat (Ecran {output}) s-a deconectat; s-a trecut automat la monitorul principal (Ecran {fallback}).",
   "capture.drmNote": "Notă: dacă conținutul DRM (Prime, Netflix) e negru, dezactivează accelerarea grafică în browser.",
   "capture.traySync": "Sincronizare Tray",
   "capture.traySyncDesc": "{hotkey} funcționează și în tray.",
@@ -395,7 +392,6 @@
   "settings.micTest": "Testează mic",
   "settings.micTestStop": "Oprește testul",
   "settings.micLevel": "Nivel intrare",
-  "toast.clipFailed": "Nu s-a putut salva clipul",
   "settings.inputOverlayTitle": "Suprapunere taste (Tastatură și mouse)",
   "settings.inputOverlayDesc": "Afișează tastele și butoanele mouse-ului apăsate pe monitorul activ. Doar citire (fără hook-uri) și înregistrată direct în clip.",
   "settings.inputOverlayPosition": "Poziție",
@@ -424,5 +420,8 @@
   "gifs.emptyDesc": "Deschide un clip în Editor și folosește Exportă GIF pentru animații.",
   "settings.privacyBrowse": "Alege .exe",
   "settings.privacyRunningApps": "Aplicații active",
-  "settings.privacyNoRunningApps": "Nu s-au găsit aplicații active."
+  "settings.privacyNoRunningApps": "Nu s-au găsit aplicații active.",
+  "editor.rangeIn": "Intrare",
+  "editor.rangeOut": "Ieșire",
+  "viewer.seekBarAria": "Bară de derulare"
 }

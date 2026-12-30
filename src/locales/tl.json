@@ -39,7 +39,6 @@
   "common.folder": "Folder",
   "common.open": "Buksan",
   "common.refresh": "I-refresh",
-  "common.search": "Hanapin",
   "common.sortNewest": "Pinakabago",
   "common.sortLongest": "Pinakamahaba",
   "common.sortLargest": "Pinakamalaki",
@@ -51,7 +50,6 @@
   "common.cancel": "Kanselahin",
   "common.close": "Isara",
   "common.reset": "I-reset",
-  "common.enabled": "Naka-on",
   "common.disabled": "Naka-off",
   "common.sec": "{n} s",
   "common.fps": "{n} FPS",
@@ -103,7 +101,6 @@
   "encoder.cpuFallback": "CPU (Fallback)",
   "capture.backendDxgi": "ddagrab (DXGI)",
   "capture.backendFallback": "gdigrab (Fallback)",
-  "capture.monitorDisconnected": "Nadiskonekta ang napiling monitor (Display {output}); awtomatikong lumipat sa pangunahing monitor (Display {fallback}).",
   "capture.drmNote": "Paalala: kung itim ang DRM content (Prime, Netflix), patayin ang hardware acceleration sa browser.",
   "capture.traySync": "Tray Sync",
   "capture.traySyncDesc": "Gumagana pa rin ang {hotkey} kapag nasa tray.",
@@ -395,7 +392,6 @@
   "settings.micTest": "Subukan ang Mic",
   "settings.micTestStop": "Itigil ang Test",
   "settings.micLevel": "Antas ng Input",
-  "toast.clipFailed": "Hindi na-save ang clip",
   "settings.inputOverlayTitle": "Input Overlay (Keyboard at Mouse)",
   "settings.inputOverlayDesc": "Ipinapakita ang mga pinindot na key at mouse button sa aktibong monitor. Read-only (walang hooks) at direkta sa clip.",
   "settings.inputOverlayPosition": "Posisyon",
@@ -424,5 +420,8 @@
   "gifs.emptyDesc": "Magbukas ng clip sa Editor at gamitin ang Export GIF para gumawa ng animation.",
   "settings.privacyBrowse": "Mag-browse .exe",
   "settings.privacyRunningApps": "Tumatakbong Apps",
-  "settings.privacyNoRunningApps": "Walang nakitang aktibong app."
+  "settings.privacyNoRunningApps": "Walang nakitang aktibong app.",
+  "editor.rangeIn": "Simula",
+  "editor.rangeOut": "Dulo",
+  "viewer.seekBarAria": "Seek bar"
 }

@@ -39,7 +39,6 @@
   "common.folder": "フォルダ",
   "common.open": "開く",
   "common.refresh": "更新",
-  "common.search": "検索",
   "common.sortNewest": "新しい順",
   "common.sortLongest": "長い順",
   "common.sortLargest": "大きい順",
@@ -51,7 +50,6 @@
   "common.cancel": "キャンセル",
   "common.close": "閉じる",
   "common.reset": "リセット",
-  "common.enabled": "オン",
   "common.disabled": "オフ",
   "common.sec": "{n}秒",
   "common.fps": "{n} FPS",
@@ -103,7 +101,6 @@
   "encoder.cpuFallback": "CPU (代替)",
   "capture.backendDxgi": "ddagrab (DXGI)",
   "capture.backendFallback": "gdigrab (代替)",
-  "capture.monitorDisconnected": "選択したモニター (ディスプレイ {output}) が切断されたため、プライマリモニター (ディスプレイ {fallback}) に自動切り替えしました。",
   "capture.drmNote": "注: DRMコンテンツ(Prime, Netflix)が真っ黒な場合はブラウザのハードウェアアクセラレーションをオフにしてください。",
   "capture.traySync": "トレイ連携",
   "capture.traySyncDesc": "トレイ格納中も {hotkey} が動作します。",
@@ -395,7 +392,6 @@
   "settings.micTest": "マイクテスト",
   "settings.micTestStop": "テスト停止",
   "settings.micLevel": "入力レベル",
-  "toast.clipFailed": "クリップの保存に失敗しました",
   "settings.inputOverlayTitle": "入力オーバーレイ（キーボード＆マウス）",
   "settings.inputOverlayDesc": "アクティブなモニターに押されたキーとマウスボタンを表示します。読み取り専用（フックなし）でクリップに直接記録されます。",
   "settings.inputOverlayPosition": "位置",
@@ -424,5 +420,8 @@
   "gifs.emptyDesc": "エディターでクリップを開き「GIF を書き出し」から作成できます。",
   "settings.privacyBrowse": ".exe を選択",
   "settings.privacyRunningApps": "実行中のアプリ",
-  "settings.privacyNoRunningApps": "アクティブなアプリが見つかりません。"
+  "settings.privacyNoRunningApps": "アクティブなアプリが見つかりません。",
+  "editor.rangeIn": "開始",
+  "editor.rangeOut": "終了",
+  "viewer.seekBarAria": "シークバー"
 }

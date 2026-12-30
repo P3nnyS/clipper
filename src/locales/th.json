@@ -39,7 +39,6 @@
   "common.folder": "โฟลเดอร์",
   "common.open": "เปิด",
   "common.refresh": "รีเฟรช",
-  "common.search": "ค้นหา",
   "common.sortNewest": "ใหม่สุด",
   "common.sortLongest": "ยาวสุด",
   "common.sortLargest": "ใหญ่สุด",
@@ -51,7 +50,6 @@
   "common.cancel": "ยกเลิก",
   "common.close": "ปิด",
   "common.reset": "รีเซ็ต",
-  "common.enabled": "เปิด",
   "common.disabled": "ปิด",
   "common.sec": "{n} วิ",
   "common.fps": "{n} FPS",
@@ -103,7 +101,6 @@
   "encoder.cpuFallback": "CPU (สำรอง)",
   "capture.backendDxgi": "ddagrab (DXGI)",
   "capture.backendFallback": "gdigrab (สำรอง)",
-  "capture.monitorDisconnected": "จอภาพที่เลือก (จอแสดงผล {output}) ถูกตัดการเชื่อมต่อ ระบบสลับไปยังจอภาพหลัก (จอแสดงผล {fallback}) โดยอัตโนมัติ",
   "capture.drmNote": "หมายเหตุ: หาก DRM (Prime, Netflix) เป็นจอดำ ให้ปิดการเร่งฮาร์ดแวร์ในเบราว์เซอร์",
   "capture.traySync": "ซิงก์ถาดระบบ",
   "capture.traySyncDesc": "{hotkey} ยังทำงานเมื่อซ่อนในถาด",
@@ -395,7 +392,6 @@
   "settings.micTest": "ทดสอบไมค์",
   "settings.micTestStop": "หยุดทดสอบ",
   "settings.micLevel": "ระดับสัญญาณเข้า",
-  "toast.clipFailed": "บันทึกคลิปไม่สำเร็จ",
   "settings.inputOverlayTitle": "โอเวอร์เลย์อินพุต (คีย์บอร์ดและเมาส์)",
   "settings.inputOverlayDesc": "แสดงปุ่มคีย์บอร์ดและเมาส์ที่กดบนจอที่ใช้งาน อ่านอย่างเดียว (ไม่ใช้ hook) และบันทึกลงคลิปโดยตรง",
   "settings.inputOverlayPosition": "ตำแหน่ง",
@@ -424,5 +420,8 @@
   "gifs.emptyDesc": "เปิดคลิปในตัวแก้ไขแล้วกดส่งออก GIF เพื่อสร้างแอนิเมชัน",
   "settings.privacyBrowse": "เลือก .exe",
   "settings.privacyRunningApps": "แอปที่ทำงานอยู่",
-  "settings.privacyNoRunningApps": "ไม่พบแอปเดสก์ท็อปที่เปิดอยู่"
+  "settings.privacyNoRunningApps": "ไม่พบแอปเดสก์ท็อปที่เปิดอยู่",
+  "editor.rangeIn": "เข้า",
+  "editor.rangeOut": "ออก",
+  "viewer.seekBarAria": "แถบเลื่อนเวลา"
 }

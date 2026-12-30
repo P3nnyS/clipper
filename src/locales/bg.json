@@ -39,7 +39,6 @@
   "common.folder": "Папка",
   "common.open": "Отвори",
   "common.refresh": "Опресни",
-  "common.search": "Търсене",
   "common.sortNewest": "Най-нови",
   "common.sortLongest": "Най-дълги",
   "common.sortLargest": "Най-големи",
@@ -51,7 +50,6 @@
   "common.cancel": "Отказ",
   "common.close": "Затвори",
   "common.reset": "Нулирай",
-  "common.enabled": "Вкл.",
   "common.disabled": "Изкл.",
   "common.sec": "{n} сек",
   "common.fps": "{n} FPS",
@@ -103,7 +101,6 @@
   "encoder.cpuFallback": "CPU (Резервен)",
   "capture.backendDxgi": "ddagrab (DXGI)",
   "capture.backendFallback": "gdigrab (Резервен)",
-  "capture.monitorDisconnected": "Избраният монитор (Екран {output}) е изключен; автоматично превключване към основния монитор (Екран {fallback}).",
   "capture.drmNote": "Бележка: ако DRM съдържание (Prime, Netflix) е черно, изключете хардуерното ускорение в браузъра.",
   "capture.traySync": "Синхрон с трея",
   "capture.traySyncDesc": "{hotkey} работи и скрито в трея.",
@@ -395,7 +392,6 @@
   "settings.micTest": "Тест мик.",
   "settings.micTestStop": "Спри теста",
   "settings.micLevel": "Входно ниво",
-  "toast.clipFailed": "Неуспешно запазване на клипа",
   "settings.inputOverlayTitle": "Наслагване на входа (Клавиатура и мишка)",
   "settings.inputOverlayDesc": "Показва натиснатите клавиши и бутони на мишката на активния монитор. Само за четене (без hooks), записва се в клиповете.",
   "settings.inputOverlayPosition": "Позиция",
@@ -424,5 +420,8 @@
   "gifs.emptyDesc": "Отворете клип в Редактора и използвайте Експортиране на GIF.",
   "settings.privacyBrowse": "Избор .exe",
   "settings.privacyRunningApps": "Работещи",
-  "settings.privacyNoRunningApps": "Няма намерени активни приложения."
+  "settings.privacyNoRunningApps": "Няма намерени активни приложения.",
+  "editor.rangeIn": "Начало",
+  "editor.rangeOut": "Край",
+  "viewer.seekBarAria": "Лента за търсене"
 }

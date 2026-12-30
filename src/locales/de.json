@@ -39,7 +39,6 @@
   "common.folder": "Ordner",
   "common.open": "Öffnen",
   "common.refresh": "Aktualisieren",
-  "common.search": "Suchen",
   "common.sortNewest": "Neueste",
   "common.sortLongest": "Längste",
   "common.sortLargest": "Größte",
@@ -51,7 +50,6 @@
   "common.cancel": "Abbrechen",
   "common.close": "Schließen",
   "common.reset": "Zurücksetzen",
-  "common.enabled": "Ein",
   "common.disabled": "Aus",
   "common.sec": "{n} s",
   "common.fps": "{n} FPS",
@@ -103,7 +101,6 @@
   "encoder.cpuFallback": "CPU (Ausweichmodus)",
   "capture.backendDxgi": "ddagrab (DXGI)",
   "capture.backendFallback": "gdigrab (Ausweichmodus)",
-  "capture.monitorDisconnected": "Ausgewählter Monitor (Bildschirm {output}) getrennt; automatisch zum Hauptmonitor (Bildschirm {fallback}) gewechselt.",
   "capture.drmNote": "Hinweis: Bei schwarzem DRM-Bild (Prime, Netflix) die Hardwarebeschleunigung im Browser deaktivieren.",
   "capture.traySync": "Tray-Synchronisation",
   "capture.traySyncDesc": "{hotkey} funktioniert auch ausgeblendet im Tray.",
@@ -395,7 +392,6 @@
   "settings.micTest": "Mikro testen",
   "settings.micTestStop": "Test stoppen",
   "settings.micLevel": "Eingangspegel",
-  "toast.clipFailed": "Clip konnte nicht gespeichert werden",
   "settings.inputOverlayTitle": "Eingabe-Overlay (Tastatur & Maus)",
   "settings.inputOverlayDesc": "Zeigt gedrückte Tasten und Maustasten auf dem aktiven Monitor. Nur lesend (ohne Hooks) und direkt im Clip aufgenommen.",
   "settings.inputOverlayPosition": "Position",
@@ -424,5 +420,8 @@
   "gifs.emptyDesc": "Öffne einen Clip im Editor und nutze GIF exportieren für Animationen.",
   "settings.privacyBrowse": ".exe wählen",
   "settings.privacyRunningApps": "Laufende Apps",
-  "settings.privacyNoRunningApps": "Keine aktiven Desktop-Apps gefunden."
+  "settings.privacyNoRunningApps": "Keine aktiven Desktop-Apps gefunden.",
+  "editor.rangeIn": "Start",
+  "editor.rangeOut": "Ende",
+  "viewer.seekBarAria": "Zeitleiste"
 }

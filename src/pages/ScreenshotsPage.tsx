@@ -111,9 +111,17 @@ export function ScreenshotsPage({
   const [confirmModalDelete, setConfirmModalDelete] = useState(false);
   const [copyToast, setCopyToast] = useState<{ ok: boolean; text: string } | null>(null);
   const [copying, setCopying] = useState(false);
+  const [brokenThumbs, setBrokenThumbs] = useState<Set<string>>(() => new Set());
   const panDragRef = useRef<{ startX: number; startY: number; ox: number; oy: number } | null>(
     null,
   );
+
+  // Auto-close lightbox if the item was deleted externally.
+  useEffect(() => {
+    if (previewScreenshot && !screenshots.some((s) => s.id === previewScreenshot.id)) {
+      onSetPreviewScreenshot(null);
+    }
+  }, [onSetPreviewScreenshot, previewScreenshot, screenshots]);
 
   const screenshotHotkey = snapshot?.settings.screenshotHotkey ?? "Ctrl+Shift+F11";
 
@@ -448,8 +456,18 @@ export function ScreenshotsPage({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder={t("screenshots.searchPlaceholder")}
-              className="h-9 w-full rounded-lg border border-line bg-surface ps-9 pe-3 text-xs text-ink placeholder:text-ink-subtle/75 focus:border-accent/60 focus:outline-none"
+              className="h-9 w-full rounded-lg border border-line bg-surface ps-9 pe-8 text-xs text-ink placeholder:text-ink-subtle/75 focus:border-accent/60 focus:outline-none"
             />
+            {query && (
+              <button
+                type="button"
+                aria-label={t("common.close")}
+                onClick={() => setQuery("")}
+                className="absolute end-2.5 top-1/2 -translate-y-1/2 text-ink-subtle hover:text-ink"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -590,7 +608,11 @@ export function ScreenshotsPage({
         </div>
       )}
 
-      {filtered.length === 0 ? (
+      {loading && activeItems.length === 0 ? (
+        <div className="flex flex-1 items-center justify-center py-20 text-ink-subtle">
+          <Loader2 className="h-6 w-6 animate-spin text-accent-bright" />
+        </div>
+      ) : filtered.length === 0 ? (
         <section className="relative flex min-h-[300px] flex-1 flex-col items-center justify-center overflow-hidden rounded-2xl border border-line bg-[radial-gradient(ellipse_at_top,rgba(245,166,35,0.08),transparent_58%),#101319] px-6 py-12 text-center">
           <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl border border-accent/25 bg-accent-soft text-accent-bright">
             <ImageIcon className="h-7 w-7" />
@@ -661,12 +683,25 @@ export function ScreenshotsPage({
                     }}
                     className="h-full w-full text-start"
                   >
-                  <img
-                    src={imgUrl}
-                    alt={item.fileName}
-                    loading="lazy"
-                    className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-                  />
+                  {brokenThumbs.has(item.id) ? (
+                    <div className="flex h-full w-full items-center justify-center text-ink-subtle">
+                      <ImageIcon className="h-7 w-7 opacity-40" />
+                    </div>
+                  ) : (
+                    <img
+                      src={imgUrl}
+                      alt={item.fileName}
+                      loading="lazy"
+                      onError={() =>
+                        setBrokenThumbs((prev) => {
+                          const next = new Set(prev);
+                          next.add(item.id);
+                          return next;
+                        })
+                      }
+                      className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                    />
+                  )}
 
                   <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-black/20" />
 
@@ -1226,7 +1261,7 @@ export function ScreenshotsPage({
                   aria-label={t("viewer.prevClip")}
                   className="absolute start-4 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-white/15 bg-black/65 text-white transition-colors hover:bg-black/90 disabled:cursor-not-allowed disabled:opacity-25"
                 >
-                  <ChevronLeft className="h-5 w-5" />
+                  <ChevronLeft className="h-5 w-5 rtl:rotate-180" />
                 </button>
                 <button
                   type="button"
@@ -1236,15 +1271,17 @@ export function ScreenshotsPage({
                   aria-label={t("viewer.nextClip")}
                   className="absolute end-4 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-white/15 bg-black/65 text-white transition-colors hover:bg-black/90 disabled:cursor-not-allowed disabled:opacity-25"
                 >
-                  <ChevronRight className="h-5 w-5" />
+                  <ChevronRight className="h-5 w-5 rtl:rotate-180" />
                 </button>
               </>
             )}
 
             {copyToast && (
               <div
+                role="status"
+                aria-live="polite"
                 className={cn(
-                  "absolute bottom-5 start-1/2 flex -translate-x-1/2 items-center gap-2 rounded-lg border px-3 py-1.5 text-xs shadow-xl",
+                  "absolute bottom-5 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-lg border px-3 py-1.5 text-xs shadow-xl",
                   copyToast.ok
                     ? "border-ok/40 bg-[#102418] text-[#6ee7a0]"
                     : "border-[#ff4557]/45 bg-[#2a1216] text-[#ff9aa4]",

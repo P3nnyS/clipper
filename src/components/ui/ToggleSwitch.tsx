@@ -24,7 +24,9 @@ export function ToggleSwitch({ checked, disabled = false, label, onChange }: Tog
       <span
         className={cn(
           "inline-block h-4 w-4 rounded-full bg-white shadow-sm transition-transform duration-150",
-          checked ? "translate-x-6" : "translate-x-0.5",
+          checked
+            ? "translate-x-6 rtl:-translate-x-6"
+            : "translate-x-0.5 rtl:-translate-x-0.5",
         )}
       />
     </button>

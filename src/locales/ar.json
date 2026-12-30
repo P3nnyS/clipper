@@ -39,7 +39,6 @@
   "common.folder": "المجلد",
   "common.open": "فتح",
   "common.refresh": "تحديث",
-  "common.search": "بحث",
   "common.sortNewest": "الأحدث",
   "common.sortLongest": "الأطول",
   "common.sortLargest": "الأكبر",
@@ -51,7 +50,6 @@
   "common.cancel": "إلغاء",
   "common.close": "إغلاق",
   "common.reset": "إعادة ضبط",
-  "common.enabled": "مفعل",
   "common.disabled": "معطل",
   "common.sec": "{n} ث",
   "common.fps": "{n} إطار/ث",
@@ -103,7 +101,6 @@
   "encoder.cpuFallback": "المعالج (احتياطي)",
   "capture.backendDxgi": "ddagrab (DXGI)",
   "capture.backendFallback": "gdigrab (احتياطي)",
-  "capture.monitorDisconnected": "تم فصل الشاشة المحددة (الشاشة {output})؛ تم التبديل تلقائيًا إلى الشاشة الأساسية (الشاشة {fallback}).",
   "capture.drmNote": "ملاحظة: إذا ظهر محتوى DRM (Prime وNetflix) أسود، عطّل تسريع العتاد في المتصفح.",
   "capture.traySync": "مزامنة شريط النظام",
   "capture.traySyncDesc": "يستمر {hotkey} بالعمل أثناء الإخفاء.",
@@ -395,7 +392,6 @@
   "settings.micTest": "اختبار الميكروفون",
   "settings.micTestStop": "إيقاف الاختبار",
   "settings.micLevel": "مستوى الإدخال",
-  "toast.clipFailed": "فشل حفظ المقطع",
   "settings.inputOverlayTitle": "طبقة الإدخال (لوحة المفاتيح والفأرة)",
   "settings.inputOverlayDesc": "تعرض المفاتيح وأزرار الفأرة المضغوطة على الشاشة النشطة. للقراءة فقط (بدون خطافات) وتُسجَّل مباشرة داخل المقاطع.",
   "settings.inputOverlayPosition": "الموضع",
@@ -424,5 +420,8 @@
   "gifs.emptyDesc": "افتح أي مقطع في المحرر واستخدم تصدير GIF لإنشاء صور متحركة.",
   "settings.privacyBrowse": "استعراض .exe",
   "settings.privacyRunningApps": "التطبيقات النشطة",
-  "settings.privacyNoRunningApps": "لم يتم العثور على تطبيقات نشطة."
+  "settings.privacyNoRunningApps": "لم يتم العثور على تطبيقات نشطة.",
+  "editor.rangeIn": "بداية",
+  "editor.rangeOut": "نهاية",
+  "viewer.seekBarAria": "شريط التقديم"
 }

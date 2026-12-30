@@ -386,7 +386,7 @@ export function ScreenshotCropView({
               {t("editor.otherScreenshots")}
             </p>
             {(canScrollLeft || canScrollRight) && (
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-1" dir="ltr">
                 <button
                   type="button"
                   disabled={!canScrollLeft}

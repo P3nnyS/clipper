@@ -39,7 +39,6 @@
   "common.folder": "Thư mục",
   "common.open": "Mở",
   "common.refresh": "Làm mới",
-  "common.search": "Tìm kiếm",
   "common.sortNewest": "Mới nhất",
   "common.sortLongest": "Dài nhất",
   "common.sortLargest": "Lớn nhất",
@@ -51,7 +50,6 @@
   "common.cancel": "Hủy",
   "common.close": "Đóng",
   "common.reset": "Đặt lại",
-  "common.enabled": "Bật",
   "common.disabled": "Tắt",
   "common.sec": "{n} giây",
   "common.fps": "{n} FPS",
@@ -103,7 +101,6 @@
   "encoder.cpuFallback": "CPU (Dự phòng)",
   "capture.backendDxgi": "ddagrab (DXGI)",
   "capture.backendFallback": "gdigrab (Dự phòng)",
-  "capture.monitorDisconnected": "Màn hình đã chọn (Màn hình {output}) đã ngắt kết nối; tự động chuyển sang màn hình chính (Màn hình {fallback}).",
   "capture.drmNote": "Lưu ý: nếu nội dung DRM (Prime, Netflix) bị đen, hãy tắt tăng tốc phần cứng trong trình duyệt.",
   "capture.traySync": "Đồng bộ khay hệ thống",
   "capture.traySyncDesc": "{hotkey} vẫn hoạt động khi ẩn vào khay.",
@@ -395,7 +392,6 @@
   "settings.micTest": "Thử mic",
   "settings.micTestStop": "Dừng thử",
   "settings.micLevel": "Mức đầu vào",
-  "toast.clipFailed": "Lưu clip thất bại",
   "settings.inputOverlayTitle": "Lớp phủ thao tác (Bàn phím & Chuột)",
   "settings.inputOverlayDesc": "Hiển thị phím và nút chuột đang nhấn trên màn hình hoạt động. Chỉ đọc (không hook) và được ghi trực tiếp vào clip.",
   "settings.inputOverlayPosition": "Vị trí",
@@ -424,5 +420,8 @@
   "gifs.emptyDesc": "Mở một clip trong Trình chỉnh sửa và chọn Xuất GIF để tạo ảnh động.",
   "settings.privacyBrowse": "Chọn .exe",
   "settings.privacyRunningApps": "Ứng dụng đang chạy",
-  "settings.privacyNoRunningApps": "Không tìm thấy ứng dụng nào đang mở."
+  "settings.privacyNoRunningApps": "Không tìm thấy ứng dụng nào đang mở.",
+  "editor.rangeIn": "Vào",
+  "editor.rangeOut": "Ra",
+  "viewer.seekBarAria": "Thanh tua"
 }

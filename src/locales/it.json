@@ -39,7 +39,6 @@
   "common.folder": "Cartella",
   "common.open": "Apri",
   "common.refresh": "Aggiorna",
-  "common.search": "Cerca",
   "common.sortNewest": "Più recenti",
   "common.sortLongest": "Più lunghe",
   "common.sortLargest": "Più grandi",
@@ -51,7 +50,6 @@
   "common.cancel": "Annulla",
   "common.close": "Chiudi",
   "common.reset": "Ripristina",
-  "common.enabled": "Attivo",
   "common.disabled": "Spento",
   "common.sec": "{n} s",
   "common.fps": "{n} FPS",
@@ -103,7 +101,6 @@
   "encoder.cpuFallback": "CPU (Alternativo)",
   "capture.backendDxgi": "ddagrab (DXGI)",
   "capture.backendFallback": "gdigrab (Alternativo)",
-  "capture.monitorDisconnected": "Monitor selezionato (Schermo {output}) disconnesso; passaggio automatico al monitor principale (Schermo {fallback}).",
   "capture.drmNote": "Nota: se contenuti DRM (Prime, Netflix) sono neri, disattiva l'accelerazione grafica nel browser.",
   "capture.traySync": "Sincronia Tray",
   "capture.traySyncDesc": "{hotkey} funziona anche ridotto nella tray.",
@@ -395,7 +392,6 @@
   "settings.micTest": "Test mic",
   "settings.micTestStop": "Ferma test",
   "settings.micLevel": "Livello ingresso",
-  "toast.clipFailed": "Salvataggio clip non riuscito",
   "settings.inputOverlayTitle": "Overlay input (Tastiera e mouse)",
   "settings.inputOverlayDesc": "Mostra tasti e pulsanti del mouse premuti sul monitor attivo. Sola lettura (senza hook) e registrato nei clip.",
   "settings.inputOverlayPosition": "Posizione",
@@ -424,5 +420,8 @@
   "gifs.emptyDesc": "Apri un clip nell'Editor e usa Esporta GIF per creare animazioni.",
   "settings.privacyBrowse": "Sfoglia .exe",
   "settings.privacyRunningApps": "App attive",
-  "settings.privacyNoRunningApps": "Nessuna app desktop attiva trovata."
+  "settings.privacyNoRunningApps": "Nessuna app desktop attiva trovata.",
+  "editor.rangeIn": "Inizio",
+  "editor.rangeOut": "Fine",
+  "viewer.seekBarAria": "Barra di scorrimento"
 }

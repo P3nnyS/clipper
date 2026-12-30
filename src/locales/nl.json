@@ -39,7 +39,6 @@
   "common.folder": "Map",
   "common.open": "Openen",
   "common.refresh": "Vernieuwen",
-  "common.search": "Zoeken",
   "common.sortNewest": "Nieuwste",
   "common.sortLongest": "Langste",
   "common.sortLargest": "Grootste",
@@ -51,7 +50,6 @@
   "common.cancel": "Annuleren",
   "common.close": "Sluiten",
   "common.reset": "Reset",
-  "common.enabled": "Aan",
   "common.disabled": "Uit",
   "common.sec": "{n} s",
   "common.fps": "{n} FPS",
@@ -103,7 +101,6 @@
   "encoder.cpuFallback": "CPU (Terugval)",
   "capture.backendDxgi": "ddagrab (DXGI)",
   "capture.backendFallback": "gdigrab (Terugval)",
-  "capture.monitorDisconnected": "Geselecteerde monitor (Scherm {output}) losgekoppeld; automatisch overgeschakeld naar hoofdmonitor (Scherm {fallback}).",
   "capture.drmNote": "Let op: als DRM-inhoud (Prime, Netflix) zwart is, schakel hardwareversnelling in de browser uit.",
   "capture.traySync": "Systeemvak-sync",
   "capture.traySyncDesc": "{hotkey} werkt ook verborgen in het systeemvak.",
@@ -395,7 +392,6 @@
   "settings.micTest": "Mic testen",
   "settings.micTestStop": "Test stoppen",
   "settings.micLevel": "Invoerniveau",
-  "toast.clipFailed": "Clip opslaan mislukt",
   "settings.inputOverlayTitle": "Invoer-overlay (Toetsenbord & muis)",
   "settings.inputOverlayDesc": "Toont ingedrukte toetsen en muisknoppen op de actieve monitor. Alleen-lezen (geen hooks) en direct meegefilmd.",
   "settings.inputOverlayPosition": "Positie",
@@ -424,5 +420,8 @@
   "gifs.emptyDesc": "Open een clip in de Editor en kies GIF exporteren om animaties te maken.",
   "settings.privacyBrowse": ".exe kiezen",
   "settings.privacyRunningApps": "Actieve apps",
-  "settings.privacyNoRunningApps": "Geen actieve desktop-apps gevonden."
+  "settings.privacyNoRunningApps": "Geen actieve desktop-apps gevonden.",
+  "editor.rangeIn": "In",
+  "editor.rangeOut": "Uit",
+  "viewer.seekBarAria": "Zoekbalk"
 }

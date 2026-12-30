@@ -521,7 +521,7 @@ export function ClipViewerModal({
               controlsVisible ? "opacity-100" : "pointer-events-none opacity-0",
             )}
           >
-            <ChevronLeft className="h-5 w-5" />
+            <ChevronLeft className="h-5 w-5 rtl:rotate-180" />
           </button>
         )}
 
@@ -536,7 +536,7 @@ export function ClipViewerModal({
               controlsVisible ? "opacity-100" : "pointer-events-none opacity-0",
             )}
           >
-            <ChevronRight className="h-5 w-5" />
+            <ChevronRight className="h-5 w-5 rtl:rotate-180" />
           </button>
         )}
 
@@ -637,7 +637,7 @@ export function ClipViewerModal({
         {(notice || error) && (
           <div
             className={cn(
-              "absolute bottom-24 start-1/2 flex -translate-x-1/2 items-center gap-2 rounded-lg border px-3 py-1.5 text-xs shadow-xl",
+              "absolute bottom-24 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-lg border px-3 py-1.5 text-xs shadow-xl",
               error
                 ? "border-[#ff4557]/45 bg-[#2a1216] text-[#ff9aa4]"
                 : "border-ok/40 bg-[#102418] text-[#6ee7a0]",
@@ -667,6 +667,23 @@ export function ClipViewerModal({
           <div
             ref={seekBarRef}
             dir="ltr"
+            role="slider"
+            tabIndex={0}
+            aria-label={t("viewer.seekBarAria")}
+            aria-valuemin={0}
+            aria-valuemax={duration}
+            aria-valuenow={currentTime}
+            aria-valuetext={`${formatTimePrecise(currentTime)} / ${formatTimePrecise(duration)}`}
+            onKeyDown={(e) => {
+              const step = e.shiftKey ? 1 : 5;
+              if (e.key === "ArrowLeft") {
+                e.preventDefault();
+                seekTo(Math.max(0, currentTime - step));
+              } else if (e.key === "ArrowRight") {
+                e.preventDefault();
+                seekTo(Math.min(duration, currentTime + step));
+              }
+            }}
             onMouseMove={(e) => {
               const rect = seekBarRef.current?.getBoundingClientRect();
               if (!rect || rect.width <= 0 || duration <= 0) return;

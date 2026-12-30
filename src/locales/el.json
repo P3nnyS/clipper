@@ -39,7 +39,6 @@
   "common.folder": "Φάκελος",
   "common.open": "Άνοιγμα",
   "common.refresh": "Ανανέωση",
-  "common.search": "Αναζήτηση",
   "common.sortNewest": "Νεότερα",
   "common.sortLongest": "Μεγαλύτερη διάρκεια",
   "common.sortLargest": "Μεγαλύτερο μέγεθος",
@@ -51,7 +50,6 @@
   "common.cancel": "Ακύρωση",
   "common.close": "Κλείσιμο",
   "common.reset": "Επαναφορά",
-  "common.enabled": "Ενεργό",
   "common.disabled": "Ανενεργό",
   "common.sec": "{n} δ",
   "common.fps": "{n} FPS",
@@ -103,7 +101,6 @@
   "encoder.cpuFallback": "CPU (Εναλλακτική)",
   "capture.backendDxgi": "ddagrab (DXGI)",
   "capture.backendFallback": "gdigrab (Εναλλακτική)",
-  "capture.monitorDisconnected": "Η επιλεγμένη οθόνη (Οθόνη {output}) αποσυνδέθηκε· έγινε αυτόματη εναλλαγή στην κύρια οθόνη (Οθόνη {fallback}).",
   "capture.drmNote": "Σημείωση: αν περιεχόμενο DRM (Prime, Netflix) είναι μαύρο, απενεργοποιήστε την επιτάχυνση υλικού.",
   "capture.traySync": "Συγχρονισμός Tray",
   "capture.traySyncDesc": "Το {hotkey} λειτουργεί και στο tray.",
@@ -395,7 +392,6 @@
   "settings.micTest": "Δοκιμή μικρ.",
   "settings.micTestStop": "Διακοπή δοκιμής",
   "settings.micLevel": "Επίπεδο εισόδου",
-  "toast.clipFailed": "Αποτυχία αποθήκευσης κλιπ",
   "settings.inputOverlayTitle": "Επικάλυψη εισόδου (Πληκτρολόγιο & Ποντίκι)",
   "settings.inputOverlayDesc": "Εμφανίζει τα πατημένα πλήκτρα και κουμπιά ποντικιού στην ενεργή οθόνη. Μόνο ανάγνωση (χωρίς hooks) και εγγράφεται στα κλιπ.",
   "settings.inputOverlayPosition": "Θέση",
@@ -424,5 +420,8 @@
   "gifs.emptyDesc": "Ανοίξτε ένα κλιπ στον Επεξεργαστή και επιλέξτε Εξαγωγή GIF.",
   "settings.privacyBrowse": "Επιλογή .exe",
   "settings.privacyRunningApps": "Ενεργές εφαρμογές",
-  "settings.privacyNoRunningApps": "Δεν βρέθηκαν ενεργές εφαρμογές."
+  "settings.privacyNoRunningApps": "Δεν βρέθηκαν ενεργές εφαρμογές.",
+  "editor.rangeIn": "Αρχή",
+  "editor.rangeOut": "Τέλος",
+  "viewer.seekBarAria": "Γραμμή αναζήτησης"
 }

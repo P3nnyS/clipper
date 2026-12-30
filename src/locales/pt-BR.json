@@ -39,7 +39,6 @@
   "common.folder": "Pasta",
   "common.open": "Abrir",
   "common.refresh": "Atualizar",
-  "common.search": "Pesquisar",
   "common.sortNewest": "Mais Recentes",
   "common.sortLongest": "Mais Longos",
   "common.sortLargest": "Maiores",
@@ -51,7 +50,6 @@
   "common.cancel": "Cancelar",
   "common.close": "Fechar",
   "common.reset": "Redefinir",
-  "common.enabled": "Ativado",
   "common.disabled": "Desligado",
   "common.sec": "{n} s",
   "common.fps": "{n} FPS",
@@ -103,7 +101,6 @@
   "encoder.cpuFallback": "CPU (Alternativo)",
   "capture.backendDxgi": "ddagrab (DXGI)",
   "capture.backendFallback": "gdigrab (Alternativo)",
-  "capture.monitorDisconnected": "O monitor selecionado (Tela {output}) foi desconectado; alternado automaticamente para o monitor principal (Tela {fallback}).",
   "capture.drmNote": "Nota: Se conteúdos DRM (Prime, Netflix) ficarem pretos, desative a aceleração gráfica do navegador.",
   "capture.traySync": "Sincronia da Bandeja",
   "capture.traySyncDesc": "O atalho {hotkey} continua funcionando na bandeja.",
@@ -395,7 +392,6 @@
   "settings.micTest": "Testar mic",
   "settings.micTestStop": "Parar teste",
   "settings.micLevel": "Nível de entrada",
-  "toast.clipFailed": "Falha ao salvar clipe",
   "settings.inputOverlayTitle": "Sobreposição de entrada (Teclado e mouse)",
   "settings.inputOverlayDesc": "Mostra teclas e botões do mouse pressionados no monitor ativo. Somente leitura (sem hooks) e gravado diretamente nos clipes.",
   "settings.inputOverlayPosition": "Posição",
@@ -424,5 +420,8 @@
   "gifs.emptyDesc": "Abra um clipe no Editor e use Exportar GIF para criar animações compartilháveis.",
   "settings.privacyBrowse": "Procurar .exe",
   "settings.privacyRunningApps": "Apps abertos",
-  "settings.privacyNoRunningApps": "Nenhum app ativo encontrado."
+  "settings.privacyNoRunningApps": "Nenhum app ativo encontrado.",
+  "editor.rangeIn": "Início",
+  "editor.rangeOut": "Fim",
+  "viewer.seekBarAria": "Barra de busca"
 }

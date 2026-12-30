@@ -291,7 +291,9 @@ export function CapturePage({
               <div
                 className={cn(
                   "h-full rounded-full transition-all duration-300",
-                  isActive ? "bg-gradient-to-r from-accent to-rec" : "bg-ink-subtle/60",
+                  isActive
+                    ? "bg-gradient-to-r from-accent to-rec rtl:bg-gradient-to-l"
+                    : "bg-ink-subtle/60",
                 )}
                 style={{ width: `${fillPct}%` }}
               />
@@ -366,8 +368,7 @@ export function CapturePage({
               onClick={onHideToTray}
               className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-start text-xs font-medium text-ink transition-colors hover:bg-interactive"
             >
-              <span>{t("capture.openUi")}</span>
-              <span className="text-[10px] text-ink-subtle">{t("sidebar.hideToTray")}</span>
+              <span>{t("sidebar.hideToTray")}</span>
             </button>
             <button
               type="button"
@@ -426,7 +427,7 @@ export function CapturePage({
           </button>
         </header>
 
-        <div className="grid grid-cols-1 gap-3 p-5 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-1 gap-3 p-5 sm:grid-cols-2 xl:grid-cols-4">
           {encoderReport?.probes.length ? (
             encoderReport.probes.map((probe) => (
               <EncoderTile

@@ -39,7 +39,6 @@
   "common.folder": "폴더",
   "common.open": "열기",
   "common.refresh": "새로고침",
-  "common.search": "검색",
   "common.sortNewest": "최신순",
   "common.sortLongest": "긴 순서",
   "common.sortLargest": "큰 순서",
@@ -51,7 +50,6 @@
   "common.cancel": "취소",
   "common.close": "닫기",
   "common.reset": "초기화",
-  "common.enabled": "켜짐",
   "common.disabled": "꺼짐",
   "common.sec": "{n}초",
   "common.fps": "{n} FPS",
@@ -103,7 +101,6 @@
   "encoder.cpuFallback": "CPU (대체)",
   "capture.backendDxgi": "ddagrab (DXGI)",
   "capture.backendFallback": "gdigrab (대체)",
-  "capture.monitorDisconnected": "선택한 모니터(디스플레이 {output}) 연결이 해제되어 기본 모니터(디스플레이 {fallback})(으)로 자동 전환되었습니다.",
   "capture.drmNote": "참고: DRM 콘텐츠(Prime, Netflix)가 검게 보이면 브라우저의 하드웨어 가속을 끄세요.",
   "capture.traySync": "트레이 동기화",
   "capture.traySyncDesc": "트레이에 숨겨져 있어도 {hotkey} 키가 작동합니다.",
@@ -395,7 +392,6 @@
   "settings.micTest": "마이크 테스트",
   "settings.micTestStop": "테스트 중지",
   "settings.micLevel": "입력 레벨",
-  "toast.clipFailed": "클립 저장 실패",
   "settings.inputOverlayTitle": "입력 오버레이 (키보드 및 마우스)",
   "settings.inputOverlayDesc": "활성 모니터에 눌린 키와 마우스 버튼을 표시합니다. 읽기 전용(후크 없음)으로 클립에 직접 녹화됩니다.",
   "settings.inputOverlayPosition": "위치",
@@ -424,5 +420,8 @@
   "gifs.emptyDesc": "편집기에서 클립을 열고 GIF 내보내기로 애니메이션을 만드세요.",
   "settings.privacyBrowse": ".exe 찾아보기",
   "settings.privacyRunningApps": "실행 중인 앱",
-  "settings.privacyNoRunningApps": "실행 중인 데스크톱 앱이 없습니다."
+  "settings.privacyNoRunningApps": "실행 중인 데스크톱 앱이 없습니다.",
+  "editor.rangeIn": "시작",
+  "editor.rangeOut": "끝",
+  "viewer.seekBarAria": "탐색 바"
 }

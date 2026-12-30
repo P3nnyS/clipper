@@ -39,7 +39,6 @@
   "common.folder": "Klasör",
   "common.open": "Aç",
   "common.refresh": "Yenile",
-  "common.search": "Ara",
   "common.sortNewest": "En Yeni",
   "common.sortLongest": "En Uzun",
   "common.sortLargest": "En Büyük",
@@ -51,7 +50,6 @@
   "common.cancel": "Vazgeç",
   "common.close": "Kapat",
   "common.reset": "Sıfırla",
-  "common.enabled": "Açık",
   "common.disabled": "Kapalı",
   "common.sec": "{n} sn",
   "common.fps": "{n} FPS",
@@ -103,7 +101,6 @@
   "encoder.cpuFallback": "İşlemci (Yedek)",
   "capture.backendDxgi": "ddagrab (DXGI)",
   "capture.backendFallback": "gdigrab (Yedek)",
-  "capture.monitorDisconnected": "Seçili monitör (Ekran {output}) bağlantısı kesildi; otomatik olarak birincil monitöre (Ekran {fallback}) geçildi.",
   "capture.drmNote": "Not: Amazon Prime, Netflix gibi DRM korumalı içerikler siyah görünürse tarayıcıdaki “Grafik hızlandırmayı kullan” ayarını kapatın.",
   "capture.traySync": "Tepsi Senkronizasyonu",
   "capture.traySyncDesc": "Uygulama tepsideyken de {hotkey} kısayolu çalışmaya devam eder.",
@@ -395,7 +392,6 @@
   "settings.micTest": "Mikrofonu Dene",
   "settings.micTestStop": "Testi Durdur",
   "settings.micLevel": "Giriş Seviyesi",
-  "toast.clipFailed": "Klip kaydedilemedi",
   "settings.inputOverlayTitle": "Tuş ve Fare Göstergesi (Input Overlay)",
   "settings.inputOverlayDesc": "Basılı tuşları ve fare düğmelerini aktif monitörde gösterir. Salt okunurdur (kanca/hook yok) ve doğrudan kliplere kaydedilir.",
   "settings.inputOverlayPosition": "Konum",
@@ -424,5 +420,8 @@
   "gifs.emptyDesc": "Bir klibi Düzenleyici'de açıp GIF Dışa Aktar ile paylaşılabilir animasyonlar oluşturun.",
   "settings.privacyBrowse": ".exe Seç",
   "settings.privacyRunningApps": "Çalışan Uygulamalar",
-  "settings.privacyNoRunningApps": "Açık masaüstü uygulaması bulunamadı."
+  "settings.privacyNoRunningApps": "Açık masaüstü uygulaması bulunamadı.",
+  "editor.rangeIn": "Giriş",
+  "editor.rangeOut": "Çıkış",
+  "viewer.seekBarAria": "Konum çubuğu"
 }

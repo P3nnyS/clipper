@@ -1157,7 +1157,7 @@ export function EditorPage({
           <h1 className="truncate text-base font-bold tracking-tight text-ink">
             {clip.fileName.replace(/\.mp4$/i, "")}
           </h1>
-          <p className="text-[11px] tabular-nums text-ink-muted">
+          <p dir="ltr" className="text-[11px] tabular-nums text-ink-muted">
             {clip.width && clip.height ? `${clip.width}×${clip.height} · ` : ""}
             {clip.fps ? `${Math.round(clip.fps)} FPS · ` : ""}
             {formatBytes(clip.sizeBytes)} ·{" "}
@@ -2005,6 +2005,17 @@ export function EditorPage({
                       aria-valuemin={trimStart}
                       aria-valuemax={trimEnd}
                       aria-valuenow={effectStart}
+                      aria-valuetext={formatTimePrecise(effectStart)}
+                      onKeyDown={(e) => {
+                        const step = e.shiftKey ? 1 : 0.1;
+                        if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                          e.preventDefault();
+                          const delta = e.key === "ArrowRight" ? step : -step;
+                          const next = Math.max(trimStart, Math.min(effectStart + delta, effectEnd - MIN_TRIM_GAP_SECS));
+                          setEffectStart(next);
+                          seekTo(next);
+                        }
+                      }}
                       onPointerDown={(e) => handlePointerDown("effect-start", e)}
                       style={{ left: `${(effectStart / duration) * 100}%` }}
                       className="absolute inset-y-0 z-30 flex w-2.5 -translate-x-1/2 cursor-ew-resize flex-col items-center justify-center rounded-sm bg-sky-400 shadow-lg hover:bg-sky-300"
@@ -2019,6 +2030,17 @@ export function EditorPage({
                       aria-valuemin={trimStart}
                       aria-valuemax={trimEnd}
                       aria-valuenow={effectEnd}
+                      aria-valuetext={formatTimePrecise(effectEnd)}
+                      onKeyDown={(e) => {
+                        const step = e.shiftKey ? 1 : 0.1;
+                        if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                          e.preventDefault();
+                          const delta = e.key === "ArrowRight" ? step : -step;
+                          const next = Math.min(trimEnd, Math.max(effectEnd + delta, effectStart + MIN_TRIM_GAP_SECS));
+                          setEffectEnd(next);
+                          seekTo(next);
+                        }
+                      }}
                       onPointerDown={(e) => handlePointerDown("effect-end", e)}
                       style={{ left: `${(effectEnd / duration) * 100}%` }}
                       className="absolute inset-y-0 z-30 flex w-2.5 -translate-x-1/2 cursor-ew-resize flex-col items-center justify-center rounded-sm bg-sky-400 shadow-lg hover:bg-sky-300"
@@ -2037,6 +2059,17 @@ export function EditorPage({
                 aria-valuemin={0}
                 aria-valuemax={duration}
                 aria-valuenow={trimStart}
+                aria-valuetext={formatTimePrecise(trimStart)}
+                onKeyDown={(e) => {
+                  const step = e.shiftKey ? 1 : 0.1;
+                  if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                    e.preventDefault();
+                    const delta = e.key === "ArrowRight" ? step : -step;
+                    const next = Math.max(0, Math.min(trimStart + delta, trimEnd - MIN_TRIM_GAP_SECS));
+                    setTrimStart(next);
+                    seekTo(next);
+                  }
+                }}
                 onPointerDown={(e) => handlePointerDown("start", e)}
                 style={{ left: `${startPct}%` }}
                 className="absolute inset-y-0 z-20 flex w-3.5 -translate-x-1/2 cursor-ew-resize items-center justify-center gap-[2px] rounded-l-md bg-accent text-[#141008] shadow-lg hover:bg-accent-bright"
@@ -2053,6 +2086,17 @@ export function EditorPage({
                 aria-valuemin={0}
                 aria-valuemax={duration}
                 aria-valuenow={trimEnd}
+                aria-valuetext={formatTimePrecise(trimEnd)}
+                onKeyDown={(e) => {
+                  const step = e.shiftKey ? 1 : 0.1;
+                  if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                    e.preventDefault();
+                    const delta = e.key === "ArrowRight" ? step : -step;
+                    const next = Math.min(duration, Math.max(trimEnd + delta, trimStart + MIN_TRIM_GAP_SECS));
+                    setTrimEnd(next);
+                    seekTo(next);
+                  }
+                }}
                 onPointerDown={(e) => handlePointerDown("end", e)}
                 style={{ left: `${endPct}%` }}
                 className="absolute inset-y-0 z-20 flex w-3.5 -translate-x-1/2 cursor-ew-resize items-center justify-center gap-[2px] rounded-r-md bg-accent text-[#141008] shadow-lg hover:bg-accent-bright"
@@ -2245,7 +2289,7 @@ export function EditorPage({
                 {currentScope === "selected_range" && (
                   <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line/70 pt-1 text-[10px] text-ink-muted">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono tabular-nums text-sky-300">
+                      <span dir="ltr" className="font-mono tabular-nums text-sky-300">
                         {formatTimePrecise(effectStart)} – {formatTimePrecise(effectEnd)} ·{" "}
                         {effectLen.toFixed(2)}s
                       </span>
@@ -2257,7 +2301,7 @@ export function EditorPage({
                         }}
                         className="rounded border border-sky-400/40 bg-sky-400/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-300 hover:bg-sky-400/20"
                       >
-                        In
+                        {t("editor.rangeIn")}
                       </button>
                       <button
                         type="button"
@@ -2267,7 +2311,7 @@ export function EditorPage({
                         }}
                         className="rounded border border-sky-400/40 bg-sky-400/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-300 hover:bg-sky-400/20"
                       >
-                        Out
+                        {t("editor.rangeOut")}
                       </button>
                     </div>
                     {isZoomScope && <span>{t("editor.focusZoomHint")}</span>}
@@ -2660,7 +2704,7 @@ export function EditorPage({
               {t("editor.otherClips")}
             </p>
             {(canScrollLeft || canScrollRight) && (
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-1" dir="ltr">
                 <button
                   type="button"
                   disabled={!canScrollLeft}

@@ -39,7 +39,6 @@
   "common.folder": "Folder",
   "common.open": "Otwórz",
   "common.refresh": "Odśwież",
-  "common.search": "Szukaj",
   "common.sortNewest": "Najnowsze",
   "common.sortLongest": "Najdłuższe",
   "common.sortLargest": "Największe",
@@ -51,7 +50,6 @@
   "common.cancel": "Anuluj",
   "common.close": "Zamknij",
   "common.reset": "Resetuj",
-  "common.enabled": "Włączone",
   "common.disabled": "Wyłączone",
   "common.sec": "{n} s",
   "common.fps": "{n} FPS",
@@ -103,7 +101,6 @@
   "encoder.cpuFallback": "CPU (Zapasowy)",
   "capture.backendDxgi": "ddagrab (DXGI)",
   "capture.backendFallback": "gdigrab (Zapasowy)",
-  "capture.monitorDisconnected": "Wybrany monitor (Ekran {output}) został odłączony; automatycznie przełączono na monitor główny (Ekran {fallback}).",
   "capture.drmNote": "Uwaga: jeśli treści DRM (Prime, Netflix) są czarne, wyłącz akcelerację sprzętową w przeglądarce.",
   "capture.traySync": "Synchronizacja zasobnika",
   "capture.traySyncDesc": "{hotkey} działa także w zasobniku.",
@@ -395,7 +392,6 @@
   "settings.micTest": "Testuj mikrofon",
   "settings.micTestStop": "Zatrzymaj test",
   "settings.micLevel": "Poziom wejścia",
-  "toast.clipFailed": "Nie udało się zapisać klipu",
   "settings.inputOverlayTitle": "Nakładka wejścia (Klawiatura i mysz)",
   "settings.inputOverlayDesc": "Pokazuje wciśnięte klawisze i przyciski myszy na aktywnym monitorze. Tylko do odczytu (bez hooków) i nagrywana w klipach.",
   "settings.inputOverlayPosition": "Pozycja",
@@ -424,5 +420,8 @@
   "gifs.emptyDesc": "Otwórz klip w Edytorze i użyj Eksportuj GIF, aby utworzyć animację.",
   "settings.privacyBrowse": "Wybierz .exe",
   "settings.privacyRunningApps": "Uruchomione",
-  "settings.privacyNoRunningApps": "Nie znaleziono aktywnych aplikacji."
+  "settings.privacyNoRunningApps": "Nie znaleziono aktywnych aplikacji.",
+  "editor.rangeIn": "Start",
+  "editor.rangeOut": "Koniec",
+  "viewer.seekBarAria": "Pasek przewijania"
 }

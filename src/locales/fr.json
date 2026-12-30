@@ -39,7 +39,6 @@
   "common.folder": "Dossier",
   "common.open": "Ouvrir",
   "common.refresh": "Actualiser",
-  "common.search": "Rechercher",
   "common.sortNewest": "Plus récents",
   "common.sortLongest": "Plus longs",
   "common.sortLargest": "Plus volumineux",
@@ -51,7 +50,6 @@
   "common.cancel": "Annuler",
   "common.close": "Fermer",
   "common.reset": "Réinitialiser",
-  "common.enabled": "Activé",
   "common.disabled": "Désactivé",
   "common.sec": "{n} s",
   "common.fps": "{n} FPS",
@@ -103,7 +101,6 @@
   "encoder.cpuFallback": "CPU (Secours)",
   "capture.backendDxgi": "ddagrab (DXGI)",
   "capture.backendFallback": "gdigrab (Secours)",
-  "capture.monitorDisconnected": "L’écran sélectionné (Écran {output}) a été déconnecté ; bascule automatique vers l’écran principal (Écran {fallback}).",
   "capture.drmNote": "Note : Si un contenu DRM (Prime, Netflix) est noir, désactivez l'accélération matérielle du navigateur.",
   "capture.traySync": "Synchro Zone Notification",
   "capture.traySyncDesc": "{hotkey} reste actif lorsque Clipper est masqué.",
@@ -395,7 +392,6 @@
   "settings.micTest": "Tester le micro",
   "settings.micTestStop": "Arrêter le test",
   "settings.micLevel": "Niveau d’entrée",
-  "toast.clipFailed": "Échec de l’enregistrement du clip",
   "settings.inputOverlayTitle": "Overlay d'entrées (Clavier & Souris)",
   "settings.inputOverlayDesc": "Affiche les touches et boutons de souris pressés sur l'écran actif. Lecture seule (sans hooks) et capturé dans les clips.",
   "settings.inputOverlayPosition": "Position",
@@ -424,5 +420,8 @@
   "gifs.emptyDesc": "Ouvrez un clip dans l'Éditeur et utilisez Exporter GIF pour créer une animation.",
   "settings.privacyBrowse": "Parcourir .exe",
   "settings.privacyRunningApps": "Apps actives",
-  "settings.privacyNoRunningApps": "Aucune application active trouvée."
+  "settings.privacyNoRunningApps": "Aucune application active trouvée.",
+  "editor.rangeIn": "Début",
+  "editor.rangeOut": "Fin",
+  "viewer.seekBarAria": "Barre de lecture"
 }

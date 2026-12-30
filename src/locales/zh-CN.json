@@ -39,7 +39,6 @@
   "common.folder": "文件夹",
   "common.open": "打开",
   "common.refresh": "刷新",
-  "common.search": "搜索",
   "common.sortNewest": "最新",
   "common.sortLongest": "最长",
   "common.sortLargest": "最大",
@@ -51,7 +50,6 @@
   "common.cancel": "取消",
   "common.close": "关闭",
   "common.reset": "重置",
-  "common.enabled": "开启",
   "common.disabled": "关闭",
   "common.sec": "{n} 秒",
   "common.fps": "{n} FPS",
@@ -103,7 +101,6 @@
   "encoder.cpuFallback": "CPU (备用)",
   "capture.backendDxgi": "ddagrab (DXGI)",
   "capture.backendFallback": "gdigrab (备用)",
-  "capture.monitorDisconnected": "所选显示器 (显示器 {output}) 已断开；已自动切换至主显示器 (显示器 {fallback})。",
   "capture.drmNote": "提示：若 DRM 内容（Prime、Netflix）黑屏，请关闭浏览器硬件加速。",
   "capture.traySync": "托盘同步",
   "capture.traySyncDesc": "隐藏在托盘时 {hotkey} 依然有效。",
@@ -395,7 +392,6 @@
   "settings.micTest": "测试麦克风",
   "settings.micTestStop": "停止测试",
   "settings.micLevel": "输入电平",
-  "toast.clipFailed": "保存剪辑失败",
   "settings.inputOverlayTitle": "按键与鼠标叠加层 (Input Overlay)",
   "settings.inputOverlayDesc": "在当前显示器显示按下的键盘和鼠标按键。只读（无钩子）并直接录制到剪辑中。",
   "settings.inputOverlayPosition": "位置",
@@ -424,5 +420,8 @@
   "gifs.emptyDesc": "在编辑器中打开剪辑并使用“导出 GIF”创建动画。",
   "settings.privacyBrowse": "选择 .exe",
   "settings.privacyRunningApps": "运行中的应用",
-  "settings.privacyNoRunningApps": "未发现活动的桌面应用。"
+  "settings.privacyNoRunningApps": "未发现活动的桌面应用。",
+  "editor.rangeIn": "入点",
+  "editor.rangeOut": "出点",
+  "viewer.seekBarAria": "进度条"
 }

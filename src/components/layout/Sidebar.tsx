@@ -83,6 +83,7 @@ export function Sidebar({
   const isStarting = status === "starting";
   const isError = status === "error";
 
+  const hasActiveEncoder = Boolean(snapshot?.encoderReport.active);
   const activeEncoder = snapshot?.encoderReport.active?.shortLabel ?? "—";
   const completedCount = snapshot?.recorder.completedSegmentCount ?? 0;
   const maxSegs = snapshot?.recorder.maxSegments ?? 30;
@@ -216,19 +217,24 @@ export function Sidebar({
         {/* Instant Clip Primary CTA */}
         <button
           type="button"
-          disabled={isSavingClip || isManual || completedCount === 0}
+          disabled={isSavingClip || isManual || completedCount === 0 || !hasActiveEncoder}
           onClick={onCaptureClipNow}
-          className="flex w-full items-center justify-between gap-2 rounded-lg bg-accent px-2.5 py-2 text-xs font-semibold text-[#141008] transition-colors hover:bg-accent-bright disabled:cursor-not-allowed disabled:opacity-45"
+          className="flex w-full min-w-0 items-center justify-between gap-2 rounded-lg bg-accent px-2.5 py-2 text-xs font-semibold text-[#141008] transition-colors hover:bg-accent-bright disabled:cursor-not-allowed disabled:opacity-45"
         >
-          <span className="inline-flex items-center gap-1.5">
+          <span className="inline-flex min-w-0 items-center gap-1.5">
             {isSavingClip ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
             ) : (
-              <Clapperboard className="h-3.5 w-3.5" />
+              <Clapperboard className="h-3.5 w-3.5 shrink-0" />
             )}
-            {isSavingClip ? t("sidebar.saving") : t("sidebar.clipNow")}
+            <span className="truncate">
+              {isSavingClip ? t("sidebar.saving") : t("sidebar.clipNow")}
+            </span>
           </span>
-          <span className="rounded bg-[#141008]/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold">
+          <span
+            dir="ltr"
+            className="shrink-0 rounded bg-[#141008]/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold"
+          >
             {hotkey}
           </span>
         </button>
@@ -236,7 +242,7 @@ export function Sidebar({
         <div className="flex items-center gap-2">
           <button
             type="button"
-            disabled={isBusy || isStarting}
+            disabled={isBusy || isStarting || !hasActiveEncoder}
             onClick={onToggleRecording}
             className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-line-strong bg-interactive px-2.5 py-1.5 text-xs font-semibold text-ink transition-colors hover:bg-[#2a3140] disabled:opacity-50"
           >
@@ -279,6 +285,7 @@ export function Sidebar({
             <button
               key={item.id}
               type="button"
+              aria-current={selected ? "page" : undefined}
               onClick={() => onSelectPage(item.id)}
               className={cn(
                 "group relative flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-start text-[13px] font-medium transition-all",

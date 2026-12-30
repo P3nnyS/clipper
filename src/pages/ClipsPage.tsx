@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Check,
   CheckSquare,
@@ -93,6 +93,14 @@ export function ClipsPage({
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [viewingClip, setViewingClip] = useState<ClipItem | null>(null);
+  const [brokenThumbs, setBrokenThumbs] = useState<Set<string>>(() => new Set());
+
+  // Auto-close Watch Mode modal if the clip is deleted externally (e.g. storage cap / refresh).
+  useEffect(() => {
+    if (viewingClip && !clips.some((c) => c.id === viewingClip.id)) {
+      setViewingClip(null);
+    }
+  }, [clips, viewingClip]);
 
   const status = snapshot?.recordingStatus ?? "paused";
   const isActive = status === "active";
@@ -348,8 +356,18 @@ export function ClipsPage({
                   ? t("recordings.searchPlaceholder")
                   : t("clips.searchPlaceholder")
               }
-              className="h-9 w-full rounded-lg border border-line bg-surface ps-9 pe-3 text-xs text-ink placeholder:text-ink-subtle/75 focus:border-accent/60 focus:outline-none"
+              className="h-9 w-full rounded-lg border border-line bg-surface ps-9 pe-8 text-xs text-ink placeholder:text-ink-subtle/75 focus:border-accent/60 focus:outline-none"
             />
+            {query && (
+              <button
+                type="button"
+                aria-label={t("common.close")}
+                onClick={() => setQuery("")}
+                className="absolute end-2.5 top-1/2 -translate-y-1/2 text-ink-subtle hover:text-ink"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -492,7 +510,11 @@ export function ClipsPage({
         </div>
       )}
 
-      {filteredClips.length === 0 ? (
+      {clipsLoading && activeItems.length === 0 ? (
+        <div className="flex flex-1 items-center justify-center py-20 text-ink-subtle">
+          <Loader2 className="h-6 w-6 animate-spin text-accent-bright" />
+        </div>
+      ) : filteredClips.length === 0 ? (
         <section className="relative flex min-h-[300px] flex-1 flex-col items-center justify-center overflow-hidden rounded-2xl border border-line bg-[radial-gradient(ellipse_at_top,rgba(245,166,35,0.08),transparent_58%),#101319] px-6 py-12 text-center">
           <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl border border-accent/25 bg-accent-soft text-accent-bright">
             <Film className="h-7 w-7" />
@@ -591,11 +613,18 @@ export function ClipsPage({
                         {t("clips.preparingClip")}
                       </span>
                     </div>
-                  ) : thumbUrl ? (
+                  ) : thumbUrl && !brokenThumbs.has(clip.id) ? (
                     <img
                       src={thumbUrl}
                       alt={clip.fileName}
                       loading="lazy"
+                      onError={() =>
+                        setBrokenThumbs((prev) => {
+                          const next = new Set(prev);
+                          next.add(clip.id);
+                          return next;
+                        })
+                      }
                       className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
                     />
                   ) : (
