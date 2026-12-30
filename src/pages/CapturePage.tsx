@@ -65,8 +65,14 @@ export function CapturePage({
   const { t } = useI18n();
   const status = snapshot?.recordingStatus ?? "paused";
   const isManual = Boolean(snapshot?.manualRecording);
-  const isManualAutoFocusLocked =
-    isManual && snapshot?.settings.monitorMode.kind === "auto_focus";
+  const isManualAutoFocusFallbackLocked =
+    isManual &&
+    snapshot?.settings.monitorMode.kind === "auto_focus" &&
+    snapshot?.recorder.captureBackend !== "native_wgc";
+  const isManualAutoFocusLive =
+    isManual &&
+    snapshot?.settings.monitorMode.kind === "auto_focus" &&
+    snapshot?.recorder.captureBackend === "native_wgc";
   const manualDisplayNum =
     (snapshot?.manualRecordingOutputIdx ?? snapshot?.recorder.activeOutputIdx ?? 0) + 1;
   const isPrivacyPaused = Boolean(snapshot?.privacyPaused);
@@ -107,13 +113,22 @@ export function CapturePage({
               }
               pulse={isActive || isManual}
             />
-            {isManualAutoFocusLocked && (
+            {isManualAutoFocusFallbackLocked && (
               <span
                 title={t("capture.manualLockedDisplayTooltip")}
                 className="inline-flex items-center gap-1 rounded-full border border-sky-400/40 bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-medium text-sky-300"
               >
                 <Monitor className="h-3 w-3" />
                 {t("capture.manualLockedDisplay", { index: manualDisplayNum })}
+              </span>
+            )}
+            {isManualAutoFocusLive && (
+              <span
+                dir="ltr"
+                className="inline-flex items-center gap-1 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300"
+              >
+                <Monitor className="h-3 w-3" />
+                {t("common.display", { index: manualDisplayNum })}
               </span>
             )}
           </div>

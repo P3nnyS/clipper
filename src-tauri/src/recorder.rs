@@ -498,6 +498,50 @@ impl RecorderManager {
         }
     }
 
+    pub fn can_hot_swap_native_monitor(&self) -> bool {
+        let check = |session: &RunningSession| {
+            matches!(session.backend, CaptureBackend::NativeWgc)
+                && session.video_bridge.as_ref().is_some_and(|b| b.is_alive())
+        };
+        if let Ok(guard) = self.session.lock() {
+            if let Some(ref s) = *guard {
+                return check(s);
+            }
+        }
+        if let Ok(guard) = self.manual_session.lock() {
+            if let Some(ref m) = *guard {
+                return check(&m.session);
+            }
+        }
+        false
+    }
+
+    pub fn try_hot_swap_native_monitor(&self, output_idx: u32) -> bool {
+        if let Ok(guard) = self.session.lock() {
+            if let Some(ref session) = *guard {
+                if matches!(session.backend, CaptureBackend::NativeWgc) {
+                    if let Some(ref bridge) = session.video_bridge {
+                        if bridge.switch_monitor(output_idx).is_ok() {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        if let Ok(guard) = self.manual_session.lock() {
+            if let Some(ref manual) = *guard {
+                if matches!(manual.session.backend, CaptureBackend::NativeWgc) {
+                    if let Some(ref bridge) = manual.session.video_bridge {
+                        if bridge.switch_monitor(output_idx).is_ok() {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        false
+    }
+
     pub fn shutdown_blocking(&self, cleanup_buffer_dir: bool) {
         let maybe_manual = self
             .manual_session
@@ -830,9 +874,9 @@ impl AudioInputSpec {
 }
 
 /// Deterministic, silence-safe microphone boost chain replacing bare `dynaudnorm`:
-/// removes sub-80 Hz rumble, gates quiet room noise below `-42 dBFS`, gently compresses
-/// speech above `-22 dBFS` with `+6 dB` makeup, and clamps peaks cleanly at `0.95`.
-pub const MIC_BOOST_FILTER_CHAIN: &str = "highpass=f=80,agate=threshold=-42dB:ratio=3:attack=10:release=250:makeup=1,acompressor=threshold=-22dB:ratio=3:attack=5:release=150:makeup=6dB";
+/// removes sub-80 Hz rumble, gates quiet room noise below `-46 dBFS`, lifts quiet speech
+/// above `-28 dBFS` with `+10 dB` makeup compression, and clamps peaks cleanly at `0.95`.
+pub const MIC_BOOST_FILTER_CHAIN: &str = "highpass=f=80,agate=threshold=-46dB:ratio=3:attack=8:release=260:makeup=1,acompressor=threshold=-28dB:ratio=3.5:attack=5:release=160:makeup=10dB";
 
 fn build_channel_gain_filters(spec: AudioInputSpec) -> String {
     let mut parts: Vec<String> = Vec::new();
@@ -1142,12 +1186,42 @@ fn build_ffmpeg_args_impl(
     args
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn spawn_session_target(
     ffmpeg_path: &Path,
     backend: CaptureBackend,
     output_idx: u32,
     monitor_resolution: Option<(u32, u32)>,
+    encoder_kind: EncoderKind,
+    settings: &AppSettings,
+    capture_fps: u32,
+    temp_buffer_dir: &Path,
+    clear_existing: bool,
+    manual_mp4_path: Option<&Path>,
+) -> Result<RunningSession, String> {
+    spawn_session_target_with_canvas(
+        ffmpeg_path,
+        backend,
+        output_idx,
+        monitor_resolution,
+        None,
+        encoder_kind,
+        settings,
+        capture_fps,
+        temp_buffer_dir,
+        clear_existing,
+        manual_mp4_path,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn_session_target_with_canvas(
+    ffmpeg_path: &Path,
+    backend: CaptureBackend,
+    output_idx: u32,
+    monitor_resolution: Option<(u32, u32)>,
+    canvas_override: Option<(u32, u32)>,
     encoder_kind: EncoderKind,
     settings: &AppSettings,
     capture_fps: u32,
@@ -1171,12 +1245,13 @@ fn spawn_session_target(
     let session_t0_100ns = Arc::new(AtomicI64::new(0));
     let video_stop = Arc::new(AtomicBool::new(false));
     let mut video_bridge: Option<crate::native_capture::NativeVideoBridge> = None;
-    let mut effective_res = monitor_resolution;
+    let mut effective_res = canvas_override.or(monitor_resolution);
 
     if matches!(backend, CaptureBackend::NativeWgc) {
         let bridge = crate::native_capture::start_native_capture_bridge(
             crate::native_capture::NativeCaptureConfig {
                 output_idx,
+                canvas_override,
                 fps: capture_fps.clamp(15, 120),
                 segment_duration_secs: SEGMENT_DURATION_SECS,
                 quality_profile: settings.quality_profile,
@@ -1622,10 +1697,12 @@ async fn start_recording_internal_locked(
 
     let (ffmpeg_path, encoder_kind, settings) = state.capture_launch_params()?;
 
-    // Resolve DXGI output_idx and its native (width, height) for bitrate scaling.
+    // Resolve DXGI output_idx and canvas/FPS ceiling.
+    // In AutoFocus mode, keep the canvas and FPS ceiling anchored to the highest-resolution /
+    // primary monitor so starting on a 60 Hz secondary display never downgrades Display 1.
     let mode = settings.monitor_mode.clone();
     let lang = settings.language.clone();
-    let (target_output_idx, monitor_resolution, capture_fps, monitor_notice) =
+    let (target_output_idx, monitor_resolution, canvas_override, capture_fps, monitor_notice) =
         tokio::task::spawn_blocking(move || {
             let monitors = monitor::list_monitors();
             let (idx, mut notice) = if let Some(explicit_idx) = explicit_output_idx {
@@ -1638,22 +1715,33 @@ async fn start_recording_internal_locked(
                 };
                 monitor::resolve_target_output_idx_localized(&mode, &monitors, fg_idx, &lang)
             };
-            let mon = monitors.iter().find(|m| m.output_idx == idx);
-            let dims = mon.map(|m| (m.width, m.height));
-            let refresh_hz = mon.map(|m| m.refresh_hz);
+            let is_auto = matches!(mode, monitor::MonitorMode::AutoFocus);
+            let target_mon = monitors.iter().find(|m| m.output_idx == idx);
+            let canvas_mon = if is_auto {
+                monitor::select_auto_focus_canvas_monitor(&monitors).or(target_mon)
+            } else {
+                target_mon
+            };
+            let dims = target_mon.map(|m| (m.width, m.height));
+            let canvas_ov = if is_auto {
+                canvas_mon.and_then(|m| crate::native_capture::physical_monitor_size(m.output_idx))
+            } else {
+                None
+            };
+            let refresh_hz = canvas_mon.map(|m| m.refresh_hz);
             let (eff_fps, capped_from) = effective_fps_for_monitor(settings.fps, refresh_hz);
             if let (Some(req_fps), Some(hz)) = (capped_from, refresh_hz) {
                 if notice.is_none() {
-                    let display_num = idx.saturating_add(1);
+                    let display_num = canvas_mon.map(|m| m.output_idx).unwrap_or(idx).saturating_add(1);
                     notice = Some(format!(
                         "{req_fps} FPS exceeds Display {display_num} refresh rate ({hz} Hz); capturing at {eff_fps} FPS."
                     ));
                 }
             }
-            (idx, dims, eff_fps, notice)
+            (idx, dims, canvas_ov, eff_fps, notice)
         })
         .await
-        .unwrap_or((0, None, crate::settings::sanitize_fps(settings.fps), None));
+        .unwrap_or((0, None, None, crate::settings::sanitize_fps(settings.fps), None));
 
     state.set_active_capture_fps(capture_fps);
     state.set_monitor_notice(monitor_notice);
@@ -1699,11 +1787,12 @@ async fn start_recording_internal_locked(
         let mut last_err = String::from("Failed to start capture.");
 
         for (backend, enc) in attempts {
-            match spawn_session_target(
+            match spawn_session_target_with_canvas(
                 &ffmpeg_path,
                 backend,
                 target_output_idx,
                 monitor_resolution,
+                canvas_override,
                 enc,
                 &settings,
                 capture_fps,
@@ -1905,6 +1994,27 @@ pub async fn restart_if_running(app: &AppHandle) -> Result<(), String> {
     start_recording_internal_locked(app, None, None, false, false, &op_guard).await
 }
 
+pub async fn switch_monitor_live_or_restart(
+    app: &AppHandle,
+    target_output_idx: u32,
+    notice: Option<String>,
+) -> Result<(), String> {
+    let recorder = app.state::<RecorderManager>();
+    let state = app.state::<AppState>();
+    if recorder.try_hot_swap_native_monitor(target_output_idx) {
+        state.set_active_output_idx(target_output_idx);
+        state.set_monitor_notice(notice);
+        if let Ok(snapshot) = state.snapshot(app) {
+            let _ = app.emit(APP_STATE_CHANGED_EVENT, snapshot);
+        }
+        return Ok(());
+    }
+    if recorder.is_running() {
+        return restart_for_monitor(app, target_output_idx, notice).await;
+    }
+    Ok(())
+}
+
 pub async fn restart_for_monitor(
     app: &AppHandle,
     target_output_idx: u32,
@@ -1943,23 +2053,34 @@ pub async fn start_manual_recording(app: &AppHandle) -> Result<(), String> {
 
     let mode = settings.monitor_mode.clone();
     let lang = settings.language.clone();
-    let (target_output_idx, monitor_resolution, capture_fps) =
+    let (target_output_idx, monitor_resolution, canvas_override, capture_fps) =
         tokio::task::spawn_blocking(move || {
             let monitors = monitor::list_monitors();
-            let fg_idx = if matches!(mode, monitor::MonitorMode::AutoFocus) {
+            let is_auto = matches!(mode, monitor::MonitorMode::AutoFocus);
+            let fg_idx = if is_auto {
                 monitor::foreground_monitor_output_idx(&monitors)
             } else {
                 None
             };
             let (idx, _) =
                 monitor::resolve_target_output_idx_localized(&mode, &monitors, fg_idx, &lang);
-            let mon = monitors.iter().find(|m| m.output_idx == idx);
-            let dims = mon.map(|m| (m.width, m.height));
-            let (eff_fps, _) = effective_fps_for_monitor(settings.fps, mon.map(|m| m.refresh_hz));
-            (idx, dims, eff_fps)
+            let target_mon = monitors.iter().find(|m| m.output_idx == idx);
+            let canvas_mon = if is_auto {
+                monitor::select_auto_focus_canvas_monitor(&monitors).or(target_mon)
+            } else {
+                target_mon
+            };
+            let dims = target_mon.map(|m| (m.width, m.height));
+            let canvas_ov = if is_auto {
+                canvas_mon.and_then(|m| crate::native_capture::physical_monitor_size(m.output_idx))
+            } else {
+                None
+            };
+            let (eff_fps, _) = effective_fps_for_monitor(settings.fps, canvas_mon.map(|m| m.refresh_hz));
+            (idx, dims, canvas_ov, eff_fps)
         })
         .await
-        .unwrap_or((0, None, crate::settings::sanitize_fps(settings.fps)));
+        .unwrap_or((0, None, None, crate::settings::sanitize_fps(settings.fps)));
 
     let part_clone = part_path.clone();
     let start_result = tokio::task::spawn_blocking(move || -> Result<RunningSession, String> {
@@ -1974,11 +2095,12 @@ pub async fn start_manual_recording(app: &AppHandle) -> Result<(), String> {
         }
         let mut last_err = String::from("Failed to start manual recording.");
         for (backend, enc) in attempts {
-            match spawn_session_target(
+            match spawn_session_target_with_canvas(
                 &ffmpeg_path,
                 backend,
                 target_output_idx,
                 monitor_resolution,
+                canvas_override,
                 enc,
                 &settings,
                 capture_fps,
@@ -2525,8 +2647,8 @@ mod tests {
             "[1:a]aresample=async=1:first_pts=0,volume=0.80,asplit=2[sys_m][sys_t]"
         );
         assert!(chains_gain[1].contains("highpass=f=80"));
-        assert!(chains_gain[1].contains("agate=threshold=-42dB:ratio=3:attack=10:release=250:makeup=1"));
-        assert!(chains_gain[1].contains("acompressor=threshold=-22dB:ratio=3:attack=5:release=150:makeup=6dB"));
+        assert!(chains_gain[1].contains("agate=threshold=-46dB:ratio=3:attack=8:release=260:makeup=1"));
+        assert!(chains_gain[1].contains("acompressor=threshold=-28dB:ratio=3.5:attack=5:release=160:makeup=10dB"));
         assert!(!chains_gain[1].contains("dynaudnorm="));
         assert!(chains_gain[1].contains("volume=4.00"));
         assert!(chains_gain[1].contains("alimiter=level=disabled:limit=0.95,asplit=2[mic_m][mic_t]"));
@@ -3118,6 +3240,7 @@ mod tests {
             let video_stop = Arc::new(AtomicBool::new(false));
             let cfg = crate::native_capture::NativeCaptureConfig {
                 output_idx,
+                canvas_override: None,
                 fps,
                 segment_duration_secs: SEGMENT_DURATION_SECS,
                 quality_profile: settings.quality_profile,
@@ -3702,6 +3825,7 @@ mod tests {
             let mut video_bridge = crate::native_capture::start_native_capture_bridge(
                 crate::native_capture::NativeCaptureConfig {
                     output_idx: d2.output_idx,
+                    canvas_override: None,
                     fps: eff_fps,
                     segment_duration_secs: SEGMENT_DURATION_SECS,
                     quality_profile: settings.quality_profile,
@@ -3950,18 +4074,209 @@ mod tests {
         };
 
         let (silence_rms, silence_peak) = measure_rms_and_peak(0.001); // -60 dBFS peak
+        let (quiet_rms, quiet_peak) = measure_rms_and_peak(0.0398); // -28 dBFS peak
         let (speech_rms, speech_peak) = measure_rms_and_peak(0.0631); // -24 dBFS peak
         eprintln!(
-            "MIC_BOOST_MEASURED: silence(-60dBFS) -> rms={silence_rms:.2}dB peak={silence_peak:.2}dB | speech(-24dBFS) -> rms={speech_rms:.2}dB peak={speech_peak:.2}dB"
+            "MIC_BOOST_MEASURED: silence(-60dBFS) -> rms={silence_rms:.2}dB peak={silence_peak:.2}dB | quiet(-28dBFS) -> rms={quiet_rms:.2}dB peak={quiet_peak:.2}dB | speech(-24dBFS) -> rms={speech_rms:.2}dB peak={speech_peak:.2}dB"
         );
         assert!(
             silence_rms < -45.0,
             "noise floor must stay suppressed below -45 dBFS, got {silence_rms:.2} dB"
         );
         assert!(
-            speech_rms > -24.0 && speech_peak < -0.4,
-            "speech must lift cleanly without clipping, got rms={speech_rms:.2} peak={speech_peak:.2}"
+            quiet_rms > -28.0 && quiet_peak < -0.4,
+            "quiet speech (-28dBFS) must lift cleanly without clipping, got rms={quiet_rms:.2} peak={quiet_peak:.2}"
         );
+        assert!(
+            speech_rms > -22.0 && speech_peak < -0.4,
+            "speech (-24dBFS) must lift cleanly without clipping, got rms={speech_rms:.2} peak={speech_peak:.2}"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "Live hardware zero-drop hot-swap verification (Buffer + Manual Auto Focus D1<->D2x4)"]
+    fn live_hotswap_auto_focus_buffer_and_manual_verify() {
+        let ffmpeg = crate::ffmpeg::verify_ffmpeg()
+            .binary_path()
+            .expect("bundled FFmpeg sidecar");
+        let monitors = monitor::list_monitors();
+        let d1 = monitors.iter().find(|m| m.output_idx == 0).expect("Display 1");
+        let d2 = monitors.iter().find(|m| m.output_idx == 1).expect("Display 2");
+        let canvas_size = crate::native_capture::physical_monitor_size(d1.output_idx).unwrap_or((2560, 1440));
+        let settings = AppSettings {
+            fps: 60,
+            multi_track_audio: true,
+            system_audio_enabled: true,
+            mic_enabled: true,
+            mic_boost_enabled: true,
+            quality_profile: crate::settings::QualityProfile::High,
+            ..Default::default()
+        };
+
+        for is_manual in [false, true] {
+            let label = if is_manual { "hotswap_manual_60" } else { "hotswap_buffer_60" };
+            let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+            let dir = std::env::temp_dir().join(format!("clipper_{label}_{nonce}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            let out_mp4 = dir.join("out.mp4");
+            let manual_part = dir.join("manual.part.mp4");
+
+            let session = spawn_session_target_with_canvas(
+                &ffmpeg,
+                CaptureBackend::NativeWgc,
+                d1.output_idx,
+                Some(canvas_size),
+                Some(canvas_size),
+                EncoderKind::Nvenc,
+                &settings,
+                60,
+                &dir,
+                true,
+                is_manual.then_some(manual_part.as_path()),
+            )
+            .expect("spawn hot-swap session");
+            let initial_pid = session.pid;
+            let wall_t0 = Instant::now();
+
+            // 4 rapid switches: D1 -> D2 -> D1 -> D2 -> D1 inside ~10.5 seconds
+            let sequence = [d2.output_idx, d1.output_idx, d2.output_idx, d1.output_idx];
+            thread::sleep(Duration::from_secs(2));
+            for target in sequence {
+                session
+                    .video_bridge
+                    .as_ref()
+                    .expect("native bridge")
+                    .switch_monitor(target)
+                    .expect("switch_monitor");
+                thread::sleep(Duration::from_millis(2100));
+            }
+            let switches = session
+                .video_bridge
+                .as_ref()
+                .map(|b| b.monitor_switches())
+                .unwrap_or(0);
+            if let Some(ref b) = session.video_bridge {
+                b.request_force_idr();
+            }
+            thread::sleep(Duration::from_millis(80));
+            assert_eq!(session.pid, initial_pid, "{label}: FFmpeg PID must never change");
+            assert!(
+                session.video_bridge.as_ref().and_then(|b| b.take_error()).is_none(),
+                "{label}: unexpected native capture error during hot-swap"
+            );
+            let wall_s = wall_t0.elapsed().as_secs_f64();
+            session.terminate_gracefully();
+
+            if is_manual {
+                std::fs::rename(&manual_part, &out_mp4).expect("rename manual mp4");
+            } else {
+                let mut segs = list_segments_sorted(&dir);
+                segs.retain(|(_, sz)| *sz > 0);
+                let paths: Vec<PathBuf> = segs.into_iter().map(|(p, _)| p).collect();
+                assert!(
+                    crate::clipper::are_mpegts_segments_continuous(&paths),
+                    "{label}: MPEG-TS segments must stay continuous across hot-swap"
+                );
+                let stream_ts = dir.join("stream.ts");
+                crate::clipper::concat_mpegts_to_temp_file(&paths, &stream_ts).expect("concat ts");
+                let co = Command::new(&ffmpeg)
+                    .args(["-hide_banner", "-loglevel", "warning", "-y", "-f", "mpegts", "-i"])
+                    .arg(&stream_ts)
+                    .args(["-map", "0:v:0", "-map", "0:a?", "-c", "copy", "-fflags", "+genpts", "-avoid_negative_ts", "make_zero", "-movflags", "+faststart"])
+                    .arg(&out_mp4)
+                    .output()
+                    .expect("mux mp4");
+                let warn_count = String::from_utf8_lossy(&co.stderr)
+                    .lines()
+                    .filter(|l| !l.trim().is_empty())
+                    .count();
+                assert!(co.status.success(), "{label}: mux failed: {}", String::from_utf8_lossy(&co.stderr));
+                assert_eq!(warn_count, 0, "{label}: expected 0 concat warnings, got {warn_count}");
+            }
+
+            let dec = Command::new(&ffmpeg)
+                .args(["-hide_banner", "-v", "error", "-err_detect", "explode", "-i"])
+                .arg(&out_mp4)
+                .args(["-fps_mode", "passthrough", "-enc_time_base", "demux", "-f", "null", "-"])
+                .output()
+                .expect("decode check");
+            let dec_err = String::from_utf8_lossy(&dec.stderr);
+            assert!(
+                dec.status.success() && dec_err.trim().is_empty(),
+                "{label}: decode errors: {dec_err}"
+            );
+
+            assert_eq!(switches, 4, "{label}: expected 4 in-session hot-swaps, got {switches}");
+            let parse_ts = |raw: &str| -> Option<f64> {
+                let mut parts = raw.trim().split(':');
+                let h: f64 = parts.next()?.parse().ok()?;
+                let m: f64 = parts.next()?.parse().ok()?;
+                let s: f64 = parts.next()?.parse().ok()?;
+                Some(h * 3600.0 + m * 60.0 + s)
+            };
+            let vo = Command::new(&ffmpeg)
+                .args(["-hide_banner", "-loglevel", "info", "-i"])
+                .arg(&out_mp4)
+                .args(["-map", "0:v:0", "-c:v", "copy", "-f", "null", "-"])
+                .output()
+                .expect("probe video dur");
+            let vid_s = String::from_utf8_lossy(&vo.stderr)
+                .lines()
+                .rev()
+                .find_map(|l| l.split("time=").nth(1))
+                .and_then(|s| s.split_whitespace().next())
+                .and_then(parse_ts)
+                .unwrap_or(0.0);
+            let mut aud_starts = Vec::new();
+            let mut aud_durs = Vec::new();
+            for t in 0..3 {
+                let ao = Command::new(&ffmpeg)
+                    .args(["-hide_banner", "-loglevel", "info", "-i"])
+                    .arg(&out_mp4)
+                    .args(["-map", &format!("0:a:{t}"), "-c:a", "copy", "-f", "null", "-"])
+                    .output()
+                    .expect("probe audio dur");
+                if ao.status.success() {
+                    let s_err = String::from_utf8_lossy(&ao.stderr);
+                    if let Some(d) = s_err
+                        .lines()
+                        .rev()
+                        .find_map(|l| l.split("time=").nth(1))
+                        .and_then(|s| s.split_whitespace().next())
+                        .and_then(parse_ts)
+                    {
+                        aud_durs.push(d);
+                    }
+                    let st = s_err
+                        .lines()
+                        .find(|l| l.contains("Audio:") && l.contains("Stream #0:"))
+                        .and_then(|l| l.split("start ").nth(1))
+                        .and_then(|s| s.split(',').next())
+                        .unwrap_or("?");
+                    aud_starts.push(st.to_string());
+                }
+            }
+            let drift_ms = aud_durs
+                .iter()
+                .map(|&ad| ((vid_s - ad).abs() * 1000.0).round() as u64)
+                .max()
+                .unwrap_or(0);
+            let ratio = vid_s / wall_s.max(0.001);
+            eprintln!(
+                "HOTSWAP | {label} | wall={wall_s:.2}s vid={vid_s:.2}s ratio={ratio:.3} | aud={aud_durs:.2?} starts={aud_starts:?} drift={drift_ms}ms | switches={switches} restarts=0 decode_err=0 warn=0"
+            );
+            assert_eq!(aud_durs.len(), 3, "{label}: expected 3 audio tracks");
+            assert!(
+                (0.985..=1.015).contains(&ratio),
+                "{label}: speed ratio out of bounds: {ratio:.3}"
+            );
+            assert!(
+                drift_ms <= 65,
+                "{label}: av_drift_ms too high: {drift_ms}ms"
+            );
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     #[cfg(windows)]

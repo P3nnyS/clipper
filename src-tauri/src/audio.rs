@@ -837,15 +837,18 @@ mod imp {
                         next_reopen_at = Instant::now() + REOPEN_RETRY_INTERVAL;
                     }
 
-                    // Fill real-time silence against the shared QPC clock when endpoint stops or disconnects.
-                    if !read_any && last_packet_at.elapsed() >= BATCH_DURATION {
-                        let buffered_frames = (send_buf.len() / frame_bytes) as u64;
-                        let elapsed_100ns =
-                            (crate::power::qpc_now_100ns() - t0_100ns).max(0) as u128;
-                        let expected_frames =
-                            ((elapsed_100ns * u128::from(format.sample_rate)) / 10_000_000) as u64;
-                        let deficit = expected_frames
-                            .saturating_sub(total_frames_sent + buffered_frames);
+                    // Fill real-time silence against the shared QPC clock when endpoint stops,
+                    // disconnects, or falls >= 50 ms behind QPC (e.g. WASAPI discontinuity / USB drop).
+                    let buffered_frames = (send_buf.len() / frame_bytes) as u64;
+                    let elapsed_100ns =
+                        (crate::power::qpc_now_100ns() - t0_100ns).max(0) as u128;
+                    let expected_frames =
+                        ((elapsed_100ns * u128::from(format.sample_rate)) / 10_000_000) as u64;
+                    let deficit = expected_frames
+                        .saturating_sub(total_frames_sent + buffered_frames);
+                    let stall_pad = !read_any && last_packet_at.elapsed() >= BATCH_DURATION;
+                    let drift_pad = deficit >= (u64::from(format.sample_rate) / 20);
+                    if stall_pad || drift_pad {
                         let pad_frames = (deficit as usize).min(max_pad_frames);
                         if pad_frames > 0 {
                             let pad_bytes = pad_frames * frame_bytes;
@@ -867,6 +870,11 @@ mod imp {
                     }
 
                     thread::sleep(POLL_SLEEP);
+                }
+
+                if !send_buf.is_empty() {
+                    let _ = write_pcm_resilient(&mut stream, &send_buf);
+                    send_buf.clear();
                 }
 
                 if let Some((client, _, _)) = active.take() {

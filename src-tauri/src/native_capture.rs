@@ -20,10 +20,28 @@ const IN_FLIGHT_PREV_CAP: usize = 4; // + 1 last_submitted = 5 in-flight MFT slo
 #[derive(Debug, Clone)]
 pub struct NativeCaptureConfig {
     pub output_idx: u32,
+    pub canvas_override: Option<(u32, u32)>,
     pub fps: u32,
     pub segment_duration_secs: u32,
     pub quality_profile: QualityProfile,
     pub draw_mouse: bool,
+}
+
+/// Computes an aspect-preserving `(left, top, right, bottom)` destination rectangle inside
+/// `(dst_w, dst_h)` so hot-swapping between differently sized monitors never stretches video.
+pub fn compute_aspect_fit_rect(src_w: u32, src_h: u32, dst_w: u32, dst_h: u32) -> (i32, i32, i32, i32) {
+    if src_w == 0 || src_h == 0 || dst_w == 0 || dst_h == 0 {
+        return (0, 0, dst_w as i32, dst_h as i32);
+    }
+    if src_w == dst_w && src_h == dst_h {
+        return (0, 0, dst_w as i32, dst_h as i32);
+    }
+    let scale = (dst_w as f64 / src_w as f64).min(dst_h as f64 / src_h as f64);
+    let fit_w = ((src_w as f64 * scale).round() as i32).clamp(2, dst_w as i32) & !1;
+    let fit_h = ((src_h as f64 * scale).round() as i32).clamp(2, dst_h as i32) & !1;
+    let left = ((dst_w as i32 - fit_w) / 2).max(0);
+    let top = ((dst_h as i32 - fit_h) / 2).max(0);
+    (left, top, left + fit_w, top + fit_h)
 }
 
 pub struct NativeVideoBridge {
@@ -35,6 +53,10 @@ pub struct NativeVideoBridge {
     handle: Option<JoinHandle<()>>,
     stop_flag: Arc<AtomicBool>,
     force_idr_flag: Arc<AtomicBool>,
+    pending_switch: Arc<Mutex<Option<u32>>>,
+    active_output_idx: Arc<std::sync::atomic::AtomicU32>,
+    #[allow(dead_code)]
+    monitor_switches: Arc<std::sync::atomic::AtomicU32>,
     wake_signal: Arc<(Mutex<()>, Condvar)>,
     error_slot: Arc<Mutex<Option<String>>>,
 }
@@ -43,6 +65,31 @@ impl NativeVideoBridge {
     pub fn request_force_idr(&self) {
         self.force_idr_flag.store(true, Ordering::SeqCst);
         self.wake_signal.1.notify_all();
+    }
+
+    /// Requests an in-session zero-drop WGC monitor hot-swap without restarting FFmpeg,
+    /// WASAPI audio bridges, MFT encoder, or the shared QPC clock.
+    pub fn switch_monitor(&self, new_output_idx: u32) -> Result<(), String> {
+        if !self.is_alive() {
+            return Err("Native capture thread is not running.".to_string());
+        }
+        if let Ok(mut slot) = self.pending_switch.lock() {
+            *slot = Some(new_output_idx);
+        } else {
+            return Err("Failed to lock monitor switch slot.".to_string());
+        }
+        self.wake_signal.1.notify_all();
+        Ok(())
+    }
+
+    #[allow(dead_code)]
+    pub fn active_output_idx(&self) -> u32 {
+        self.active_output_idx.load(Ordering::SeqCst)
+    }
+
+    #[cfg(test)]
+    pub fn monitor_switches(&self) -> u32 {
+        self.monitor_switches.load(Ordering::SeqCst)
     }
     pub fn url(&self) -> &str {
         &self.url
@@ -539,11 +586,11 @@ mod imp {
         ID3D11VideoProcessorOutputView, D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE,
         D3D11_BIND_VIDEO_ENCODER, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
         D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC,
-        D3D11_USAGE_DEFAULT, D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE,
-        D3D11_VIDEO_PROCESSOR_CONTENT_DESC, D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC,
-        D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC, D3D11_VIDEO_PROCESSOR_STREAM,
-        D3D11_VIDEO_USAGE_OPTIMAL_QUALITY, D3D11_VPIV_DIMENSION_TEXTURE2D,
-        D3D11_VPOV_DIMENSION_TEXTURE2D,
+        D3D11_USAGE_DEFAULT, D3D11_VIDEO_COLOR, D3D11_VIDEO_COLOR_0, D3D11_VIDEO_COLOR_RGBA,
+        D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE, D3D11_VIDEO_PROCESSOR_CONTENT_DESC,
+        D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC, D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC,
+        D3D11_VIDEO_PROCESSOR_STREAM, D3D11_VIDEO_USAGE_OPTIMAL_QUALITY,
+        D3D11_VPIV_DIMENSION_TEXTURE2D, D3D11_VPOV_DIMENSION_TEXTURE2D,
     };
     use windows::Win32::Graphics::Dxgi::Common::{
         DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709, DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709,
@@ -668,16 +715,27 @@ mod imp {
         ((hi as u64) << 32) | (lo as u64)
     }
 
+    pub fn physical_monitor_size(output_idx: u32) -> Option<(u32, u32)> {
+        find_adapter_and_monitor(output_idx)
+            .ok()
+            .map(|(_, _, w, h, _, _)| (w, h))
+    }
+
     fn find_adapter_and_monitor(
         output_idx: u32,
-    ) -> Result<(IDXGIAdapter1, HMONITOR, u32, u32, u32), String> {
+    ) -> Result<(IDXGIAdapter1, HMONITOR, u32, u32, u32, i64), String> {
         unsafe {
             let factory: IDXGIFactory1 = CreateDXGIFactory1()
                 .map_err(|e| format!("CreateDXGIFactory1 failed: {e}"))?;
             let mut global_idx: u32 = 0;
             let mut adapter_idx: u32 = 0;
             while let Ok(adapter) = factory.EnumAdapters1(adapter_idx) {
-                let vendor_id = adapter.GetDesc1().map(|d| d.VendorId).unwrap_or(0);
+                let desc1 = adapter.GetDesc1().ok();
+                let vendor_id = desc1.as_ref().map(|d| d.VendorId).unwrap_or(0);
+                let luid_key = desc1
+                    .as_ref()
+                    .map(|d| ((d.AdapterLuid.HighPart as i64) << 32) | (d.AdapterLuid.LowPart as i64 & 0xFFFF_FFFF))
+                    .unwrap_or(0);
                 let mut local_idx: u32 = 0;
                 while let Ok(output) = adapter.EnumOutputs(local_idx) {
                     if global_idx == output_idx {
@@ -709,7 +767,7 @@ mod imp {
                                 & !1;
                             (rw, rh)
                         };
-                        return Ok((adapter, desc.Monitor, w, h, vendor_id));
+                        return Ok((adapter, desc.Monitor, w, h, vendor_id, luid_key));
                     }
                     global_idx += 1;
                     local_idx += 1;
@@ -838,11 +896,14 @@ mod imp {
     }
 
     impl VideoColorConverter {
+        #[allow(clippy::too_many_arguments)]
         fn new(
             device: &ID3D11Device,
             context: &ID3D11DeviceContext,
-            width: u32,
-            height: u32,
+            src_w: u32,
+            src_h: u32,
+            dst_w: u32,
+            dst_h: u32,
             fps: u32,
             src_bgra: &ID3D11Texture2D,
             dst_nv12_ring: &[ID3D11Texture2D],
@@ -861,14 +922,14 @@ mod imp {
                         Numerator: fps,
                         Denominator: 1,
                     },
-                    InputWidth: width,
-                    InputHeight: height,
+                    InputWidth: src_w,
+                    InputHeight: src_h,
                     OutputFrameRate: DXGI_RATIONAL {
                         Numerator: fps,
                         Denominator: 1,
                     },
-                    OutputWidth: width,
-                    OutputHeight: height,
+                    OutputWidth: dst_w,
+                    OutputHeight: dst_h,
                     Usage: D3D11_VIDEO_USAGE_OPTIMAL_QUALITY,
                 };
                 let enumerator: ID3D11VideoProcessorEnumerator = video_device
@@ -878,15 +939,39 @@ mod imp {
                     .CreateVideoProcessor(&enumerator, 0)
                     .map_err(|e| format!("CreateVideoProcessor failed: {e}"))?;
 
-                let rect = RECT {
+                let src_rect = RECT {
                     left: 0,
                     top: 0,
-                    right: width as i32,
-                    bottom: height as i32,
+                    right: src_w as i32,
+                    bottom: src_h as i32,
                 };
-                video_context.VideoProcessorSetStreamSourceRect(&processor, 0, true, Some(&rect));
-                video_context.VideoProcessorSetStreamDestRect(&processor, 0, true, Some(&rect));
-                video_context.VideoProcessorSetOutputTargetRect(&processor, true, Some(&rect));
+                let (fl, ft, fr, fb) = compute_aspect_fit_rect(src_w, src_h, dst_w, dst_h);
+                let dst_rect = RECT {
+                    left: fl,
+                    top: ft,
+                    right: fr,
+                    bottom: fb,
+                };
+                let target_rect = RECT {
+                    left: 0,
+                    top: 0,
+                    right: dst_w as i32,
+                    bottom: dst_h as i32,
+                };
+                video_context.VideoProcessorSetStreamSourceRect(&processor, 0, true, Some(&src_rect));
+                video_context.VideoProcessorSetStreamDestRect(&processor, 0, true, Some(&dst_rect));
+                video_context.VideoProcessorSetOutputTargetRect(&processor, true, Some(&target_rect));
+                let bg = D3D11_VIDEO_COLOR {
+                    Anonymous: D3D11_VIDEO_COLOR_0 {
+                        RGBA: D3D11_VIDEO_COLOR_RGBA {
+                            R: 0.0,
+                            G: 0.0,
+                            B: 0.0,
+                            A: 1.0,
+                        },
+                    },
+                };
+                video_context.VideoProcessorSetOutputBackgroundColor(&processor, false, &bg);
 
                 // Full RGB sRGB/709 -> TV-range BT.709 YCbCr conversion directly on GPU.
                 let bt709_configured = if let Ok(vc1) = video_context.cast::<ID3D11VideoContext1>() {
@@ -1372,7 +1457,11 @@ mod imp {
         test_stall: Option<(u64, u64)>,
     ) -> Result<NativeVideoBridge, String> {
         ensure_mf_startup()?;
-        let (_, _, width, height, _) = find_adapter_and_monitor(config.output_idx)?;
+        let (_, _, init_src_w, init_src_h, _, _) = find_adapter_and_monitor(config.output_idx)?;
+        let (canvas_w, canvas_h) = match config.canvas_override {
+            Some((cw, ch)) if cw >= 2 && ch >= 2 => (cw & !1, ch & !1),
+            _ => (init_src_w, init_src_h),
+        };
         let listener = TcpListener::bind("127.0.0.1:0")
             .map_err(|e| format!("Failed to bind native video TCP socket: {e}"))?;
         let port = listener
@@ -1387,6 +1476,12 @@ mod imp {
         let thread_stop = Arc::clone(&stop_flag);
         let force_idr_flag = Arc::new(AtomicBool::new(false));
         let force_idr_for_thread = Arc::clone(&force_idr_flag);
+        let pending_switch = Arc::new(Mutex::new(None::<u32>));
+        let pending_switch_for_thread = Arc::clone(&pending_switch);
+        let active_output_idx = Arc::new(std::sync::atomic::AtomicU32::new(config.output_idx));
+        let active_output_for_thread = Arc::clone(&active_output_idx);
+        let monitor_switches = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let switches_for_thread = Arc::clone(&monitor_switches);
         let wake_signal = Arc::new((Mutex::new(()), Condvar::new()));
         let wake_for_thread = Arc::clone(&wake_signal);
         let error_slot = Arc::new(Mutex::new(None));
@@ -1400,23 +1495,32 @@ mod imp {
                 let _timer = HighResTimerGuard::acquire();
                 boost_realtime_capture_thread();
 
-                let setup = (|| -> Result<_, String> {
-                    let (adapter, hmon, w, h, vendor_id) =
-                        find_adapter_and_monitor(config.output_idx)?;
-                    let (device, context) = create_d3d11_device_for_adapter(&adapter)?;
-                    let dxgi_device: IDXGIDevice = device.cast().map_err(|e| e.to_string())?;
-                    let winrt_insp = unsafe { CreateDirect3D11DeviceFromDXGIDevice(&dxgi_device) }
-                        .map_err(|e| format!("CreateDirect3D11DeviceFromDXGIDevice failed: {e}"))?;
-                    let winrt_device: IDirect3DDevice =
-                        winrt_insp.cast().map_err(|e| e.to_string())?;
+                struct ActiveGpuSource {
+                    context: ID3D11DeviceContext,
+                    src_bgra: ID3D11Texture2D,
+                    converter: VideoColorConverter,
+                    src_w: u32,
+                    src_h: u32,
+                    generation: u64,
+                }
 
+                let attach_monitor_source = |device: &ID3D11Device,
+                                             winrt_device: &IDirect3DDevice,
+                                             hmon: HMONITOR,
+                                             src_w: u32,
+                                             src_h: u32,
+                                             mailbox: &Arc<(Mutex<MailboxState>, Condvar)>,
+                                             gpu_state: &Arc<Mutex<ActiveGpuSource>>,
+                                             gen_atomic: &Arc<std::sync::atomic::AtomicU64>,
+                                             new_gen: u64|
+                 -> Result<(Direct3D11CaptureFramePool, GraphicsCaptureSession, i64), String> {
                     let item = create_capture_item_for_monitor(hmon)?;
                     let size = SizeInt32 {
-                        Width: w as i32,
-                        Height: h as i32,
+                        Width: src_w as i32,
+                        Height: src_h as i32,
                     };
                     let frame_pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
-                        &winrt_device,
+                        winrt_device,
                         DirectXPixelFormat::B8G8R8A8UIntNormalized,
                         3,
                         size,
@@ -1429,50 +1533,9 @@ mod imp {
                     let _ = session.SetIsCursorCaptureEnabled(config.draw_mouse);
                     let _ = session.SetIsBorderRequired(false);
 
-                    let shared_bgra = create_bgra_texture(&device, w, h)?;
-                    let mut nv12_ring = Vec::with_capacity(NV12_MAILBOX_SLOTS);
-                    for _ in 0..NV12_MAILBOX_SLOTS {
-                        nv12_ring.push(create_nv12_texture(&device, w, h)?);
-                    }
-                    let converter = Arc::new(VideoColorConverter::new(
-                        &device,
-                        &context,
-                        w,
-                        h,
-                        fps,
-                        &shared_bgra,
-                        &nv12_ring,
-                    )?);
-                    let enc = HardwareH264Encoder::new(
-                        &device,
-                        vendor_id,
-                        w,
-                        h,
-                        fps,
-                        config.segment_duration_secs,
-                        config.quality_profile,
-                    )?;
-                    crate::logger::info(&format!(
-                        "Native WGC initialized: enc='{}' {}x{}@{}fps rc={} bt709_vp={}",
-                        enc.friendly_name,
-                        w,
-                        h,
-                        fps,
-                        enc.rate_control_label,
-                        converter.bt709_configured,
-                    ));
-
-                    let mailbox = Arc::new((
-                        Mutex::new(MailboxState::new(NV12_MAILBOX_SLOTS)),
-                        Condvar::new(),
-                    ));
-                    let gpu_ctx_lock = Arc::new(Mutex::new((context.clone(), shared_bgra.clone())));
-
-                    let mb_cb = Arc::clone(&mailbox);
-                    let gpu_cb = Arc::clone(&gpu_ctx_lock);
-                    let conv_cb = Arc::clone(&converter);
-                    let err_cb = Arc::clone(&err_clone);
-                    let stop_cb = Arc::clone(&thread_stop);
+                    let mb_cb = Arc::clone(mailbox);
+                    let gpu_cb = Arc::clone(gpu_state);
+                    let gen_cb = Arc::clone(gen_atomic);
                     let wake_cb = Arc::clone(&wake_for_thread);
 
                     let token = frame_pool
@@ -1480,6 +1543,9 @@ mod imp {
                             Direct3D11CaptureFramePool,
                             windows::core::IInspectable,
                         >::new(move |pool_opt, _| {
+                            if gen_cb.load(Ordering::Acquire) != new_gen {
+                                return Ok(());
+                            }
                             let Some(pool) = pool_opt.as_ref() else {
                                 return Ok(());
                             };
@@ -1502,28 +1568,6 @@ mod imp {
                                 .map(|t| t.Duration)
                                 .unwrap_or_else(|_| qpc_now_100ns());
 
-                            let content_mismatch = frame
-                                .ContentSize()
-                                .ok()
-                                .map(|cs| cs.Width.max(0) as u32 != w || cs.Height.max(0) as u32 != h)
-                                .unwrap_or(false);
-                            if content_mismatch {
-                                if !stop_cb.swap(true, Ordering::SeqCst) {
-                                    if let Ok(cs) = frame.ContentSize() {
-                                        if let Ok(mut slot) = err_cb.lock() {
-                                            *slot = Some(format!(
-                                                "format changed: content size changed from {w}x{h} to {}x{}",
-                                                cs.Width, cs.Height
-                                            ));
-                                        }
-                                    }
-                                }
-                                let _ = frame.Close();
-                                mb_cb.1.notify_all();
-                                wake_cb.1.notify_all();
-                                return Ok(());
-                            }
-
                             if let Ok(surface) = frame.Surface() {
                                 if let Ok(access) = surface.cast::<IDirect3DDxgiInterfaceAccess>() {
                                     if let Ok(tex) =
@@ -1531,52 +1575,52 @@ mod imp {
                                     {
                                         let mut td = D3D11_TEXTURE2D_DESC::default();
                                         unsafe { tex.GetDesc(&mut td) };
-                                        if td.Width != w || td.Height != h {
-                                            if !stop_cb.swap(true, Ordering::SeqCst) {
-                                                if let Ok(mut slot) = err_cb.lock() {
-                                                    *slot = Some(format!(
-                                                        "format changed: capture resolution changed from {w}x{h} to {}x{}",
-                                                        td.Width, td.Height
-                                                    ));
-                                                }
-                                            }
-                                            let _ = frame.Close();
-                                            mb_cb.1.notify_all();
-                                            wake_cb.1.notify_all();
-                                            return Ok(());
-                                        }
 
-                                        let dst_slot_opt = {
-                                            if let Ok(mut mb) = mb_cb.0.lock() {
-                                                mb.wgc_dropped_stale += drained_stale;
-                                                if let Some(s) = mb.free_slots.pop_front() {
-                                                    Some(s)
-                                                } else if let Some((stale_s, _)) = mb.latest.take()
-                                                {
-                                                    mb.wgc_dropped_stale += 1;
-                                                    Some(stale_s)
+                                        let converted = if let Ok(guard) = gpu_cb.lock() {
+                                            if guard.generation != new_gen
+                                                || td.Width != guard.src_w
+                                                || td.Height != guard.src_h
+                                            {
+                                                None
+                                            } else {
+                                                let dst_slot_opt = {
+                                                    if let Ok(mut mb) = mb_cb.0.lock() {
+                                                        mb.wgc_dropped_stale += drained_stale;
+                                                        if let Some(s) = mb.free_slots.pop_front() {
+                                                            Some(s)
+                                                        } else if let Some((stale_s, _)) =
+                                                            mb.latest.take()
+                                                        {
+                                                            mb.wgc_dropped_stale += 1;
+                                                            Some(stale_s)
+                                                        } else {
+                                                            None
+                                                        }
+                                                    } else {
+                                                        None
+                                                    }
+                                                };
+
+                                                if let Some(dst_slot) = dst_slot_opt {
+                                                    unsafe {
+                                                        guard.context.CopyResource(&guard.src_bgra, &tex);
+                                                    }
+                                                    let ok = guard.converter.convert_to_slot(dst_slot).is_ok();
+                                                    Some((dst_slot, ok))
                                                 } else {
                                                     None
                                                 }
-                                            } else {
-                                                None
                                             }
+                                        } else {
+                                            None
                                         };
 
-                                        if let Some(dst_slot) = dst_slot_opt {
-                                            let converted = if let Ok(guard) = gpu_cb.lock() {
-                                                unsafe {
-                                                    guard.0.CopyResource(&guard.1, &tex);
-                                                }
-                                                conv_cb.convert_to_slot(dst_slot).is_ok()
-                                            } else {
-                                                false
-                                            };
-
+                                        if let Some((dst_slot, ok)) = converted {
                                             if let Ok(mut mb) = mb_cb.0.lock() {
-                                                if converted {
-                                                    if let Some((prev_s, _)) =
-                                                        mb.latest.replace((dst_slot, frame_ts_100ns))
+                                                if ok {
+                                                    if let Some((prev_s, _)) = mb
+                                                        .latest
+                                                        .replace((dst_slot, frame_ts_100ns))
                                                     {
                                                         mb.free_slots.push_back(prev_s);
                                                         mb.wgc_dropped_stale += 1;
@@ -1592,6 +1636,7 @@ mod imp {
                                 }
                             }
                             let _ = frame.Close();
+                            wake_cb.1.notify_one();
                             Ok(())
                         }))
                         .map_err(|e| format!("FrameArrived registration failed: {e}"))?;
@@ -1599,44 +1644,143 @@ mod imp {
                     session
                         .StartCapture()
                         .map_err(|e| format!("StartCapture failed: {e}"))?;
+                    let _ = device;
+                    Ok((frame_pool, session, token))
+                };
+
+                let setup = (|| -> Result<_, String> {
+                    let (adapter, hmon, src_w, src_h, vendor_id, adapter_luid) =
+                        find_adapter_and_monitor(config.output_idx)?;
+                    let (device, context) = create_d3d11_device_for_adapter(&adapter)?;
+                    let dxgi_device: IDXGIDevice = device.cast().map_err(|e| e.to_string())?;
+                    let winrt_insp = unsafe { CreateDirect3D11DeviceFromDXGIDevice(&dxgi_device) }
+                        .map_err(|e| format!("CreateDirect3D11DeviceFromDXGIDevice failed: {e}"))?;
+                    let winrt_device: IDirect3DDevice =
+                        winrt_insp.cast().map_err(|e| e.to_string())?;
+
+                    let shared_bgra = create_bgra_texture(&device, src_w, src_h)?;
+                    let mut nv12_ring = Vec::with_capacity(NV12_MAILBOX_SLOTS);
+                    for _ in 0..NV12_MAILBOX_SLOTS {
+                        nv12_ring.push(create_nv12_texture(&device, canvas_w, canvas_h)?);
+                    }
+                    let converter = VideoColorConverter::new(
+                        &device,
+                        &context,
+                        src_w,
+                        src_h,
+                        canvas_w,
+                        canvas_h,
+                        fps,
+                        &shared_bgra,
+                        &nv12_ring,
+                    )?;
+                    let bt709_vp = converter.bt709_configured;
+                    let enc = HardwareH264Encoder::new(
+                        &device,
+                        vendor_id,
+                        canvas_w,
+                        canvas_h,
+                        fps,
+                        config.segment_duration_secs,
+                        config.quality_profile,
+                    )?;
+                    crate::logger::info(&format!(
+                        "Native WGC initialized: enc='{}' src={}x{} canvas={}x{}@{}fps rc={} bt709_vp={}",
+                        enc.friendly_name,
+                        src_w,
+                        src_h,
+                        canvas_w,
+                        canvas_h,
+                        fps,
+                        enc.rate_control_label,
+                        bt709_vp,
+                    ));
+
+                    let mailbox = Arc::new((
+                        Mutex::new(MailboxState::new(NV12_MAILBOX_SLOTS)),
+                        Condvar::new(),
+                    ));
+                    let gpu_state = Arc::new(Mutex::new(ActiveGpuSource {
+                        context: context.clone(),
+                        src_bgra: shared_bgra,
+                        converter,
+                        src_w,
+                        src_h,
+                        generation: 1,
+                    }));
+                    let gen_atomic = Arc::new(std::sync::atomic::AtomicU64::new(1));
+
+                    let (frame_pool, session, token) = attach_monitor_source(
+                        &device,
+                        &winrt_device,
+                        hmon,
+                        src_w,
+                        src_h,
+                        &mailbox,
+                        &gpu_state,
+                        &gen_atomic,
+                        1,
+                    )?;
 
                     Ok((
+                        device,
+                        winrt_device,
+                        adapter_luid,
                         frame_pool,
                         session,
                         token,
                         nv12_ring,
                         enc,
                         mailbox,
-                        gpu_ctx_lock,
+                        gpu_state,
+                        gen_atomic,
                     ))
                 })();
 
-                let (frame_pool, session, token, nv12_ring, enc, mailbox, gpu_ctx_lock) =
-                    match setup {
-                        Ok(v) => {
-                            let _ = ready_tx.send(Ok(v.4.friendly_name.clone()));
-                            v
+                let (
+                    device,
+                    winrt_device,
+                    adapter_luid,
+                    mut frame_pool,
+                    mut session,
+                    mut token,
+                    nv12_ring,
+                    enc,
+                    mailbox,
+                    gpu_state,
+                    gen_atomic,
+                ) = match setup {
+                    Ok(v) => {
+                        let _ = ready_tx.send(Ok(v.7.friendly_name.clone()));
+                        v
+                    }
+                    Err(e) => {
+                        let _ = ready_tx.send(Err(e.clone()));
+                        if let Ok(mut slot) = err_clone.lock() {
+                            *slot = Some(e);
                         }
-                        Err(e) => {
-                            let _ = ready_tx.send(Err(e.clone()));
-                            if let Ok(mut slot) = err_clone.lock() {
-                                *slot = Some(e);
-                            }
-                            return;
-                        }
-                    };
-
-                let cleanup_capture = || {
-                    let _ = frame_pool.RemoveFrameArrived(token);
-                    let _ = session.Close();
-                    let _ = frame_pool.Close();
+                        return;
+                    }
                 };
+
+                let close_wgc_source =
+                    |pool: &Direct3D11CaptureFramePool,
+                     sess: &GraphicsCaptureSession,
+                     tok: i64| {
+                        // Invalidate generation and hold gpu_state lock so any in-flight FrameArrived
+                        // callback finishes cleanly before tearing down WinRT objects.
+                        gen_atomic.fetch_add(1, Ordering::SeqCst);
+                        let _drain_guard = gpu_state.lock().ok();
+                        let _ = pool.RemoveFrameArrived(tok);
+                        let _ = sess.Close();
+                        let _ = pool.Close();
+                    };
 
                 // Wait for FFmpeg muxer TCP connection (up to 10s).
                 let accept_deadline = Instant::now() + Duration::from_secs(10);
                 let mut stream = loop {
                     if thread_stop.load(Ordering::Relaxed) || Instant::now() >= accept_deadline {
-                        cleanup_capture();
+                        close_wgc_source(&frame_pool, &session, token);
                         return;
                     }
                     match listener.accept() {
@@ -1648,7 +1792,7 @@ mod imp {
                             if let Ok(mut slot) = err_clone.lock() {
                                 *slot = Some(format!("Video TCP accept failed: {e}"));
                             }
-                            cleanup_capture();
+                            close_wgc_source(&frame_pool, &session, token);
                             return;
                         }
                     }
@@ -1761,6 +1905,102 @@ mod imp {
                 };
 
                 while !thread_stop.load(Ordering::Relaxed) {
+                    // 0. Perform zero-drop in-session monitor hot-swap if requested.
+                    let switch_req = pending_switch_for_thread
+                        .lock()
+                        .ok()
+                        .and_then(|mut s| s.take());
+                    if let Some(new_idx) = switch_req {
+                        if new_idx != active_output_for_thread.load(Ordering::SeqCst) {
+                            match find_adapter_and_monitor(new_idx) {
+                                Ok((_, new_hmon, new_w, new_h, _, new_luid))
+                                    if new_luid == adapter_luid =>
+                                {
+                                    // Tear down old WGC pool safely BEFORE rebinding GPU source.
+                                    let next_gen = gen_atomic.load(Ordering::SeqCst).wrapping_add(1);
+                                    close_wgc_source(&frame_pool, &session, token);
+                                    let rebind_res = (|| -> Result<_, String> {
+                                        let new_bgra = create_bgra_texture(&device, new_w, new_h)?;
+                                        let new_conv = {
+                                            let ctx = gpu_state
+                                                .lock()
+                                                .map_err(|_| "gpu_state lock poisoned".to_string())?
+                                                .context
+                                                .clone();
+                                            VideoColorConverter::new(
+                                                &device,
+                                                &ctx,
+                                                new_w,
+                                                new_h,
+                                                canvas_w,
+                                                canvas_h,
+                                                fps,
+                                                &new_bgra,
+                                                &nv12_ring,
+                                            )?
+                                        };
+                                        if let Ok(mut gs) = gpu_state.lock() {
+                                            gs.src_bgra = new_bgra;
+                                            gs.converter = new_conv;
+                                            gs.src_w = new_w;
+                                            gs.src_h = new_h;
+                                            gs.generation = next_gen;
+                                        }
+                                        gen_atomic.store(next_gen, Ordering::Release);
+                                        attach_monitor_source(
+                                            &device,
+                                            &winrt_device,
+                                            new_hmon,
+                                            new_w,
+                                            new_h,
+                                            &mailbox,
+                                            &gpu_state,
+                                            &gen_atomic,
+                                            next_gen,
+                                        )
+                                    })();
+                                    match rebind_res {
+                                        Ok((np, ns, nt)) => {
+                                            frame_pool = np;
+                                            session = ns;
+                                            token = nt;
+                                            active_output_for_thread.store(new_idx, Ordering::SeqCst);
+                                            switches_for_thread.fetch_add(1, Ordering::SeqCst);
+                                            pending_force_idr = true;
+                                            crate::logger::info(&format!(
+                                                "Native WGC hot-swapped to Display {} ({new_w}x{new_h} -> canvas {canvas_w}x{canvas_h}) with 0 restarts.",
+                                                new_idx.saturating_add(1)
+                                            ));
+                                        }
+                                        Err(e) => {
+                                            if let Ok(mut slot) = err_clone.lock() {
+                                                *slot = Some(format!("Hot-swap to Display {} failed: {e}", new_idx.saturating_add(1)));
+                                            }
+                                            thread_stop.store(true, Ordering::SeqCst);
+                                            break;
+                                        }
+                                    }
+                                }
+                                Ok(_) => {
+                                    if let Ok(mut slot) = err_clone.lock() {
+                                        *slot = Some(format!(
+                                            "Hot-swap monitor Display {} resides on a different GPU adapter.",
+                                            new_idx.saturating_add(1)
+                                        ));
+                                    }
+                                    thread_stop.store(true, Ordering::SeqCst);
+                                    break;
+                                }
+                                Err(e) => {
+                                    crate::logger::warn(&format!(
+                                        "Ignoring monitor hot-swap to Display {}: {e}",
+                                        new_idx.saturating_add(1)
+                                    ));
+                                }
+                            }
+                        }
+                    }
+
                     // 1. Drain ALL pending MFT events non-blockingly so input and output never block each other.
                     if let Some(ref ev_gen) = enc.event_gen {
                         loop {
@@ -1896,9 +2136,9 @@ mod imp {
 
                             let sub_rel_100ns =
                                 raw_rel_ts.max(last_submitted_rel_100ns.saturating_add(MIN_SUBMIT_STEP_100NS));
-                            if let Ok(guard) = gpu_ctx_lock.lock() {
+                            if let Ok(guard) = gpu_state.lock() {
                                 unsafe {
-                                    guard.0.Flush();
+                                    guard.context.Flush();
                                 }
                             }
                             if force_idr {
@@ -1978,7 +2218,7 @@ mod imp {
                     encoded_frames as f64 / elapsed_s,
                 ));
 
-                cleanup_capture();
+                close_wgc_source(&frame_pool, &session, token);
             })
             .map_err(|e| format!("Failed to spawn native capture thread: {e}"))?;
 
@@ -1988,13 +2228,16 @@ mod imp {
 
         Ok(NativeVideoBridge {
             url: format!("tcp://127.0.0.1:{port}"),
-            width,
-            height,
+            width: canvas_w,
+            height: canvas_h,
             fps,
             encoder_name,
             handle: Some(handle),
             stop_flag,
             force_idr_flag,
+            pending_switch,
+            active_output_idx,
+            monitor_switches,
             wake_signal,
             error_slot,
         })
@@ -2044,6 +2287,16 @@ pub fn start_native_capture_bridge(
     session_t0_100ns: Arc<AtomicI64>,
 ) -> Result<NativeVideoBridge, String> {
     imp::start_native_capture_bridge(config, stop_flag, session_t0_100ns)
+}
+
+#[cfg(windows)]
+pub fn physical_monitor_size(output_idx: u32) -> Option<(u32, u32)> {
+    imp::physical_monitor_size(output_idx)
+}
+
+#[cfg(not(windows))]
+pub fn physical_monitor_size(_output_idx: u32) -> Option<(u32, u32)> {
+    None
 }
 
 #[cfg(all(test, windows))]
@@ -2222,6 +2475,7 @@ mod tests {
             let mut bridge = start_native_capture_bridge(
                 NativeCaptureConfig {
                     output_idx: 0,
+                    canvas_override: None,
                     fps,
                     segment_duration_secs: 1,
                     quality_profile: QualityProfile::High,
@@ -2286,5 +2540,20 @@ mod tests {
             assert!(size > 10_000, "output too small for {fps} fps");
             let _ = std::fs::remove_file(&out);
         }
+    }
+
+    #[test]
+    fn computes_aspect_fit_rect_for_mixed_monitors() {
+        assert_eq!(compute_aspect_fit_rect(2560, 1440, 2560, 1440), (0, 0, 2560, 1440));
+        assert_eq!(compute_aspect_fit_rect(1920, 1080, 2560, 1440), (0, 0, 2560, 1440));
+        // Ultrawide 2560x1080 -> 2560x1440 letterboxes vertically (centered, even dims)
+        let (l, t, r, b) = compute_aspect_fit_rect(2560, 1080, 2560, 1440);
+        assert_eq!((l, r), (0, 2560));
+        assert_eq!(t, 180);
+        assert_eq!(b - t, 1080);
+        // Portrait 1080x1920 -> 2560x1440 pillarboxes horizontally
+        let (pl, pt, pr, pb) = compute_aspect_fit_rect(1080, 1920, 2560, 1440);
+        assert_eq!((pt, pb), (0, 1440));
+        assert!(pl > 0 && pr < 2560 && ((pr - pl) % 2 == 0));
     }
 }

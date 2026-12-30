@@ -68,8 +68,14 @@ export function Sidebar({
 
   const status = snapshot?.recordingStatus ?? "paused";
   const isManual = Boolean(snapshot?.manualRecording);
-  const isManualAutoFocusLocked =
-    isManual && snapshot?.settings.monitorMode.kind === "auto_focus";
+  const isManualAutoFocusFallbackLocked =
+    isManual &&
+    snapshot?.settings.monitorMode.kind === "auto_focus" &&
+    snapshot?.recorder.captureBackend !== "native_wgc";
+  const isManualAutoFocusLive =
+    isManual &&
+    snapshot?.settings.monitorMode.kind === "auto_focus" &&
+    snapshot?.recorder.captureBackend === "native_wgc";
   const manualDisplayNum =
     (snapshot?.manualRecordingOutputIdx ?? snapshot?.recorder.activeOutputIdx ?? 0) + 1;
   const isPrivacyPaused = Boolean(snapshot?.privacyPaused);
@@ -152,12 +158,20 @@ export function Sidebar({
                   : t("sidebar.readyZero", { count: completedCount, max: maxSegs })}
         </p>
 
-        {isManualAutoFocusLocked && (
+        {isManualAutoFocusFallbackLocked && (
           <p
             title={t("capture.manualLockedDisplayTooltip")}
             className="inline-flex w-fit items-center gap-1 rounded-md border border-sky-400/35 bg-sky-500/10 px-2 py-0.5 text-[10px] font-medium text-sky-300"
           >
             {t("capture.manualLockedDisplay", { index: manualDisplayNum })}
+          </p>
+        )}
+        {isManualAutoFocusLive && (
+          <p
+            dir="ltr"
+            className="inline-flex w-fit items-center gap-1 rounded-md border border-emerald-400/35 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-300"
+          >
+            {t("common.display", { index: manualDisplayNum })}
           </p>
         )}
 

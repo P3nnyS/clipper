@@ -256,6 +256,15 @@ impl AppState {
             .unwrap_or(0)
     }
 
+    pub fn set_active_output_idx(&self, output_idx: u32) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.recorder.active_output_idx = output_idx;
+            if guard.recorder.manual_recording {
+                guard.recorder.manual_recording_output_idx = Some(output_idx);
+            }
+        }
+    }
+
     pub fn active_capture_fps(&self) -> u32 {
         self.inner
             .lock()

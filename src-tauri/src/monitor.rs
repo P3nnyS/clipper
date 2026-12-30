@@ -158,6 +158,15 @@ impl MonitorDebounceState {
     }
 }
 
+/// Picks the highest-resolution monitor (breaking ties by refresh rate, primary flag,
+/// then lowest `output_idx`) as the fixed session canvas and FPS ceiling for `AutoFocus`.
+pub fn select_auto_focus_canvas_monitor(monitors: &[MonitorInfo]) -> Option<&MonitorInfo> {
+    monitors.iter().max_by_key(|m| {
+        let pixels = u64::from(m.width) * u64::from(m.height);
+        (pixels, m.refresh_hz, m.is_primary, std::cmp::Reverse(m.output_idx))
+    })
+}
+
 /// Resolves the desired DXGI `output_idx` against connected monitors.
 /// If a fixed monitor was disconnected, safely falls back to primary (`output_idx = 0`)
 /// and returns a localized notice string for the UI.
@@ -489,7 +498,9 @@ pub fn spawn_monitor_watcher(app: AppHandle) {
             }
 
             let recorder = app.state::<RecorderManager>();
-            if !recorder.is_running() {
+            let is_buf_running = recorder.is_running();
+            let is_manual_running = recorder.is_manual_recording();
+            if !is_buf_running && !is_manual_running {
                 was_auto_focus = false;
                 continue;
             }
@@ -504,6 +515,10 @@ pub fn spawn_monitor_watcher(app: AppHandle) {
 
             match settings.monitor_mode {
                 MonitorMode::AutoFocus => {
+                    // On ddagrab/gdigrab fallback, manual recording stays locked to its initial monitor.
+                    if is_manual_running && !recorder.can_hot_swap_native_monitor() {
+                        continue;
+                    }
                     if !was_auto_focus {
                         was_auto_focus = true;
                         last_click_at = None;
@@ -537,13 +552,16 @@ pub fn spawn_monitor_watcher(app: AppHandle) {
                     if let Some(switch_to) =
                         debounce.observe_with_trigger(observed, triggered_by_click, now)
                     {
-                        let _ = recorder::restart_for_monitor(&app, switch_to, None).await;
+                        let _ = recorder::switch_monitor_live_or_restart(&app, switch_to, None).await;
                         debounce.mark_switched(Instant::now());
                     }
                 }
                 MonitorMode::Fixed { output_idx } => {
                     was_auto_focus = false;
                     last_click_at = None;
+                    if is_manual_running && !is_buf_running {
+                        continue;
+                    }
                     if output_idx == 0 && current_active == 0 {
                         continue;
                     }
@@ -563,7 +581,7 @@ pub fn spawn_monitor_watcher(app: AppHandle) {
                     );
                     if target != current_active {
                         debounce.sync_active(target);
-                        let _ = recorder::restart_for_monitor(&app, target, notice).await;
+                        let _ = recorder::switch_monitor_live_or_restart(&app, target, notice).await;
                         debounce.mark_switched(Instant::now());
                     }
                 }
@@ -609,6 +627,10 @@ mod tests {
 
     #[test]
     fn switches_in_200ms_on_click_350ms_on_keyboard_with_600ms_cooldown() {
+        let monitors = sample_monitors();
+        let canvas = select_auto_focus_canvas_monitor(&monitors).unwrap();
+        assert_eq!(canvas.output_idx, 0);
+        assert_eq!(canvas.refresh_hz, 180);
         let t0 = Instant::now();
         let mut sm = MonitorDebounceState::new(
             0,
