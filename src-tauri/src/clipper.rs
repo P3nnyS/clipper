@@ -2368,7 +2368,9 @@ fn run_mixed_resolution_concat_ffmpeg(
             let mut concat_ins = String::new();
             for (i, (_, _, info, run_dur)) in prepared.iter().enumerate() {
                 let safe_dur = run_dur.max(0.15);
-                chains.push(format!("[{i}:v:0]{scale_pad_vf},setpts=PTS-STARTPTS[rv{i}]"));
+                chains.push(format!(
+                    "[{i}:v:0]{scale_pad_vf},setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration=1,trim=0:{safe_dur:.3}[rv{i}]"
+                ));
                 concat_ins.push_str(&format!("[rv{i}]"));
 
                 let fade_d = 0.012_f64.min(safe_dur * 0.25);
@@ -2389,7 +2391,7 @@ fn run_mixed_resolution_concat_ffmpeg(
                 {
                     if track_valid {
                         chains.push(format!(
-                            "[{i}:a:{t}]{AUDIO_NORMALIZE_FILTER},aresample=async=1:first_pts=0,asetpts=PTS-STARTPTS{seam_fades}[ra{i}_{t}]"
+                            "[{i}:a:{t}]{AUDIO_NORMALIZE_FILTER},aresample=async=1:first_pts=0,asetpts=PTS-STARTPTS,apad,atrim=0:{safe_dur:.3},asetpts=PTS-STARTPTS{seam_fades}[ra{i}_{t}]"
                         ));
                     } else {
                         chains.push(format!(
@@ -2713,6 +2715,10 @@ fn run_concat_ffmpeg(
             "-loglevel",
             "error",
             "-y",
+            "-analyzeduration",
+            "5000000",
+            "-probesize",
+            "10000000",
             "-f",
             "mpegts",
             "-i",
@@ -2727,6 +2733,10 @@ fn run_concat_ffmpeg(
             "-loglevel",
             "error",
             "-y",
+            "-analyzeduration",
+            "5000000",
+            "-probesize",
+            "10000000",
             "-f",
             "concat",
             "-safe",

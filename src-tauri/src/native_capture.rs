@@ -2201,6 +2201,7 @@ mod imp {
                     }
                 }
 
+                let _ = (wall_start, dropped_not_accepting, idle_heartbeats);
                 drop(mux_tx);
                 if let Some(mh) = mux_handle {
                     let _ = mh.join();
