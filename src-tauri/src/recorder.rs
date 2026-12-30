@@ -488,6 +488,16 @@ impl RecorderManager {
             .unwrap_or(false)
     }
 
+    pub fn request_force_idr(&self) {
+        if let Ok(guard) = self.session.lock() {
+            if let Some(ref session) = *guard {
+                if let Some(ref bridge) = session.video_bridge {
+                    bridge.request_force_idr();
+                }
+            }
+        }
+    }
+
     pub fn shutdown_blocking(&self, cleanup_buffer_dir: bool) {
         let maybe_manual = self
             .manual_session
@@ -819,11 +829,15 @@ impl AudioInputSpec {
     }
 }
 
+/// Deterministic, silence-safe microphone boost chain replacing bare `dynaudnorm`:
+/// removes sub-80 Hz rumble, gates quiet room noise below `-42 dBFS`, gently compresses
+/// speech above `-22 dBFS` with `+6 dB` makeup, and clamps peaks cleanly at `0.95`.
+pub const MIC_BOOST_FILTER_CHAIN: &str = "highpass=f=80,agate=threshold=-42dB:ratio=3:attack=10:release=250:makeup=1,acompressor=threshold=-22dB:ratio=3:attack=5:release=150:makeup=6dB";
+
 fn build_channel_gain_filters(spec: AudioInputSpec) -> String {
     let mut parts: Vec<String> = Vec::new();
     if spec.is_mic && spec.boost_enabled {
-        parts.push("highpass=f=80".to_string());
-        parts.push("dynaudnorm=f=100:g=11:p=0.90:m=10.0".to_string());
+        parts.push(MIC_BOOST_FILTER_CHAIN.to_string());
     }
     if spec.volume_pct != 100 {
         let gain = (spec.volume_pct as f32) / 100.0;
@@ -1100,13 +1114,18 @@ fn build_ffmpeg_args_impl(
     } else {
         // Keep continuous MPEG-TS timestamps (-reset_timestamps 0) so 1s segment seams stay
         // smooth (~2–3 ms jitter instead of ~13.3 ms stutter & 59.6 FPS drift).
+        // Use `-segment_time 0.5` with `1.0 s` regular IDRs so normal segments stay ~1.0 s
+        // while an out-of-band `F9` force-IDR closes the active segment in <= 0.5 s.
+        // Enable `flush_packets=1` so packets reach disk continuously rather than stalling in avio.
         args.extend([
             "-f".to_string(),
             "segment".to_string(),
             "-segment_time".to_string(),
-            SEGMENT_DURATION_SECS.to_string(),
+            "0.5".to_string(),
             "-segment_format".to_string(),
             "mpegts".to_string(),
+            "-segment_format_options".to_string(),
+            "flush_packets=1".to_string(),
             "-segment_start_number".to_string(),
             segment_start_number.to_string(),
             "-reset_timestamps".to_string(),
@@ -1881,18 +1900,9 @@ pub async fn restart_if_running(app: &AppHandle) -> Result<(), String> {
     if !recorder.is_running() {
         return Ok(());
     }
+    recorder.set_last_capture_sig(None);
     pause_recording_locked(app, true, &op_guard).await;
     start_recording_internal_locked(app, None, None, false, false, &op_guard).await
-}
-
-pub async fn restart_preserving_buffer(app: &AppHandle) -> Result<(), String> {
-    let recorder = app.state::<RecorderManager>();
-    let op_guard = recorder.op_lock.lock().await;
-    if !recorder.is_running() {
-        return Ok(());
-    }
-    pause_recording_locked(app, false, &op_guard).await;
-    start_recording_internal_locked(app, None, None, true, false, &op_guard).await
 }
 
 pub async fn restart_for_monitor(
@@ -2515,7 +2525,9 @@ mod tests {
             "[1:a]aresample=async=1:first_pts=0,volume=0.80,asplit=2[sys_m][sys_t]"
         );
         assert!(chains_gain[1].contains("highpass=f=80"));
-        assert!(chains_gain[1].contains("dynaudnorm="));
+        assert!(chains_gain[1].contains("agate=threshold=-42dB:ratio=3:attack=10:release=250:makeup=1"));
+        assert!(chains_gain[1].contains("acompressor=threshold=-22dB:ratio=3:attack=5:release=150:makeup=6dB"));
+        assert!(!chains_gain[1].contains("dynaudnorm="));
         assert!(chains_gain[1].contains("volume=4.00"));
         assert!(chains_gain[1].contains("alimiter=level=disabled:limit=0.95,asplit=2[mic_m][mic_t]"));
         assert!(chains_gain[2].contains("alimiter=level=disabled:limit=0.95"));
@@ -3893,5 +3905,350 @@ mod tests {
         // Should tolerate backward clock jumps and cap backlog at keep + 10 = 15.
         assert_eq!(left, 15);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mic_boost_suppresses_noise_floor_and_lifts_speech_without_clipping() {
+        let ffmpeg = crate::ffmpeg::verify_ffmpeg()
+            .binary_path()
+            .expect("bundled FFmpeg sidecar");
+        let chain = format!("{MIC_BOOST_FILTER_CHAIN},alimiter=level=disabled:limit=0.95");
+
+        let measure_rms_and_peak = |amp: f64| -> (f64, f64) {
+            let src = format!("aevalsrc={amp}*sin(2*PI*440*t):d=2:s=48000");
+            let filter = format!("[0:a]{chain},atrim=0.5:1.8,astats=metadata=0:reset=0[out]");
+            let out = Command::new(&ffmpeg)
+                .args([
+                    "-hide_banner",
+                    "-loglevel",
+                    "info",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    &src,
+                    "-filter_complex",
+                    &filter,
+                    "-map",
+                    "[out]",
+                    "-f",
+                    "null",
+                    "-",
+                ])
+                .output()
+                .expect("run ffmpeg astats");
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let mut rms = None;
+            let mut peak = None;
+            for line in stderr.lines() {
+                if let Some(rest) = line.split("RMS level dB:").nth(1) {
+                    rms = rest.trim().parse::<f64>().ok();
+                } else if let Some(rest) = line.split("Peak level dB:").nth(1) {
+                    peak = rest.trim().parse::<f64>().ok();
+                }
+            }
+            (rms.expect("RMS dB parsed"), peak.expect("Peak dB parsed"))
+        };
+
+        let (silence_rms, silence_peak) = measure_rms_and_peak(0.001); // -60 dBFS peak
+        let (speech_rms, speech_peak) = measure_rms_and_peak(0.0631); // -24 dBFS peak
+        eprintln!(
+            "MIC_BOOST_MEASURED: silence(-60dBFS) -> rms={silence_rms:.2}dB peak={silence_peak:.2}dB | speech(-24dBFS) -> rms={speech_rms:.2}dB peak={speech_peak:.2}dB"
+        );
+        assert!(
+            silence_rms < -45.0,
+            "noise floor must stay suppressed below -45 dBFS, got {silence_rms:.2} dB"
+        );
+        assert!(
+            speech_rms > -24.0 && speech_peak < -0.4,
+            "speech must lift cleanly without clipping, got rms={speech_rms:.2} peak={speech_peak:.2}"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "Live hardware verification for D1->D2->D1 mixed-res concat, 60->120 settings wipe + IDR, and 30s F9 tail latency"]
+    fn live_v030_four_critical_fixes_verify() {
+        let ffmpeg = crate::ffmpeg::verify_ffmpeg()
+            .binary_path()
+            .expect("bundled FFmpeg sidecar");
+        let monitors = monitor::list_monitors();
+        let d1 = monitors.iter().find(|m| m.output_idx == 0).expect("Display 1");
+        let d2 = monitors.iter().find(|m| m.output_idx == 1).expect("Display 2");
+
+        let verify_decode_and_first_idr = |mp4: &Path, label: &str| {
+            let dec = Command::new(&ffmpeg)
+                .args(["-hide_banner", "-v", "error", "-err_detect", "explode", "-i"])
+                .arg(mp4)
+                .args(["-fps_mode", "passthrough", "-enc_time_base", "demux", "-f", "null", "-"])
+                .output()
+                .expect("ffmpeg decode check");
+            let dec_err = String::from_utf8_lossy(&dec.stderr);
+            assert!(
+                dec.status.success() && dec_err.trim().is_empty(),
+                "{label}: decode errors: {dec_err}"
+            );
+            let show = Command::new(&ffmpeg)
+                .args(["-hide_banner", "-loglevel", "info", "-i"])
+                .arg(mp4)
+                .args(["-vf", "showinfo", "-frames:v", "1", "-f", "null", "-"])
+                .output()
+                .expect("ffmpeg showinfo frame 0");
+            let show_err = String::from_utf8_lossy(&show.stderr);
+            let f0 = show_err
+                .lines()
+                .find(|l| l.contains("n:   0") && l.contains("iskey:"))
+                .unwrap_or("");
+            assert!(
+                f0.contains("iskey:1") && f0.contains("type:I"),
+                "{label}: frame 0 must be IDR keyframe, got: {f0}"
+            );
+        };
+
+        let measure_av_drift_ms = |mp4: &Path| -> (f64, Vec<f64>, u64) {
+            let parse_ts = |raw: &str| -> Option<f64> {
+                let mut parts = raw.trim().split(':');
+                let h: f64 = parts.next()?.parse().ok()?;
+                let m: f64 = parts.next()?.parse().ok()?;
+                let s: f64 = parts.next()?.parse().ok()?;
+                Some(h * 3600.0 + m * 60.0 + s)
+            };
+            let out = Command::new(&ffmpeg)
+                .args(["-hide_banner", "-loglevel", "info", "-i"])
+                .arg(mp4)
+                .args(["-map", "0:v:0", "-c:v", "copy", "-f", "null", "-"])
+                .output()
+                .expect("probe video dur");
+            let v_dur = String::from_utf8_lossy(&out.stderr)
+                .lines()
+                .rev()
+                .find_map(|l| l.split("time=").nth(1))
+                .and_then(|s| s.split_whitespace().next())
+                .and_then(parse_ts)
+                .unwrap_or(0.0);
+            let mut a_durs = Vec::new();
+            for t in 0..3 {
+                let ao = Command::new(&ffmpeg)
+                    .args(["-hide_banner", "-loglevel", "info", "-i"])
+                    .arg(mp4)
+                    .args(["-map", &format!("0:a:{t}"), "-c:a", "copy", "-f", "null", "-"])
+                    .output()
+                    .expect("probe audio dur");
+                if ao.status.success() {
+                    if let Some(d) = String::from_utf8_lossy(&ao.stderr)
+                        .lines()
+                        .rev()
+                        .find_map(|l| l.split("time=").nth(1))
+                        .and_then(|s| s.split_whitespace().next())
+                        .and_then(parse_ts)
+                    {
+                        a_durs.push(d);
+                    }
+                }
+            }
+            let max_drift = a_durs
+                .iter()
+                .map(|&ad| ((v_dur - ad).abs() * 1000.0).round() as u64)
+                .max()
+                .unwrap_or(0);
+            (v_dur, a_durs, max_drift)
+        };
+
+        let base_settings = AppSettings {
+            fps: 60,
+            multi_track_audio: true,
+            system_audio_enabled: true,
+            mic_enabled: true,
+            mic_boost_enabled: true,
+            quality_profile: crate::settings::QualityProfile::High,
+            ..Default::default()
+        };
+
+        // 1) Multi-switch D1 (3s) -> D2 (1.5s short switch!) -> D1 (3s) mixed-res concat
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let d_switch = std::env::temp_dir().join(format!("clipper_d1d2d1_{nonce}"));
+        std::fs::create_dir_all(&d_switch).unwrap();
+
+        let s1 = spawn_session_target(
+            &ffmpeg, CaptureBackend::NativeWgc, d1.output_idx, Some((2560, 1440)),
+            EncoderKind::Nvenc, &base_settings, 60, &d_switch, true, None,
+        ).expect("D1 leg 1");
+        thread::sleep(Duration::from_secs(3));
+        s1.terminate_gracefully();
+
+        let s2 = spawn_session_target(
+            &ffmpeg, CaptureBackend::NativeWgc, d2.output_idx, Some((d2.width, d2.height)),
+            EncoderKind::Nvenc, &base_settings, 60, &d_switch, false, None,
+        ).expect("D2 short switch");
+        thread::sleep(Duration::from_millis(1500));
+        s2.terminate_gracefully();
+
+        let s3 = spawn_session_target(
+            &ffmpeg, CaptureBackend::NativeWgc, d1.output_idx, Some((2560, 1440)),
+            EncoderKind::Nvenc, &base_settings, 60, &d_switch, false, None,
+        ).expect("D1 leg 2");
+        thread::sleep(Duration::from_secs(3));
+        s3.terminate_gracefully();
+
+        let mut sw_segs = list_segments_sorted(&d_switch);
+        sw_segs.retain(|(_, sz)| *sz > 0);
+        let sw_paths: Vec<PathBuf> = sw_segs.into_iter().map(|(p, _)| p).collect();
+        let sw_infos = crate::clipper::probe_segments_info_for_test(&ffmpeg, &sw_paths);
+        let sw_mp4 = d_switch.join("d1_d2_d1.mp4");
+        crate::clipper::run_mixed_res_for_test(
+            &ffmpeg, &sw_paths, &sw_infos, 2560, 1440, EncoderKind::Nvenc,
+            60, base_settings.quality_profile, &d_switch, &sw_mp4,
+        ).expect("D1->D2->D1 mixed-res concat failed");
+        verify_decode_and_first_idr(&sw_mp4, "d1_d2_d1_multiswitch");
+        let (sw_dur, sw_adurs, sw_drift) = measure_av_drift_ms(&sw_mp4);
+        eprintln!("FIX_VERIFY | d1_d2_d1 | vid={sw_dur:.2}s aud={sw_adurs:.2?} drift={sw_drift}ms tracks={} decode_err=0 first_idr=true", sw_adurs.len());
+        assert_eq!(sw_adurs.len(), 3, "expected 3 audio tracks, got {}", sw_adurs.len());
+        assert!(sw_drift < 80, "d1_d2_d1 av_drift too high: {sw_drift}ms");
+        let _ = std::fs::remove_dir_all(&d_switch);
+
+        // 2) Settings change (60 -> 120 FPS + buffer wipe) -> immediate clip
+        let d_cfg = std::env::temp_dir().join(format!("clipper_cfg_wipe_{nonce}"));
+        std::fs::create_dir_all(&d_cfg).unwrap();
+        let old_s = spawn_session_target(
+            &ffmpeg, CaptureBackend::NativeWgc, d1.output_idx, Some((2560, 1440)),
+            EncoderKind::Nvenc, &base_settings, 60, &d_cfg, true, None,
+        ).expect("60fps session");
+        thread::sleep(Duration::from_secs(3));
+        old_s.terminate_gracefully();
+        // Simulate restart_if_running wiping temp_buffer completely!
+        clear_buffer_dir_sync(&d_cfg, false);
+        assert!(list_segments_sorted(&d_cfg).is_empty(), "buffer must be completely empty after settings wipe");
+
+        let mut s120_cfg = base_settings.clone();
+        s120_cfg.fps = 120;
+        let new_s = spawn_session_target(
+            &ffmpeg, CaptureBackend::NativeWgc, d1.output_idx, Some((2560, 1440)),
+            EncoderKind::Nvenc, &s120_cfg, 120, &d_cfg, true, None,
+        ).expect("120fps session");
+        thread::sleep(Duration::from_millis(3200));
+        new_s.terminate_gracefully();
+
+        let mut cfg_segs = list_segments_sorted(&d_cfg);
+        cfg_segs.retain(|(_, sz)| *sz > 0);
+        let cfg_paths: Vec<PathBuf> = cfg_segs.into_iter().map(|(p, _)| p).collect();
+        let cfg_ts = d_cfg.join("cfg120.ts");
+        let cfg_mp4 = d_cfg.join("cfg120.mp4");
+        assert!(crate::clipper::are_mpegts_segments_continuous(&cfg_paths), "120fps post-wipe TS must be continuous");
+        crate::clipper::concat_mpegts_to_temp_file(&cfg_paths, &cfg_ts).expect("concat cfg120");
+        let co = Command::new(&ffmpeg)
+            .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "mpegts", "-i"])
+            .arg(&cfg_ts)
+            .args(["-map", "0:v:0", "-map", "0:a?", "-c", "copy", "-fflags", "+genpts", "-avoid_negative_ts", "make_zero", "-movflags", "+faststart"])
+            .arg(&cfg_mp4)
+            .output()
+            .unwrap();
+        assert!(co.status.success(), "cfg120 mux failed: {}", String::from_utf8_lossy(&co.stderr));
+        verify_decode_and_first_idr(&cfg_mp4, "settings_60_to_120_wipe");
+        let (v_dur, cfg_adurs, cfg_drift) = measure_av_drift_ms(&cfg_mp4);
+        eprintln!("FIX_VERIFY | settings_60_to_120_wipe | vid={v_dur:.2}s aud={cfg_adurs:.2?} drift={cfg_drift}ms segs={} decode_err=0 first_idr=true", cfg_paths.len());
+        assert!(cfg_drift < 60, "settings_60_to_120_wipe av_drift too high: {cfg_drift}ms");
+        let _ = std::fs::remove_dir_all(&d_cfg);
+
+        // 3) F9 exact tail latency on a real 30s window (~32.25s capture, trigger off-boundary!)
+        let d_tail = std::env::temp_dir().join(format!("clipper_f9_tail_{nonce}"));
+        std::fs::create_dir_all(&d_tail).unwrap();
+        let tail_session = spawn_session_target(
+            &ffmpeg, CaptureBackend::NativeWgc, d1.output_idx, Some((2560, 1440)),
+            EncoderKind::Nvenc, &base_settings, 60, &d_tail, true, None,
+        ).expect("30s tail session");
+        thread::sleep(Duration::from_millis(32_250));
+
+        // Measure OLD-behavior tail lag before force-IDR flush (popping trailing segment blindly)
+        let f9_wall = SystemTime::now();
+        let f9_instant = Instant::now();
+        let pre_segs = list_segments_sorted(&d_tail);
+        let pre_completed = crate::clipper::select_completed_segments(pre_segs.clone(), true, 0);
+        let old_lag_ms = pre_completed
+            .last()
+            .and_then(|p| std::fs::metadata(p).ok()?.modified().ok())
+            .and_then(|m| f9_wall.duration_since(m).ok())
+            .map(|d| d.as_millis())
+            .unwrap_or(9999);
+        let initial_last_idx = pre_segs.last().and_then(|(p, _)| parse_segment_index(p));
+
+        // Trigger force-IDR flush + 40ms poll loop (identical to save_instant_clip)
+        if let Some(ref bridge) = tail_session.video_bridge {
+            bridge.request_force_idr();
+        }
+        let flush_deadline = f9_instant + Duration::from_millis(1400);
+        let mut next_retry = f9_instant + Duration::from_millis(380);
+        let mut retries = 2u8;
+        while Instant::now() < flush_deadline {
+            thread::sleep(Duration::from_millis(40));
+            let now = Instant::now();
+            if retries > 0 && now >= next_retry {
+                if let Some(ref bridge) = tail_session.video_bridge {
+                    bridge.request_force_idr();
+                }
+                retries -= 1;
+                next_retry = now + Duration::from_millis(380);
+            }
+            let cur = list_segments_sorted(&d_tail);
+            let advanced = match initial_last_idx {
+                Some(init_idx) => {
+                    let newest_idx = cur.last().and_then(|(p, _)| parse_segment_index(p));
+                    let init_nonempty = cur
+                        .iter()
+                        .find(|(p, _)| parse_segment_index(p) == Some(init_idx))
+                        .is_some_and(|(_, sz)| *sz > 0);
+                    newest_idx.is_some_and(|n| n > init_idx) && init_nonempty
+                }
+                None => cur.len() >= 2 && cur[0].1 > 0,
+            };
+            if advanced {
+                break;
+            }
+        }
+        let flush_ms = f9_instant.elapsed().as_millis();
+        let post_segs = list_segments_sorted(&d_tail);
+        let post_completed = crate::clipper::select_completed_segments(post_segs, true, 0);
+        let post_mtime = post_completed
+            .last()
+            .and_then(|p| std::fs::metadata(p).ok()?.modified().ok())
+            .expect("post segment mtime");
+        // Distance between trigger wall-clock and the flushed final frame's write time.
+        let new_lag_ms = match f9_wall.duration_since(post_mtime) {
+            Ok(behind) => behind.as_millis(),
+            Err(ahead) => ahead.duration().as_millis(),
+        };
+
+        let tail_infos = crate::clipper::probe_segments_info_for_test(&ffmpeg, &post_completed);
+        let durs: Vec<f64> = tail_infos.iter().map(|i| i.duration_secs()).collect();
+        let picked = crate::clipper::select_segments_for_target_duration(&post_completed, &durs, 30.0);
+        let picked_paths: Vec<PathBuf> = picked.iter().map(|&i| post_completed[i].clone()).collect();
+        let tail_ts = d_tail.join("tail30.ts");
+        let tail_mp4 = d_tail.join("tail30.mp4");
+        crate::clipper::concat_mpegts_to_temp_file(&picked_paths, &tail_ts).expect("concat tail30");
+        let tco = Command::new(&ffmpeg)
+            .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "mpegts", "-i"])
+            .arg(&tail_ts)
+            .args(["-map", "0:v:0", "-map", "0:a?", "-c", "copy", "-fflags", "+genpts", "-avoid_negative_ts", "make_zero", "-movflags", "+faststart"])
+            .arg(&tail_mp4)
+            .output()
+            .unwrap();
+        assert!(tco.status.success());
+        tail_session.terminate_gracefully();
+
+        verify_decode_and_first_idr(&tail_mp4, "f9_exact_tail_30s");
+        let tprobe = Command::new(&ffmpeg).args(["-hide_banner", "-i"]).arg(&tail_mp4).output().unwrap();
+        let terr = String::from_utf8_lossy(&tprobe.stderr);
+        let tail_dur = crate::library::parse_duration_secs(&terr).unwrap_or(0.0);
+        eprintln!(
+            "FIX_VERIFY | f9_exact_tail_30s | old_lag={old_lag_ms}ms -> new_lag={new_lag_ms}ms (flush_wait={flush_ms}ms) | dur={tail_dur:.2}s segs={} decode_err=0 first_idr=true",
+            picked_paths.len()
+        );
+        assert!(
+            new_lag_ms <= 800,
+            "F9 tail lag must be <= 800ms, got {new_lag_ms}ms"
+        );
+        assert!(
+            (29.0..=31.0).contains(&tail_dur),
+            "expected 30s clip duration in 29.0..=31.0s, got {tail_dur:.2}s"
+        );
+        let _ = std::fs::remove_dir_all(&d_tail);
     }
 }

@@ -34,11 +34,16 @@ pub struct NativeVideoBridge {
     encoder_name: String,
     handle: Option<JoinHandle<()>>,
     stop_flag: Arc<AtomicBool>,
+    force_idr_flag: Arc<AtomicBool>,
     wake_signal: Arc<(Mutex<()>, Condvar)>,
     error_slot: Arc<Mutex<Option<String>>>,
 }
 
 impl NativeVideoBridge {
+    pub fn request_force_idr(&self) {
+        self.force_idr_flag.store(true, Ordering::SeqCst);
+        self.wake_signal.1.notify_all();
+    }
     pub fn url(&self) -> &str {
         &self.url
     }
@@ -191,6 +196,15 @@ impl FramePacer {
         }
         Some(idr_due)
     }
+
+    /// Anchors pacing after an out-of-band `F9` force-IDR flush so regular IDRs stay `seg_dur` apart.
+    pub fn mark_forced_idr(&mut self, ts_100ns: i64) {
+        let ts = ts_100ns.max(0);
+        self.origin_100ns = Some(ts);
+        self.step_count = 1;
+        self.last_sent_100ns = Some(ts);
+        self.next_idr_100ns = ts.saturating_add(self.seg_dur_100ns);
+    }
 }
 
 /// Minimal single-video-stream MPEG-TS muxer emitting real-clock 90 kHz PTS/PCR timestamps
@@ -201,6 +215,8 @@ struct MpegTsVideoMuxer {
     vid_cc: u8,
     last_pts_90k: Option<u64>,
     last_pcr_90k: Option<u64>,
+    cached_sps: Option<Vec<u8>>,
+    cached_pps: Option<Vec<u8>>,
     buf: Vec<u8>,
 }
 
@@ -212,6 +228,8 @@ impl MpegTsVideoMuxer {
             vid_cc: 0,
             last_pts_90k: None,
             last_pcr_90k: None,
+            cached_sps: None,
+            cached_pps: None,
             buf: Vec::with_capacity(64 * 1024),
         }
     }
@@ -265,12 +283,77 @@ impl MpegTsVideoMuxer {
                 continue;
             };
             let nal_type = data[i + start_code_len] & 0x1F;
-            if nal_type == 5 || nal_type == 7 {
+            if nal_type == 5 {
                 return true;
             }
             i += start_code_len + 1;
         }
         false
+    }
+
+    /// Ensures every emitted IDR access unit carries inline SPS (7) and PPS (8) headers
+    /// by caching them from earlier keyframes and prepending when a driver omits them.
+    fn ensure_idr_sps_pps(&mut self, annex_b: &[u8]) -> Option<Vec<u8>> {
+        let mut nal_ranges: Vec<(usize, usize, u8)> = Vec::new();
+        let n = annex_b.len();
+        let mut i = 0usize;
+        while i + 4 <= n {
+            let sc_len = if annex_b[i] == 0 && annex_b[i + 1] == 0 && annex_b[i + 2] == 1 {
+                3
+            } else if i + 4 <= n
+                && annex_b[i] == 0
+                && annex_b[i + 1] == 0
+                && annex_b[i + 2] == 0
+                && annex_b[i + 3] == 1
+            {
+                4
+            } else {
+                i += 1;
+                continue;
+            };
+            if i + sc_len >= n {
+                break;
+            }
+            let nal_type = annex_b[i + sc_len] & 0x1F;
+            if let Some(prev) = nal_ranges.last_mut() {
+                prev.1 = i;
+            }
+            nal_ranges.push((i, n, nal_type));
+            i += sc_len + 1;
+        }
+
+        let mut has_sps = false;
+        let mut has_pps = false;
+        let mut has_idr = false;
+        for &(start, end, nt) in &nal_ranges {
+            match nt {
+                7 => {
+                    has_sps = true;
+                    self.cached_sps = Some(annex_b[start..end].to_vec());
+                }
+                8 => {
+                    has_pps = true;
+                    self.cached_pps = Some(annex_b[start..end].to_vec());
+                }
+                5 => has_idr = true,
+                _ => {}
+            }
+        }
+
+        if has_idr && (!has_sps || !has_pps) {
+            if let (Some(ref sps), Some(ref pps)) = (&self.cached_sps, &self.cached_pps) {
+                let mut patched = Vec::with_capacity(sps.len() + pps.len() + annex_b.len());
+                if !has_sps {
+                    patched.extend_from_slice(sps);
+                }
+                if !has_pps {
+                    patched.extend_from_slice(pps);
+                }
+                patched.extend_from_slice(annex_b);
+                return Some(patched);
+            }
+        }
+        None
     }
 
     fn encode_pts(pts: u64) -> [u8; 5] {
@@ -294,6 +377,9 @@ impl MpegTsVideoMuxer {
         if annex_b.is_empty() {
             return Ok(self.last_pts_90k.unwrap_or(0));
         }
+
+        let patched_idr = self.ensure_idr_sps_pps(annex_b);
+        let annex_b = patched_idr.as_deref().unwrap_or(annex_b);
 
         let raw_pts = rel_100ns_to_pts_90k(rel_100ns);
         let pts_90k = self
@@ -1299,6 +1385,8 @@ mod imp {
 
         let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<String, String>>(1);
         let thread_stop = Arc::clone(&stop_flag);
+        let force_idr_flag = Arc::new(AtomicBool::new(false));
+        let force_idr_for_thread = Arc::clone(&force_idr_flag);
         let wake_signal = Arc::new((Mutex::new(()), Condvar::new()));
         let wake_for_thread = Arc::clone(&wake_signal);
         let error_slot = Arc::new(Mutex::new(None));
@@ -1662,6 +1750,7 @@ mod imp {
                 let mut encoded_frames: u64 = 0;
                 let mut dropped_not_accepting: u64 = 0;
                 let mut idle_heartbeats: u64 = 0;
+                let mut pending_force_idr = true;
                 let wall_start = Instant::now();
                 let is_async = enc.event_gen.is_some();
 
@@ -1742,19 +1831,42 @@ mod imp {
                     };
 
                     if can_submit {
+                        let external_idr = force_idr_for_thread.swap(false, Ordering::SeqCst);
+                        if external_idr {
+                            pending_force_idr = true;
+                        }
                         let maybe_fresh = mailbox.0.lock().ok().and_then(|mut mb| mb.latest.take());
                         let now_rel_100ns = (qpc_now_100ns() - t0_100ns).max(0);
 
                         let mut to_submit: Option<(usize, i64, bool, bool)> = None; // (slot, rel_ts, force_idr, is_new_slot)
 
-                        if let Some((fresh_slot, raw_ts)) = maybe_fresh {
+                        if external_idr {
+                            if let Some((fresh_slot, raw_ts)) = maybe_fresh {
+                                let rel_ts =
+                                    (raw_ts + wgc_clock_offset_100ns - t0_100ns).max(0);
+                                if let Some((old_early, _)) = latest_early.take() {
+                                    recycle_slot(old_early);
+                                }
+                                pacer.mark_forced_idr(rel_ts);
+                                to_submit = Some((fresh_slot, rel_ts, true, true));
+                            } else if let Some((early_slot, _)) = latest_early.take() {
+                                pacer.mark_forced_idr(now_rel_100ns);
+                                to_submit = Some((early_slot, now_rel_100ns, true, true));
+                            } else if let Some(last_slot) = last_submitted_slot {
+                                pacer.mark_forced_idr(now_rel_100ns);
+                                to_submit = Some((last_slot, now_rel_100ns, true, false));
+                            }
+                        } else if let Some((fresh_slot, raw_ts)) = maybe_fresh {
                             let rel_ts =
                                 (raw_ts + wgc_clock_offset_100ns - t0_100ns).max(0);
                             if let Some(force_idr) = pacer.should_accept_frame(rel_ts) {
                                 if let Some((old_early, _)) = latest_early.take() {
                                     recycle_slot(old_early);
                                 }
-                                to_submit = Some((fresh_slot, rel_ts, force_idr, true));
+                                if force_idr {
+                                    pending_force_idr = true;
+                                }
+                                to_submit = Some((fresh_slot, rel_ts, pending_force_idr, true));
                             } else if let Some((old_early, _)) =
                                 latest_early.replace((fresh_slot, raw_ts))
                             {
@@ -1763,10 +1875,13 @@ mod imp {
                         } else if let Some(last_slot) = last_submitted_slot {
                             if let Some(force_idr) = pacer.poll_idle_heartbeat(now_rel_100ns) {
                                 idle_heartbeats += 1;
+                                if force_idr {
+                                    pending_force_idr = true;
+                                }
                                 if let Some((early_slot, _)) = latest_early.take() {
-                                    to_submit = Some((early_slot, now_rel_100ns, force_idr, true));
+                                    to_submit = Some((early_slot, now_rel_100ns, pending_force_idr, true));
                                 } else {
-                                    to_submit = Some((last_slot, now_rel_100ns, force_idr, false));
+                                    to_submit = Some((last_slot, now_rel_100ns, pending_force_idr, false));
                                 }
                             }
                         }
@@ -1791,6 +1906,9 @@ mod imp {
                             }
                             match enc.submit_texture(&nv12_ring[slot], sub_rel_100ns, dur_100ns) {
                                 Ok(SubmitOutcome::Accepted) => {
+                                    if force_idr {
+                                        pending_force_idr = false;
+                                    }
                                     if is_async {
                                         need_input_tokens = need_input_tokens.saturating_sub(1);
                                     }
@@ -1876,6 +1994,7 @@ mod imp {
             encoder_name,
             handle: Some(handle),
             stop_flag,
+            force_idr_flag,
             wake_signal,
             error_slot,
         })

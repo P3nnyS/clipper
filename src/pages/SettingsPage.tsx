@@ -1482,7 +1482,17 @@ export function SettingsPage({
             <div className="flex items-start gap-2.5 rounded-lg border border-line bg-canvas/70 px-3 py-2.5">
               <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ink-subtle" />
               <div className="min-w-0 flex-1">
-                <span className="text-xs font-medium text-ink">{t("settings.configFile")}</span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-ink">{t("settings.configFile")}</span>
+                  <button
+                    type="button"
+                    onClick={() => void openLogsFolder()}
+                    className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-line-strong bg-elevated px-2 text-[11px] font-medium text-ink-muted hover:bg-interactive hover:text-ink"
+                  >
+                    <FolderOpen className="h-3 w-3" />
+                    {t("settings.openLogs")}
+                  </button>
+                </div>
                 <p className="mt-0.5 break-all font-mono text-[11px] text-ink-muted">
                   {snapshot?.settingsFile ?? t("sidebar.loading")}
                 </p>

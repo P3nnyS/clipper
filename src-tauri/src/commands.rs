@@ -264,12 +264,10 @@ pub async fn update_settings(
     tray::sync_tray(&app, status, updated.show_tray_status_badge);
 
     if needs_restart {
-        let restart_res = if reset_buffer {
-            recorder::restart_if_running(&app).await
-        } else {
-            recorder::restart_preserving_buffer(&app).await
-        };
-        if let Err(err) = restart_res {
+        // User-initiated settings changes (including monitorMode) always wipe temp_buffer
+        // so stale SPS/PPS headers or audio layouts never bleed into the new session.
+        let _ = reset_buffer;
+        if let Err(err) = recorder::restart_if_running(&app).await {
             return Err(AppError::Recorder(err));
         }
     }
