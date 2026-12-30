@@ -2,6 +2,7 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type {
+  Album,
   AppSnapshot,
   AudioDeviceInfo,
   AudioMixOptions,
@@ -282,6 +283,48 @@ export async function getLibraryMeta(): Promise<LibraryMetaMap> {
   return invoke<LibraryMetaMap>("get_library_meta");
 }
 
+export async function listAlbums(): Promise<Album[]> {
+  if (!isTauriRuntime()) {
+    return [];
+  }
+  return invoke<Album[]>("list_albums");
+}
+
+export async function createAlbum(name: string, color?: string): Promise<Album[]> {
+  if (!isTauriRuntime()) {
+    return [];
+  }
+  return invoke<Album[]>("create_album", { name, color: color ?? null });
+}
+
+export async function renameAlbum(id: string, name: string): Promise<Album[]> {
+  if (!isTauriRuntime()) {
+    return [];
+  }
+  return invoke<Album[]>("rename_album", { id, name });
+}
+
+export async function deleteAlbum(id: string): Promise<Album[]> {
+  if (!isTauriRuntime()) {
+    return [];
+  }
+  return invoke<Album[]>("delete_album", { id });
+}
+
+export async function setMediaAlbums(id: string, albumIds: string[]): Promise<LibraryMetaMap> {
+  if (!isTauriRuntime()) {
+    return {};
+  }
+  return invoke<LibraryMetaMap>("set_media_albums", { id, albumIds });
+}
+
+export async function bulkAddToAlbum(ids: string[], albumId: string): Promise<LibraryMetaMap> {
+  if (!isTauriRuntime()) {
+    return {};
+  }
+  return invoke<LibraryMetaMap>("bulk_add_to_album", { ids, albumId });
+}
+
 export async function setMediaFavorite(id: string, favorite: boolean): Promise<LibraryMetaMap> {
   if (!isTauriRuntime()) {
     return {};
@@ -403,6 +446,20 @@ export async function pickOverlayImage(title?: string): Promise<string | null> {
     return null;
   }
   return invoke<string | null>("pick_overlay_image", { title: title ?? null });
+}
+
+export async function pickBlacklistExe(title?: string): Promise<string | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  return invoke<string | null>("pick_blacklist_exe", { title: title ?? null });
+}
+
+export async function listRunningApps(): Promise<string[]> {
+  if (!isTauriRuntime()) {
+    return [];
+  }
+  return invoke<string[]>("list_running_apps");
 }
 
 export async function previewOverlay(params?: {

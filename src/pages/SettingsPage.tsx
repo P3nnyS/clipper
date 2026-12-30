@@ -31,8 +31,10 @@ import { SUPPORTED_LANGUAGES, useI18n } from "../i18n";
 import {
   listMicDevices,
   listMonitors,
+  listRunningApps,
   openClipsFolder,
   openLogsFolder,
+  pickBlacklistExe,
   pickClipsDirectory,
   pickOverlayImage,
   pickSoundFile,
@@ -100,6 +102,10 @@ export function SettingsPage({
   const [overlayActionError, setOverlayActionError] = useState<string | null>(null);
   const [soundActionError, setSoundActionError] = useState<string | null>(null);
   const [privacyInput, setPrivacyInput] = useState("");
+  const [runningAppsOpen, setRunningAppsOpen] = useState(false);
+  const [runningApps, setRunningApps] = useState<string[]>([]);
+  const [runningAppsLoading, setRunningAppsLoading] = useState(false);
+  const runningAppsRef = useRef<HTMLDivElement | null>(null);
 
   // Searchable Language Picker state
   const [langOpen, setLangOpen] = useState(false);
@@ -153,6 +159,24 @@ export function SettingsPage({
       window.removeEventListener("keydown", onEsc);
     };
   }, [langOpen]);
+
+  useEffect(() => {
+    if (!runningAppsOpen) return;
+    const onOutside = (event: MouseEvent) => {
+      if (runningAppsRef.current && !runningAppsRef.current.contains(event.target as Node)) {
+        setRunningAppsOpen(false);
+      }
+    };
+    const onEsc = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setRunningAppsOpen(false);
+    };
+    document.addEventListener("mousedown", onOutside);
+    window.addEventListener("keydown", onEsc);
+    return () => {
+      document.removeEventListener("mousedown", onOutside);
+      window.removeEventListener("keydown", onEsc);
+    };
+  }, [runningAppsOpen]);
 
   const activeLangOption = useMemo(
     () => SUPPORTED_LANGUAGES.find((item) => item.code === lang) ?? SUPPORTED_LANGUAGES[0],
@@ -554,6 +578,85 @@ export function SettingsPage({
                 <Plus className="h-3.5 w-3.5" />
                 {t("settings.privacyAdd")}
               </button>
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => {
+                  void pickBlacklistExe(t("settings.privacyBrowse")).then((picked) => {
+                    if (!picked) return;
+                    const nextList = [...(settings?.privacyBlacklist ?? []), picked];
+                    void onPatchSettings({ privacyBlacklist: nextList });
+                  });
+                }}
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-line-strong bg-elevated px-2.5 text-xs font-medium text-ink hover:bg-interactive disabled:opacity-45"
+              >
+                <FolderOpen className="h-3.5 w-3.5" />
+                {t("settings.privacyBrowse")}
+              </button>
+              <div ref={runningAppsRef} className="relative">
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => {
+                    const nextOpen = !runningAppsOpen;
+                    setRunningAppsOpen(nextOpen);
+                    if (nextOpen) {
+                      setRunningAppsLoading(true);
+                      void listRunningApps()
+                        .then((list) => setRunningApps(list))
+                        .finally(() => setRunningAppsLoading(false));
+                    }
+                  }}
+                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-line-strong bg-elevated px-2.5 text-xs font-medium text-ink hover:bg-interactive disabled:opacity-45"
+                >
+                  <span>{t("settings.privacyRunningApps")}</span>
+                  <ChevronDown className="h-3.5 w-3.5 opacity-75" />
+                </button>
+                {runningAppsOpen && (
+                  <div className="absolute start-0 top-full z-30 mt-1.5 w-60 rounded-xl border border-line-strong bg-[#151a23] p-1.5 shadow-2xl">
+                    {runningAppsLoading ? (
+                      <p className="px-2 py-2 text-[11px] text-ink-subtle">
+                        {t("settings.monitorsLoading")}
+                      </p>
+                    ) : runningApps.length === 0 ? (
+                      <p className="px-2 py-2 text-[11px] text-ink-subtle">
+                        {t("settings.privacyNoRunningApps")}
+                      </p>
+                    ) : (
+                      <div className="max-h-52 space-y-0.5 overflow-y-auto">
+                        {runningApps.map((exe) => {
+                          const exists = (settings?.privacyBlacklist ?? []).some(
+                            (x) => x.toLowerCase() === exe.toLowerCase(),
+                          );
+                          return (
+                            <button
+                              key={exe}
+                              type="button"
+                              disabled={exists}
+                              onClick={() => {
+                                const nextList = [
+                                  ...(settings?.privacyBlacklist ?? []),
+                                  exe,
+                                ];
+                                void onPatchSettings({ privacyBlacklist: nextList });
+                                setRunningAppsOpen(false);
+                              }}
+                              className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-start font-mono text-[11px] text-ink hover:bg-elevated disabled:opacity-45"
+                            >
+                              <span className="truncate">{exe}</span>
+                              {exists ? (
+                                <Check className="h-3 w-3 shrink-0 text-ok" />
+                              ) : (
+                                <Plus className="h-3 w-3 shrink-0 text-ink-subtle" />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
             {(settings?.privacyBlacklist ?? []).length > 0 && (
               <div className="flex flex-wrap gap-1.5">

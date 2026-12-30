@@ -1,16 +1,22 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   addManualBookmark,
+  bulkAddToAlbum,
   bulkDeleteClips,
   bulkUpdateLibraryMeta,
+  createAlbum,
+  deleteAlbum,
   getAppSnapshot,
   getLibraryMeta,
   hideToTray,
   isTauriRuntime,
+  listAlbums,
   listClips,
   quitApp,
+  renameAlbum,
   reprobeEncoders,
   saveClipNow,
+  setMediaAlbums,
   setMediaFavorite,
   setMediaTags,
   takeScreenshotNow,
@@ -28,6 +34,7 @@ import {
   updateSettings,
 } from "../lib/ipc";
 import type {
+  Album,
   AppSnapshot,
   ClipItem,
   ClipSavePayload,
@@ -40,6 +47,7 @@ interface UseAppStateResult {
   snapshot: AppSnapshot | null;
   clips: ClipItem[];
   libraryMeta: LibraryMetaMap;
+  albums: Album[];
   clipsLoading: boolean;
   isSavingClip: boolean;
   isTakingScreenshot: boolean;
@@ -56,6 +64,11 @@ interface UseAppStateResult {
   refreshClips: () => Promise<void>;
   toggleFavorite: (id: string) => Promise<void>;
   updateMediaTags: (id: string, tags: string[]) => Promise<void>;
+  updateMediaAlbums: (id: string, albumIds: string[]) => Promise<void>;
+  createNewAlbum: (name: string, color?: string) => Promise<void>;
+  renameExistingAlbum: (id: string, name: string) => Promise<void>;
+  deleteExistingAlbum: (id: string) => Promise<void>;
+  bulkAddMediaToAlbum: (ids: string[], albumId: string) => Promise<void>;
   bulkUpdateMeta: (params: {
     ids: string[];
     favorite?: boolean;
@@ -76,6 +89,7 @@ export function useAppState(): UseAppStateResult {
   const [snapshot, setSnapshot] = useState<AppSnapshot | null>(null);
   const [clips, setClips] = useState<ClipItem[]>([]);
   const [libraryMeta, setLibraryMeta] = useState<LibraryMetaMap>({});
+  const [albums, setAlbums] = useState<Album[]>([]);
   const [clipsLoading, setClipsLoading] = useState(false);
   const [isSavingClip, setIsSavingClip] = useState(false);
   const [isTakingScreenshot, setIsTakingScreenshot] = useState(false);
@@ -86,8 +100,14 @@ export function useAppState(): UseAppStateResult {
 
   const refreshLibraryMeta = useCallback(async () => {
     try {
-      const next = await getLibraryMeta();
+      const [next, nextAlbums] = await Promise.all([
+        getLibraryMeta(),
+        listAlbums().catch(() => null),
+      ]);
       setLibraryMeta(next);
+      if (nextAlbums) {
+        setAlbums(nextAlbums);
+      }
     } catch {
       // Ignore transient meta load failures.
     }
@@ -96,7 +116,11 @@ export function useAppState(): UseAppStateResult {
   const refreshClips = useCallback(async () => {
     setClipsLoading(true);
     try {
-      const [items, meta] = await Promise.all([listClips(), getLibraryMeta().catch(() => null)]);
+      const [items, meta, nextAlbums] = await Promise.all([
+        listClips(),
+        getLibraryMeta().catch(() => null),
+        listAlbums().catch(() => null),
+      ]);
       // Preserve in-flight placeholder cards not yet finalized on disk.
       setClips((prev) => {
         const incomingIds = new Set(items.map((item) => item.id));
@@ -105,6 +129,9 @@ export function useAppState(): UseAppStateResult {
       });
       if (meta) {
         setLibraryMeta(meta);
+      }
+      if (nextAlbums) {
+        setAlbums(nextAlbums);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -459,6 +486,54 @@ export function useAppState(): UseAppStateResult {
     }
   }, []);
 
+  const updateMediaAlbums = useCallback(async (id: string, albumIds: string[]) => {
+    try {
+      const next = await setMediaAlbums(id, albumIds);
+      setLibraryMeta(next);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
+  const createNewAlbum = useCallback(async (name: string, color?: string) => {
+    try {
+      const next = await createAlbum(name, color);
+      setAlbums(next);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
+  const renameExistingAlbum = useCallback(async (id: string, name: string) => {
+    try {
+      const next = await renameAlbum(id, name);
+      setAlbums(next);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
+  const deleteExistingAlbum = useCallback(async (id: string) => {
+    try {
+      const nextAlbums = await deleteAlbum(id);
+      setAlbums(nextAlbums);
+      const nextMeta = await getLibraryMeta().catch(() => null);
+      if (nextMeta) setLibraryMeta(nextMeta);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
+  const bulkAddMediaToAlbum = useCallback(async (ids: string[], albumId: string) => {
+    if (ids.length === 0) return;
+    try {
+      const next = await bulkAddToAlbum(ids, albumId);
+      setLibraryMeta(next);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
   const bulkUpdateMeta = useCallback(
     async (params: { ids: string[]; favorite?: boolean; addTag?: string }) => {
       if (params.ids.length === 0) return;
@@ -508,6 +583,7 @@ export function useAppState(): UseAppStateResult {
     snapshot,
     clips,
     libraryMeta,
+    albums,
     clipsLoading,
     isSavingClip,
     isTakingScreenshot,
@@ -524,6 +600,11 @@ export function useAppState(): UseAppStateResult {
     refreshClips,
     toggleFavorite,
     updateMediaTags,
+    updateMediaAlbums,
+    createNewAlbum,
+    renameExistingAlbum,
+    deleteExistingAlbum,
+    bulkAddMediaToAlbum,
     bulkUpdateMeta,
     bulkRemoveClips,
     captureClipNow,

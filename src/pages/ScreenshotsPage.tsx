@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Copy,
   Crop,
+  FolderHeart,
   FolderOpen,
   Image as ImageIcon,
   Loader2,
@@ -31,7 +32,8 @@ import {
   toAssetUrl,
 } from "../lib/ipc";
 import { cn, formatBytes, formatClipDate } from "../lib/utils";
-import type { AppSnapshot, ClipItem, LibraryMetaMap } from "../types/app";
+import type { Album, AppSnapshot, ClipItem, LibraryMetaMap } from "../types/app";
+import { AlbumFilterBar, AlbumMenuButton } from "../components/ui/AlbumControls";
 import { extractAppPrefix, TagPillsEditor } from "../components/ui/TagPillsEditor";
 
 type SortMode = "newest" | "largest";
@@ -40,6 +42,7 @@ interface ScreenshotsPageProps {
   snapshot: AppSnapshot | null;
   screenshots: ClipItem[];
   libraryMeta: LibraryMetaMap;
+  albums: Album[];
   mediaVersions: Record<string, number>;
   loading: boolean;
   isTakingScreenshot: boolean;
@@ -51,6 +54,11 @@ interface ScreenshotsPageProps {
   onDeleted: (id: string) => void;
   onToggleFavorite: (id: string) => void;
   onUpdateTags: (id: string, tags: string[]) => void;
+  onUpdateAlbums: (id: string, albumIds: string[]) => void;
+  onCreateAlbum: (name: string, color?: string) => Promise<void> | void;
+  onRenameAlbum: (id: string, name: string) => Promise<void> | void;
+  onDeleteAlbum: (id: string) => Promise<void> | void;
+  onBulkAddToAlbum: (ids: string[], albumId: string) => void;
   onBulkUpdateMeta: (params: { ids: string[]; favorite?: boolean; addTag?: string }) => void;
   onBulkDelete: (items: ClipItem[]) => void;
 }
@@ -59,6 +67,7 @@ export function ScreenshotsPage({
   snapshot,
   screenshots,
   libraryMeta,
+  albums,
   mediaVersions,
   loading,
   isTakingScreenshot,
@@ -70,15 +79,23 @@ export function ScreenshotsPage({
   onDeleted,
   onToggleFavorite,
   onUpdateTags,
+  onUpdateAlbums,
+  onCreateAlbum,
+  onRenameAlbum,
+  onDeleteAlbum,
+  onBulkAddToAlbum,
   onBulkUpdateMeta,
   onBulkDelete,
 }: ScreenshotsPageProps) {
   const { t, lang } = useI18n();
+  const [activeTab, setActiveTab] = useState<"screenshots" | "gifs">("screenshots");
   const [query, setQuery] = useState("");
   const [sortMode, setSortMode] = useState<SortMode>("newest");
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [appFilter, setAppFilter] = useState<string | null>(null);
   const [tagFilter, setTagFilter] = useState<string | null>(null);
+  const [albumFilter, setAlbumFilter] = useState<string | null>(null);
+  const [showBulkAlbum, setShowBulkAlbum] = useState(false);
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [bulkTagInput, setBulkTagInput] = useState("");
@@ -100,30 +117,41 @@ export function ScreenshotsPage({
 
   const screenshotHotkey = snapshot?.settings.screenshotHotkey ?? "Ctrl+Shift+F11";
 
+  const pngItems = useMemo(
+    () => screenshots.filter((s) => s.mediaKind !== "gif"),
+    [screenshots],
+  );
+  const gifItems = useMemo(
+    () => screenshots.filter((s) => s.mediaKind === "gif"),
+    [screenshots],
+  );
+  const activeItems = activeTab === "gifs" ? gifItems : pngItems;
+
   const appChips = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const s of screenshots) {
+    for (const s of activeItems) {
       const p = extractAppPrefix(s.fileName);
       counts.set(p, (counts.get(p) ?? 0) + 1);
     }
     return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 10);
-  }, [screenshots]);
+  }, [activeItems]);
 
   const allTags = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const s of screenshots) {
+    for (const s of activeItems) {
       for (const tg of libraryMeta[s.id]?.tags ?? []) {
         counts.set(tg, (counts.get(tg) ?? 0) + 1);
       }
     }
     return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 12);
-  }, [screenshots, libraryMeta]);
+  }, [activeItems, libraryMeta]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLocaleLowerCase(lang);
-    const list = screenshots.filter((item) => {
+    const list = activeItems.filter((item) => {
       const meta = libraryMeta[item.id];
       if (favoritesOnly && !meta?.favorite) return false;
+      if (albumFilter && !(meta?.albumIds ?? []).includes(albumFilter)) return false;
       if (appFilter && extractAppPrefix(item.fileName) !== appFilter) return false;
       if (tagFilter && !(meta?.tags ?? []).includes(tagFilter)) return false;
       if (!q) return true;
@@ -142,7 +170,7 @@ export function ScreenshotsPage({
       );
     }
     return list;
-  }, [screenshots, libraryMeta, favoritesOnly, appFilter, tagFilter, query, sortMode, lang]);
+  }, [activeItems, libraryMeta, favoritesOnly, albumFilter, appFilter, tagFilter, query, sortMode, lang]);
 
   const toggleSelected = (id: string) => {
     setSelectedIds((prev) => {
@@ -218,8 +246,8 @@ export function ScreenshotsPage({
   }, [handleClosePreview, nextShot, onSetPreviewScreenshot, prevShot, previewScreenshot, zoom]);
 
   const totalSizeBytes = useMemo(
-    () => screenshots.reduce((sum, item) => sum + item.sizeBytes, 0),
-    [screenshots],
+    () => activeItems.reduce((sum, item) => sum + item.sizeBytes, 0),
+    [activeItems],
   );
 
   const handleDelete = async (item: ClipItem) => {
@@ -297,20 +325,27 @@ export function ScreenshotsPage({
         <div>
           <h1 className="text-xl font-bold tracking-tight text-ink">{t("title.screenshots")}</h1>
           <p className="mt-1 text-xs text-ink-muted">
-            {screenshots.length > 0
-              ? t("screenshots.summary", {
-                  count: screenshots.length,
-                  bytes: formatBytes(totalSizeBytes),
-                  hotkey: screenshotHotkey,
-                })
-              : t("screenshots.emptyHint", { hotkey: screenshotHotkey })}
+            {activeTab === "gifs"
+              ? activeItems.length > 0
+                ? t("gifs.summary", {
+                    count: activeItems.length,
+                    bytes: formatBytes(totalSizeBytes),
+                  })
+                : t("gifs.emptyHint")
+              : activeItems.length > 0
+                ? t("screenshots.summary", {
+                    count: activeItems.length,
+                    bytes: formatBytes(totalSizeBytes),
+                    hotkey: screenshotHotkey,
+                  })
+                : t("screenshots.emptyHint", { hotkey: screenshotHotkey })}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => void openClipsFolder("screenshots")}
+            onClick={() => void openClipsFolder(activeTab === "gifs" ? "exports" : "screenshots")}
             title={t("common.revealInFolder")}
             className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line-strong bg-elevated px-3 text-xs font-medium text-ink transition-colors hover:bg-interactive"
           >
@@ -350,6 +385,61 @@ export function ScreenshotsPage({
       </div>
 
       <div className="space-y-2.5">
+        <div className="flex w-fit items-center gap-1 self-start rounded-xl border border-line bg-surface p-1">
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab("screenshots");
+              setAppFilter(null);
+              setTagFilter(null);
+              setSelectedIds(new Set());
+              setConfirmBulkDelete(false);
+            }}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors",
+              activeTab === "screenshots"
+                ? "bg-accent text-[#141008]"
+                : "text-ink-muted hover:bg-elevated hover:text-ink",
+            )}
+          >
+            <span>{t("screenshots.tabScreenshots")}</span>
+            <span
+              className={cn(
+                "rounded px-1.5 py-0.5 font-mono text-[10px]",
+                activeTab === "screenshots" ? "bg-[#141008]/15" : "bg-canvas text-ink-subtle",
+              )}
+            >
+              {pngItems.length}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab("gifs");
+              setAppFilter(null);
+              setTagFilter(null);
+              setSelectedIds(new Set());
+              setConfirmBulkDelete(false);
+            }}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors",
+              activeTab === "gifs"
+                ? "bg-accent text-[#141008]"
+                : "text-ink-muted hover:bg-elevated hover:text-ink",
+            )}
+          >
+            <span>{t("screenshots.tabGifs")}</span>
+            <span
+              className={cn(
+                "rounded px-1.5 py-0.5 font-mono text-[10px]",
+                activeTab === "gifs" ? "bg-[#141008]/15" : "bg-canvas text-ink-subtle",
+              )}
+            >
+              {gifItems.length}
+            </span>
+          </button>
+        </div>
+
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="relative min-w-[200px] max-w-sm flex-1">
             <Search className="pointer-events-none absolute start-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-subtle" />
@@ -481,6 +571,17 @@ export function ScreenshotsPage({
             ))}
           </div>
         )}
+
+        <AlbumFilterBar
+          albums={albums}
+          items={activeItems}
+          libraryMeta={libraryMeta}
+          activeAlbumId={albumFilter}
+          onSelectAlbum={setAlbumFilter}
+          onCreateAlbum={onCreateAlbum}
+          onRenameAlbum={onRenameAlbum}
+          onDeleteAlbum={onDeleteAlbum}
+        />
       </div>
 
       {actionError && (
@@ -495,14 +596,20 @@ export function ScreenshotsPage({
             <ImageIcon className="h-7 w-7" />
           </div>
           <h2 className="text-lg font-semibold tracking-tight text-ink">
-            {query ? t("screenshots.noMatch") : t("screenshots.emptyTitle")}
+            {query
+              ? t("screenshots.noMatch")
+              : activeTab === "gifs"
+                ? t("gifs.emptyTitle")
+                : t("screenshots.emptyTitle")}
           </h2>
           <p className="mt-2 max-w-md text-xs leading-relaxed text-ink-muted">
             {query
               ? t("screenshots.noMatchDesc")
-              : t("screenshots.emptyDesc", { hotkey: screenshotHotkey })}
+              : activeTab === "gifs"
+                ? t("gifs.emptyDesc")
+                : t("screenshots.emptyDesc", { hotkey: screenshotHotkey })}
           </p>
-          {!query && (
+          {!query && activeTab === "screenshots" && (
             <button
               type="button"
               disabled={isTakingScreenshot}
@@ -521,8 +628,13 @@ export function ScreenshotsPage({
             const imgUrl = ver ? `${toAssetUrl(item.path)}?v=${ver}` : toAssetUrl(item.path);
             const isConfirming = confirmDeleteId === item.id;
             const isDeleting = deletingId === item.id;
+            const isGif = item.mediaKind === "gif";
             const resolutionBadge =
-              item.width && item.height ? `${item.width}×${item.height}` : "PNG";
+              item.width && item.height
+                ? `${item.width}×${item.height}`
+                : isGif
+                  ? "GIF"
+                  : "PNG";
             const meta = libraryMeta[item.id];
             const isFav = Boolean(meta?.favorite);
             const isSelected = selectedIds.has(item.id);
@@ -566,7 +678,7 @@ export function ScreenshotsPage({
 
                   <span className="absolute start-2.5 top-2.5 inline-flex items-center gap-1 rounded bg-accent/90 px-1.5 py-0.5 text-[10px] font-semibold text-[#141008]">
                     <ImageIcon className="h-2.5 w-2.5" />
-                    {t("screenshots.badge")}
+                    {isGif ? "GIF" : t("screenshots.badge")}
                   </span>
 
                   <span className="absolute bottom-2.5 end-2.5 rounded bg-black/80 px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-white">
@@ -614,7 +726,7 @@ export function ScreenshotsPage({
                 <div className="flex flex-1 flex-col gap-2.5 p-3">
                   <div className="min-w-0">
                     <p className="truncate text-xs font-semibold text-ink" title={item.fileName}>
-                      {item.fileName.replace(/\.png$/i, "")}
+                      {item.fileName.replace(/\.(png|gif)$/i, "")}
                     </p>
                     <p className="mt-0.5 flex items-center gap-2 text-[11px] tabular-nums text-ink-subtle">
                       <span>{formatClipDate(item.createdAtUnixSecs, lang)}</span>
@@ -645,16 +757,26 @@ export function ScreenshotsPage({
                       {t("common.preview")}
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={() => onEditScreenshot(item)}
-                      title={t("screenshots.crop")}
-                      aria-label={t("screenshots.crop")}
-                      className="inline-flex items-center justify-center gap-1 rounded-lg border border-line bg-canvas px-2 py-1.5 text-[11px] font-medium text-ink-muted transition-colors hover:border-accent/45 hover:bg-interactive hover:text-accent-bright"
-                    >
-                      <Crop className="h-3 w-3" />
-                      {t("screenshots.crop")}
-                    </button>
+                    {!isGif && (
+                      <button
+                        type="button"
+                        onClick={() => onEditScreenshot(item)}
+                        title={t("screenshots.crop")}
+                        aria-label={t("screenshots.crop")}
+                        className="inline-flex items-center justify-center gap-1 rounded-lg border border-line bg-canvas px-2 py-1.5 text-[11px] font-medium text-ink-muted transition-colors hover:border-accent/45 hover:bg-interactive hover:text-accent-bright"
+                      >
+                        <Crop className="h-3 w-3" />
+                        {t("screenshots.crop")}
+                      </button>
+                    )}
+
+                    <AlbumMenuButton
+                      albums={albums}
+                      assignedIds={meta?.albumIds ?? []}
+                      onChange={(next) => onUpdateAlbums(item.id, next)}
+                      onCreateAlbum={onCreateAlbum}
+                      compact
+                    />
 
                     <button
                       type="button"
@@ -811,6 +933,41 @@ export function ScreenshotsPage({
                 {t("library.bulkAddTag")}
               </button>
             )}
+            <div className="relative">
+              <button
+                type="button"
+                disabled={selectedItems.length === 0 || albums.length === 0}
+                onClick={() => setShowBulkAlbum((prev) => !prev)}
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-line-strong bg-elevated px-2.5 text-[11px] font-medium text-ink hover:bg-interactive disabled:opacity-40"
+              >
+                <FolderHeart className="h-3 w-3 text-accent-bright" />
+                {t("albums.bulkAdd")}
+              </button>
+              {showBulkAlbum && albums.length > 0 && (
+                <div className="absolute bottom-full end-0 mb-1.5 w-48 rounded-xl border border-line-strong bg-[#151a23] p-1.5 shadow-2xl">
+                  {albums.map((alb) => (
+                    <button
+                      key={alb.id}
+                      type="button"
+                      onClick={() => {
+                        onBulkAddToAlbum(
+                          selectedItems.map((s) => s.id),
+                          alb.id,
+                        );
+                        setShowBulkAlbum(false);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-ink hover:bg-elevated"
+                    >
+                      <span
+                        className="h-2.5 w-2.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: alb.color }}
+                      />
+                      <span className="truncate">{alb.name}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
             {confirmBulkDelete ? (
               <div className="flex items-center gap-1">
                 <button
@@ -888,6 +1045,14 @@ export function ScreenshotsPage({
                 compact
                 darkSurface
               />
+              <AlbumMenuButton
+                albums={albums}
+                assignedIds={libraryMeta[previewScreenshot.id]?.albumIds ?? []}
+                onChange={(next) => onUpdateAlbums(previewScreenshot.id, next)}
+                onCreateAlbum={onCreateAlbum}
+                compact
+                darkSurface
+              />
               <button
                 type="button"
                 onClick={() => onToggleFavorite(previewScreenshot.id)}
@@ -932,28 +1097,32 @@ export function ScreenshotsPage({
                 )}
               </button>
 
-              <button
-                type="button"
-                onClick={() => onEditScreenshot(previewScreenshot)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 text-xs font-semibold text-[#141008] hover:bg-accent-bright"
-              >
-                <Crop className="h-3.5 w-3.5" />
-                {t("screenshots.crop")}
-              </button>
+              {previewScreenshot.mediaKind !== "gif" && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onEditScreenshot(previewScreenshot)}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 text-xs font-semibold text-[#141008] hover:bg-accent-bright"
+                  >
+                    <Crop className="h-3.5 w-3.5" />
+                    {t("screenshots.crop")}
+                  </button>
 
-              <button
-                type="button"
-                disabled={copying}
-                onClick={() => void handleCopyImage(previewScreenshot)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-accent/40 bg-accent-soft px-3 text-xs font-semibold text-accent-bright hover:bg-accent/25 disabled:opacity-50"
-              >
-                {copying ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Copy className="h-3.5 w-3.5" />
-                )}
-                {t("screenshots.copyImage")}
-              </button>
+                  <button
+                    type="button"
+                    disabled={copying}
+                    onClick={() => void handleCopyImage(previewScreenshot)}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-accent/40 bg-accent-soft px-3 text-xs font-semibold text-accent-bright hover:bg-accent/25 disabled:opacity-50"
+                  >
+                    {copying ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                    {t("screenshots.copyImage")}
+                  </button>
+                </>
+              )}
 
               <button
                 type="button"

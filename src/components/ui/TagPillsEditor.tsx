@@ -5,7 +5,7 @@ import { cn } from "../../lib/utils";
 
 /** Extracts app/source prefix from Clipper filenames (`Valorant_2026-12-26_12-00-00.mp4` → `Valorant`). */
 export function extractAppPrefix(fileName: string): string {
-  const stem = fileName.replace(/\.(mp4|png)$/i, "");
+  const stem = fileName.replace(/\.(mp4|png|gif)$/i, "");
   const m = /^(.+?)_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}/.exec(stem);
   return m ? m[1] : stem.split("_")[0] || stem;
 }

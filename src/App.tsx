@@ -27,6 +27,7 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
     snapshot,
     clips,
     libraryMeta,
+    albums,
     clipsLoading,
     isSavingClip,
     isTakingScreenshot,
@@ -43,6 +44,11 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
     refreshClips,
     toggleFavorite,
     updateMediaTags,
+    updateMediaAlbums,
+    createNewAlbum,
+    renameExistingAlbum,
+    deleteExistingAlbum,
+    bulkAddMediaToAlbum,
     bulkUpdateMeta,
     bulkRemoveClips,
     captureClipNow,
@@ -56,10 +62,14 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
   } = ctrl;
 
   const videoClips = useMemo(
-    () => clips.filter((item) => item.mediaKind !== "screenshot"),
+    () => clips.filter((item) => item.mediaKind === "video" || item.mediaKind === "recording"),
     [clips],
   );
-  const screenshots = useMemo(
+  const screenshotsAndGifs = useMemo(
+    () => clips.filter((item) => item.mediaKind === "screenshot" || item.mediaKind === "gif"),
+    [clips],
+  );
+  const pngScreenshots = useMemo(
     () => clips.filter((item) => item.mediaKind === "screenshot"),
     [clips],
   );
@@ -91,7 +101,7 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
           onSelectPage={setActivePage}
           snapshot={snapshot}
           clipsCount={videoClips.length}
-          screenshotsCount={screenshots.length}
+          screenshotsCount={screenshotsAndGifs.length}
           isBusy={isBusy}
           isSavingClip={isSavingClip}
           onToggleRecording={() => void toggleRecording()}
@@ -123,6 +133,7 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
               snapshot={snapshot}
               clips={videoClips}
               libraryMeta={libraryMeta}
+              albums={albums}
               mediaVersions={mediaVersions}
               clipsLoading={clipsLoading}
               isSavingClip={isSavingClip}
@@ -131,6 +142,11 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
               onClipDeleted={removeClipLocal}
               onToggleFavorite={(id) => void toggleFavorite(id)}
               onUpdateTags={(id, tags) => void updateMediaTags(id, tags)}
+              onUpdateAlbums={(id, albumIds) => void updateMediaAlbums(id, albumIds)}
+              onCreateAlbum={(name, color) => createNewAlbum(name, color)}
+              onRenameAlbum={(id, name) => renameExistingAlbum(id, name)}
+              onDeleteAlbum={(id) => deleteExistingAlbum(id)}
+              onBulkAddToAlbum={(ids, albumId) => void bulkAddMediaToAlbum(ids, albumId)}
               onBulkUpdateMeta={(p) => void bulkUpdateMeta(p)}
               onBulkDelete={(items) => void bulkRemoveClips(items)}
               onOpenInEditor={handleOpenInEditor}
@@ -141,8 +157,9 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
           {activePage === "screenshots" && (
             <ScreenshotsPage
               snapshot={snapshot}
-              screenshots={screenshots}
+              screenshots={screenshotsAndGifs}
               libraryMeta={libraryMeta}
+              albums={albums}
               mediaVersions={mediaVersions}
               loading={clipsLoading}
               isTakingScreenshot={isTakingScreenshot}
@@ -154,6 +171,11 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
               onDeleted={removeClipLocal}
               onToggleFavorite={(id) => void toggleFavorite(id)}
               onUpdateTags={(id, tags) => void updateMediaTags(id, tags)}
+              onUpdateAlbums={(id, albumIds) => void updateMediaAlbums(id, albumIds)}
+              onCreateAlbum={(name, color) => createNewAlbum(name, color)}
+              onRenameAlbum={(id, name) => renameExistingAlbum(id, name)}
+              onDeleteAlbum={(id) => deleteExistingAlbum(id)}
+              onBulkAddToAlbum={(ids, albumId) => void bulkAddMediaToAlbum(ids, albumId)}
               onBulkUpdateMeta={(p) => void bulkUpdateMeta(p)}
               onBulkDelete={(items) => void bulkRemoveClips(items)}
             />
@@ -182,15 +204,18 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
               editorMode={editorMode}
               onChangeEditorMode={setEditorMode}
               clips={videoClips.filter((c) => !c.isProcessing)}
-              screenshots={screenshots}
+              screenshots={pngScreenshots}
               selectedClip={editingClip}
               selectedScreenshot={editingScreenshot}
               libraryMeta={libraryMeta}
+              albums={albums}
               mediaVersions={mediaVersions}
               clipsDir={snapshot?.settings.clipsDir ?? ""}
               activeEncoderName={snapshot?.encoderReport.active?.ffmpegName}
               onToggleFavorite={(id) => void toggleFavorite(id)}
               onUpdateTags={(id, tags) => void updateMediaTags(id, tags)}
+              onUpdateAlbums={(id, albumIds) => void updateMediaAlbums(id, albumIds)}
+              onCreateAlbum={(name, color) => createNewAlbum(name, color)}
               onSelectClip={setEditingClip}
               onSelectScreenshot={setEditingScreenshot}
               onClipUpdated={(updated, overwritten) => {

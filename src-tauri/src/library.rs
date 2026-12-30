@@ -138,6 +138,7 @@ pub enum MediaKind {
     Video,
     Recording,
     Screenshot,
+    Gif,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -235,6 +236,22 @@ pub fn parse_png_dimensions(path: &Path) -> Option<(u32, u32)> {
     }
     let width = u32::from_be_bytes([header[16], header[17], header[18], header[19]]);
     let height = u32::from_be_bytes([header[20], header[21], header[22], header[23]]);
+    if width == 0 || height == 0 {
+        return None;
+    }
+    Some((width, height))
+}
+
+/// Reads width and height from a GIF file's 10-byte logical screen descriptor header.
+pub fn parse_gif_dimensions(path: &Path) -> Option<(u32, u32)> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut header = [0u8; 10];
+    file.read_exact(&mut header).ok()?;
+    if &header[0..6] != b"GIF87a" && &header[0..6] != b"GIF89a" {
+        return None;
+    }
+    let width = u16::from_le_bytes([header[6], header[7]]) as u32;
+    let height = u16::from_le_bytes([header[8], header[9]]) as u32;
     if width == 0 || height == 0 {
         return None;
     }
@@ -1030,6 +1047,7 @@ pub fn list_clips(ffmpeg_path: Option<&Path>, clips_dir: &Path) -> Vec<ClipItem>
         clips_subdir(clips_dir),
         screenshots_subdir(clips_dir),
         recordings_subdir(clips_dir),
+        exports_subdir(clips_dir),
     ];
 
     let mut seen_paths = std::collections::HashSet::new();
@@ -1038,6 +1056,7 @@ pub fn list_clips(ffmpeg_path: Option<&Path>, clips_dir: &Path) -> Vec<ClipItem>
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };
+        let is_exports_dir = dir == exports_subdir(clips_dir);
         for entry in entries.flatten() {
             let path = entry.path();
             if !path.is_file() {
@@ -1052,7 +1071,41 @@ pub fn list_clips(ffmpeg_path: Option<&Path>, clips_dir: &Path) -> Vec<ClipItem>
                 continue;
             };
             let lower = name.to_lowercase();
-            if lower.ends_with(".part.mp4") || lower.ends_with(".part.png") {
+            if lower.ends_with(".part.mp4")
+                || lower.ends_with(".part.png")
+                || lower.ends_with(".part.gif")
+            {
+                continue;
+            }
+
+            if is_exports_dir && lower.ends_with(".gif") {
+                let (width, height) = parse_gif_dimensions(&path)
+                    .map(|(w, h)| (Some(w), Some(h)))
+                    .unwrap_or((None, None));
+                if let Ok(meta) = entry.metadata() {
+                    let created_at_unix_secs = meta
+                        .created()
+                        .or_else(|_| meta.modified())
+                        .ok()
+                        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0);
+                    let path_str = path.to_string_lossy().into_owned();
+                    items.push(ClipItem {
+                        id: media_item_id(clips_dir, &path),
+                        file_name: name.to_string(),
+                        path: path_str.clone(),
+                        media_kind: MediaKind::Gif,
+                        thumbnail_path: Some(path_str),
+                        size_bytes: meta.len(),
+                        duration_secs: 0.0,
+                        width,
+                        height,
+                        fps: None,
+                        created_at_unix_secs,
+                        is_processing: false,
+                    });
+                }
                 continue;
             }
 
@@ -2395,6 +2448,38 @@ mod tests {
         delete_clip(&root, &rec_new).unwrap();
         assert!(!rec_new.exists());
         assert!(!rec_new_thumb.exists());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn scans_exports_gif_with_dimensions_and_skips_part_files() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("clipper_gifs_scan_{nonce}"));
+        let exports_dir = exports_subdir(&root);
+        std::fs::create_dir_all(&exports_dir).unwrap();
+
+        // Valid GIF89a 480x270 header
+        let mut gif_bytes = b"GIF89a".to_vec();
+        gif_bytes.extend_from_slice(&480u16.to_le_bytes());
+        gif_bytes.extend_from_slice(&270u16.to_le_bytes());
+        gif_bytes.extend_from_slice(&[0u8; 4]);
+
+        let good = exports_dir.join("Valorant_2026-12-30.gif");
+        let part = exports_dir.join("Valorant_2026-12-30.part.gif");
+        std::fs::write(&good, &gif_bytes).unwrap();
+        std::fs::write(&part, &gif_bytes).unwrap();
+
+        let listed = list_clips(None, &root);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].media_kind, MediaKind::Gif);
+        assert_eq!(listed[0].id, "exports/Valorant_2026-12-30.gif");
+        assert_eq!(listed[0].width, Some(480));
+        assert_eq!(listed[0].height, Some(270));
+        assert!(listed[0].thumbnail_path.is_some());
 
         let _ = std::fs::remove_dir_all(&root);
     }

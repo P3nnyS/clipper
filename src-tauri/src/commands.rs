@@ -14,7 +14,7 @@ use crate::error::AppError;
 use crate::ffmpeg;
 use crate::hotkey;
 use crate::library::{self, ClipItem, EditorTimelineAssets, GifExportResult, CLIPS_CHANGED_EVENT};
-use crate::library_meta::{LibraryMetaManager, MediaMetaEntry, LIBRARY_META_CHANGED_EVENT};
+use crate::library_meta::{Album, LibraryMetaManager, MediaMetaEntry, LIBRARY_META_CHANGED_EVENT};
 use crate::monitor::{self, MonitorInfo};
 use crate::overlay;
 use crate::recorder;
@@ -387,6 +387,76 @@ pub fn get_library_meta(
     meta: State<'_, LibraryMetaManager>,
 ) -> HashMap<String, MediaMetaEntry> {
     meta.snapshot()
+}
+
+#[tauri::command]
+pub fn list_albums(meta: State<'_, LibraryMetaManager>) -> Vec<Album> {
+    meta.albums_snapshot()
+}
+
+#[tauri::command]
+pub fn create_album(
+    app: AppHandle,
+    meta: State<'_, LibraryMetaManager>,
+    name: String,
+    color: Option<String>,
+) -> Result<Vec<Album>, AppError> {
+    let next = meta
+        .create_album(&name, color.as_deref())
+        .map_err(AppError::Clip)?;
+    let _ = app.emit(LIBRARY_META_CHANGED_EVENT, ());
+    Ok(next)
+}
+
+#[tauri::command]
+pub fn rename_album(
+    app: AppHandle,
+    meta: State<'_, LibraryMetaManager>,
+    id: String,
+    name: String,
+) -> Result<Vec<Album>, AppError> {
+    let next = meta.rename_album(&id, &name).map_err(AppError::Clip)?;
+    let _ = app.emit(LIBRARY_META_CHANGED_EVENT, ());
+    Ok(next)
+}
+
+#[tauri::command]
+pub fn delete_album(
+    app: AppHandle,
+    meta: State<'_, LibraryMetaManager>,
+    id: String,
+) -> Result<Vec<Album>, AppError> {
+    let next = meta.delete_album(&id).map_err(AppError::Clip)?;
+    let _ = app.emit(LIBRARY_META_CHANGED_EVENT, ());
+    Ok(next)
+}
+
+#[tauri::command]
+pub fn set_media_albums(
+    app: AppHandle,
+    meta: State<'_, LibraryMetaManager>,
+    id: String,
+    album_ids: Vec<String>,
+) -> Result<HashMap<String, MediaMetaEntry>, AppError> {
+    let next = meta
+        .set_media_albums(&id, album_ids)
+        .map_err(AppError::Clip)?;
+    let _ = app.emit(LIBRARY_META_CHANGED_EVENT, ());
+    Ok(next)
+}
+
+#[tauri::command]
+pub fn bulk_add_to_album(
+    app: AppHandle,
+    meta: State<'_, LibraryMetaManager>,
+    ids: Vec<String>,
+    album_id: String,
+) -> Result<HashMap<String, MediaMetaEntry>, AppError> {
+    let next = meta
+        .bulk_add_to_album(&ids, &album_id)
+        .map_err(AppError::Clip)?;
+    let _ = app.emit(LIBRARY_META_CHANGED_EVENT, ());
+    Ok(next)
 }
 
 #[tauri::command]
@@ -801,6 +871,124 @@ pub fn resume_hotkey(app: AppHandle) -> Result<(), AppError> {
 pub fn hide_to_tray(app: AppHandle) -> Result<(), AppError> {
     window::hide_main_window(&app);
     Ok(())
+}
+
+#[tauri::command]
+pub async fn pick_blacklist_exe(
+    app: AppHandle,
+    title: Option<String>,
+) -> Result<Option<String>, AppError> {
+    let dialog_title = title.unwrap_or_else(|| "Select Executable".to_string());
+    let app_for_dialog = app.clone();
+    let picked = tokio::task::spawn_blocking(move || {
+        app_for_dialog
+            .dialog()
+            .file()
+            .set_title(&dialog_title)
+            .add_filter("Programs", &["exe"])
+            .blocking_pick_file()
+    })
+    .await
+    .map_err(|err| AppError::Settings(err.to_string()))?;
+
+    let Some(file) = picked else {
+        return Ok(None);
+    };
+    let path = PathBuf::from(file.to_string());
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|s| s.to_string());
+    Ok(name)
+}
+
+#[tauri::command]
+pub async fn list_running_apps() -> Result<Vec<String>, AppError> {
+    tokio::task::spawn_blocking(enumerate_running_app_exes)
+        .await
+        .map_err(|err| AppError::Settings(err.to_string()))
+}
+
+#[cfg(target_os = "windows")]
+fn enumerate_running_app_exes() -> Vec<String> {
+    use std::collections::BTreeSet;
+    use windows::core::{BOOL, PWSTR};
+    use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM};
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowTextLengthW, GetWindowThreadProcessId, IsWindowVisible,
+    };
+
+    unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        if !IsWindowVisible(hwnd).as_bool() || GetWindowTextLengthW(hwnd) <= 0 {
+            return BOOL(1);
+        }
+        let mut pid: u32 = 0;
+        let _ = GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == 0 {
+            return BOOL(1);
+        }
+        let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return BOOL(1);
+        };
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(
+            handle,
+            PROCESS_NAME_WIN32,
+            PWSTR(buf.as_mut_ptr()),
+            &mut len,
+        )
+        .is_ok();
+        let _ = CloseHandle(handle);
+        if ok && len > 0 {
+            let full = String::from_utf16_lossy(&buf[..len as usize]);
+            if let Some(name) = PathBuf::from(full)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(str::to_string)
+            {
+                let lower = name.to_ascii_lowercase();
+                if lower.ends_with(".exe")
+                    && !matches!(
+                        lower.as_str(),
+                        "clipper.exe"
+                            | "explorer.exe"
+                            | "applicationframehost.exe"
+                            | "textinputhost.exe"
+                            | "systemsettings.exe"
+                            | "searchhost.exe"
+                            | "shellexperiencehost.exe"
+                    )
+                {
+                    let set = &mut *(lparam.0 as *mut BTreeSet<(String, String)>);
+                    set.insert((lower, name));
+                }
+            }
+        }
+        BOOL(1)
+    }
+
+    let mut found: BTreeSet<(String, String)> = BTreeSet::new();
+    unsafe {
+        let _ = EnumWindows(Some(enum_proc), LPARAM((&mut found as *mut _) as isize));
+    }
+    let mut seen_lower = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for (lower, display) in found {
+        if seen_lower.insert(lower) {
+            out.push(display);
+        }
+    }
+    out
+}
+
+#[cfg(not(target_os = "windows"))]
+fn enumerate_running_app_exes() -> Vec<String> {
+    Vec::new()
 }
 
 #[tauri::command]

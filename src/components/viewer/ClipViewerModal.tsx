@@ -18,6 +18,7 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
+import { AlbumMenuButton } from "../ui/AlbumControls";
 import { TagPillsEditor } from "../ui/TagPillsEditor";
 import {
   type PlaybackRangeConstraint,
@@ -35,7 +36,7 @@ import {
   toAssetUrl,
 } from "../../lib/ipc";
 import { cn, formatBytes, formatClipDate, formatTimePrecise } from "../../lib/utils";
-import type { ClipItem } from "../../types/app";
+import type { Album, ClipItem } from "../../types/app";
 
 interface ClipViewerModalProps {
   clip: ClipItem;
@@ -43,8 +44,12 @@ interface ClipViewerModalProps {
   mediaVersion?: number;
   isFavorite?: boolean;
   tags?: string[];
+  albums?: Album[];
+  assignedAlbumIds?: string[];
   onToggleFavorite?: () => void;
   onUpdateTags?: (tags: string[]) => void;
+  onUpdateAlbums?: (albumIds: string[]) => void;
+  onCreateAlbum?: (name: string, color?: string) => Promise<void> | void;
   onClose: () => void;
   onSelectClip: (clip: ClipItem) => void;
   onOpenInEditor: (clip: ClipItem) => void;
@@ -59,8 +64,12 @@ export function ClipViewerModal({
   mediaVersion,
   isFavorite = false,
   tags = [],
+  albums = [],
+  assignedAlbumIds = [],
   onToggleFavorite,
   onUpdateTags,
+  onUpdateAlbums,
+  onCreateAlbum,
   onClose,
   onSelectClip,
   onOpenInEditor,
@@ -567,6 +576,16 @@ export function ClipViewerModal({
           <div className="flex shrink-0 items-center gap-2">
             {onUpdateTags && (
               <TagPillsEditor tags={tags} onChange={onUpdateTags} compact darkSurface />
+            )}
+            {onUpdateAlbums && (
+              <AlbumMenuButton
+                albums={albums}
+                assignedIds={assignedAlbumIds}
+                onChange={onUpdateAlbums}
+                onCreateAlbum={onCreateAlbum}
+                compact
+                darkSurface
+              />
             )}
             {onToggleFavorite && (
               <button

@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import { CropOverlay } from "../components/editor/CropOverlay";
 import { ScreenshotCropView } from "../components/editor/ScreenshotCropView";
+import { AlbumMenuButton } from "../components/ui/AlbumControls";
 import { TagPillsEditor } from "../components/ui/TagPillsEditor";
 import {
   type PlaybackRangeConstraint,
@@ -48,6 +49,7 @@ import {
 } from "../lib/ipc";
 import { cn, formatBytes, formatDuration, formatTimePrecise } from "../lib/utils";
 import type {
+  Album,
   AudioMixOptions,
   ClipItem,
   CropEffect,
@@ -69,11 +71,14 @@ interface EditorPageProps {
   selectedClip: ClipItem | null;
   selectedScreenshot: ClipItem | null;
   libraryMeta: LibraryMetaMap;
+  albums: Album[];
   mediaVersions: Record<string, number>;
   clipsDir?: string;
   activeEncoderName?: string;
   onToggleFavorite: (id: string) => void;
   onUpdateTags: (id: string, tags: string[]) => void;
+  onUpdateAlbums: (id: string, albumIds: string[]) => void;
+  onCreateAlbum: (name: string, color?: string) => Promise<void> | void;
   onSelectClip: (clip: ClipItem) => void;
   onSelectScreenshot: (item: ClipItem) => void;
   onClipUpdated: (clip: ClipItem, overwritten?: boolean) => void;
@@ -141,11 +146,14 @@ export function EditorPage({
   selectedClip,
   selectedScreenshot,
   libraryMeta,
+  albums,
   mediaVersions,
   clipsDir = "",
   activeEncoderName,
   onToggleFavorite,
   onUpdateTags,
+  onUpdateAlbums,
+  onCreateAlbum,
   onSelectClip,
   onSelectScreenshot,
   onClipUpdated,
@@ -1164,6 +1172,12 @@ export function EditorPage({
             tags={libraryMeta[clip.id]?.tags ?? []}
             onChange={(next) => onUpdateTags(clip.id, next)}
             compact
+          />
+          <AlbumMenuButton
+            albums={albums}
+            assignedIds={libraryMeta[clip.id]?.albumIds ?? []}
+            onChange={(next) => onUpdateAlbums(clip.id, next)}
+            onCreateAlbum={onCreateAlbum}
           />
           <button
             type="button"

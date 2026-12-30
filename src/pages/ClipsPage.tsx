@@ -4,6 +4,7 @@ import {
   CheckSquare,
   Clapperboard,
   Film,
+  FolderHeart,
   FolderOpen,
   Loader2,
   Play,
@@ -19,7 +20,8 @@ import {
 import { useI18n } from "../i18n";
 import { deleteClip, openClipsFolder, revealClipInFolder, toAssetUrl } from "../lib/ipc";
 import { cn, formatBytes, formatClipDate, formatDuration } from "../lib/utils";
-import type { AppSnapshot, ClipItem, LibraryMetaMap, NavPage } from "../types/app";
+import type { Album, AppSnapshot, ClipItem, LibraryMetaMap, NavPage } from "../types/app";
+import { AlbumFilterBar, AlbumMenuButton } from "../components/ui/AlbumControls";
 import { StatusBadge } from "../components/ui/StatusBadge";
 import { extractAppPrefix } from "../components/ui/TagPillsEditor";
 import { ClipViewerModal } from "../components/viewer/ClipViewerModal";
@@ -30,6 +32,7 @@ interface ClipsPageProps {
   snapshot: AppSnapshot | null;
   clips: ClipItem[];
   libraryMeta: LibraryMetaMap;
+  albums: Album[];
   mediaVersions?: Record<string, number>;
   clipsLoading: boolean;
   isSavingClip: boolean;
@@ -38,6 +41,11 @@ interface ClipsPageProps {
   onClipDeleted: (id: string) => void;
   onToggleFavorite: (id: string) => void;
   onUpdateTags: (id: string, tags: string[]) => void;
+  onUpdateAlbums: (id: string, albumIds: string[]) => void;
+  onCreateAlbum: (name: string, color?: string) => Promise<void> | void;
+  onRenameAlbum: (id: string, name: string) => Promise<void> | void;
+  onDeleteAlbum: (id: string) => Promise<void> | void;
+  onBulkAddToAlbum: (ids: string[], albumId: string) => void;
   onBulkUpdateMeta: (params: { ids: string[]; favorite?: boolean; addTag?: string }) => void;
   onBulkDelete: (items: ClipItem[]) => void;
   onOpenInEditor: (clip: ClipItem) => void;
@@ -48,6 +56,7 @@ export function ClipsPage({
   snapshot,
   clips,
   libraryMeta,
+  albums,
   mediaVersions,
   clipsLoading,
   isSavingClip,
@@ -56,6 +65,11 @@ export function ClipsPage({
   onClipDeleted,
   onToggleFavorite,
   onUpdateTags,
+  onUpdateAlbums,
+  onCreateAlbum,
+  onRenameAlbum,
+  onDeleteAlbum,
+  onBulkAddToAlbum,
   onBulkUpdateMeta,
   onBulkDelete,
   onOpenInEditor,
@@ -68,6 +82,8 @@ export function ClipsPage({
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [appFilter, setAppFilter] = useState<string | null>(null);
   const [tagFilter, setTagFilter] = useState<string | null>(null);
+  const [albumFilter, setAlbumFilter] = useState<string | null>(null);
+  const [showBulkAlbum, setShowBulkAlbum] = useState(false);
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [bulkTagInput, setBulkTagInput] = useState("");
@@ -117,6 +133,7 @@ export function ClipsPage({
     const list = activeItems.filter((clip) => {
       const meta = libraryMeta[clip.id];
       if (favoritesOnly && !meta?.favorite) return false;
+      if (albumFilter && !(meta?.albumIds ?? []).includes(albumFilter)) return false;
       if (appFilter && extractAppPrefix(clip.fileName) !== appFilter) return false;
       if (tagFilter && !(meta?.tags ?? []).some((tg) => tg === tagFilter)) return false;
       if (!q) return true;
@@ -136,7 +153,7 @@ export function ClipsPage({
       );
     }
     return list;
-  }, [activeItems, libraryMeta, favoritesOnly, appFilter, tagFilter, query, sortMode, lang]);
+  }, [activeItems, libraryMeta, favoritesOnly, albumFilter, appFilter, tagFilter, query, sortMode, lang]);
 
   const toggleSelected = (id: string) => {
     setSelectedIds((prev) => {
@@ -456,6 +473,17 @@ export function ClipsPage({
             ))}
           </div>
         )}
+
+        <AlbumFilterBar
+          albums={albums}
+          items={activeItems}
+          libraryMeta={libraryMeta}
+          activeAlbumId={albumFilter}
+          onSelectAlbum={setAlbumFilter}
+          onCreateAlbum={onCreateAlbum}
+          onRenameAlbum={onRenameAlbum}
+          onDeleteAlbum={onDeleteAlbum}
+        />
       </div>
 
       {actionError && (
@@ -693,6 +721,14 @@ export function ClipsPage({
                       )}
                     </button>
 
+                    <AlbumMenuButton
+                      albums={albums}
+                      assignedIds={meta?.albumIds ?? []}
+                      onChange={(next) => onUpdateAlbums(clip.id, next)}
+                      onCreateAlbum={onCreateAlbum}
+                      compact
+                    />
+
                     <button
                       type="button"
                       disabled={isProcessing}
@@ -851,6 +887,41 @@ export function ClipsPage({
                 {t("library.bulkAddTag")}
               </button>
             )}
+            <div className="relative">
+              <button
+                type="button"
+                disabled={selectedItems.length === 0 || albums.length === 0}
+                onClick={() => setShowBulkAlbum((prev) => !prev)}
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-line-strong bg-elevated px-2.5 text-[11px] font-medium text-ink hover:bg-interactive disabled:opacity-40"
+              >
+                <FolderHeart className="h-3 w-3 text-accent-bright" />
+                {t("albums.bulkAdd")}
+              </button>
+              {showBulkAlbum && albums.length > 0 && (
+                <div className="absolute bottom-full end-0 mb-1.5 w-48 rounded-xl border border-line-strong bg-[#151a23] p-1.5 shadow-2xl">
+                  {albums.map((alb) => (
+                    <button
+                      key={alb.id}
+                      type="button"
+                      onClick={() => {
+                        onBulkAddToAlbum(
+                          selectedItems.map((c) => c.id),
+                          alb.id,
+                        );
+                        setShowBulkAlbum(false);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-ink hover:bg-elevated"
+                    >
+                      <span
+                        className="h-2.5 w-2.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: alb.color }}
+                      />
+                      <span className="truncate">{alb.name}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
             {confirmBulkDelete ? (
               <div className="flex items-center gap-1">
                 <button
@@ -896,8 +967,12 @@ export function ClipsPage({
           mediaVersion={mediaVersions?.[viewingClip.path]}
           isFavorite={Boolean(libraryMeta[viewingClip.id]?.favorite)}
           tags={libraryMeta[viewingClip.id]?.tags ?? []}
+          albums={albums}
+          assignedAlbumIds={libraryMeta[viewingClip.id]?.albumIds ?? []}
           onToggleFavorite={() => onToggleFavorite(viewingClip.id)}
           onUpdateTags={(next) => onUpdateTags(viewingClip.id, next)}
+          onUpdateAlbums={(next) => onUpdateAlbums(viewingClip.id, next)}
+          onCreateAlbum={onCreateAlbum}
           onClose={() => setViewingClip(null)}
           onSelectClip={(next) => setViewingClip(next)}
           onOpenInEditor={(target) => {

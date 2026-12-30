@@ -24,7 +24,7 @@ export type QualityProfile = "balanced" | "high" | "ultra";
 export type OverlayCorner = "top-right" | "top-left";
 export type InputOverlayPosition = "top-left" | "top-right" | "bottom-left" | "bottom-right";
 
-export type MediaKind = "video" | "recording" | "screenshot";
+export type MediaKind = "video" | "recording" | "screenshot" | "gif";
 export type TrimMode = "lossless_copy" | "frame_accurate";
 
 export type CropEffect = "crop" | "spotlight";
@@ -76,10 +76,17 @@ export interface GifExportResult {
   sizeBytes: number;
 }
 
+export interface Album {
+  id: string;
+  name: string;
+  color: string;
+}
+
 export interface MediaMetaEntry {
   favorite: boolean;
   tags: string[];
   markers: number[];
+  albumIds?: string[];
 }
 
 export type LibraryMetaMap = Record<string, MediaMetaEntry>;
