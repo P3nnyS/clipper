@@ -395,5 +395,13 @@
   "settings.micTest": "Mikro testen",
   "settings.micTestStop": "Test stoppen",
   "settings.micLevel": "Eingangspegel",
-  "toast.clipFailed": "Clip konnte nicht gespeichert werden"
+  "toast.clipFailed": "Clip konnte nicht gespeichert werden",
+  "settings.inputOverlayTitle": "Eingabe-Overlay (Tastatur & Maus)",
+  "settings.inputOverlayDesc": "Zeigt gedrückte Tasten und Maustasten auf dem aktiven Monitor. Nur lesend (ohne Hooks) und direkt im Clip aufgenommen.",
+  "settings.inputOverlayPosition": "Position",
+  "settings.cornerBottomLeft": "Unten links",
+  "settings.cornerBottomRight": "Unten rechts",
+  "settings.inputOverlayScale": "Overlay-Größe",
+  "settings.inputOverlayOpacity": "Deckkraft",
+  "settings.inputOverlayNote": "Nutzt hook-freies GetAsyncKeyState-Polling (~0% CPU im Leerlauf). In exklusivem Vollbild auf Randloses Fenster wechseln, damit das Overlay sichtbar bleibt."
 }

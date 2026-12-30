@@ -2004,13 +2004,16 @@ pub async fn switch_monitor_live_or_restart(
     if recorder.try_hot_swap_native_monitor(target_output_idx) {
         state.set_active_output_idx(target_output_idx);
         state.set_monitor_notice(notice);
+        crate::input_overlay::sync_from_settings(app);
         if let Ok(snapshot) = state.snapshot(app) {
             let _ = app.emit(APP_STATE_CHANGED_EVENT, snapshot);
         }
         return Ok(());
     }
     if recorder.is_running() {
-        return restart_for_monitor(app, target_output_idx, notice).await;
+        let res = restart_for_monitor(app, target_output_idx, notice).await;
+        crate::input_overlay::sync_from_settings(app);
+        return res;
     }
     Ok(())
 }

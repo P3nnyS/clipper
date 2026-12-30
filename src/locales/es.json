@@ -395,5 +395,13 @@
   "settings.micTest": "Probar mic",
   "settings.micTestStop": "Detener prueba",
   "settings.micLevel": "Nivel de entrada",
-  "toast.clipFailed": "No se pudo guardar el clip"
+  "toast.clipFailed": "No se pudo guardar el clip",
+  "settings.inputOverlayTitle": "Superposición de entrada (Teclado y ratón)",
+  "settings.inputOverlayDesc": "Muestra las teclas y botones del ratón pulsados en el monitor activo. Solo lectura (sin hooks) y se graba en los clips.",
+  "settings.inputOverlayPosition": "Posición",
+  "settings.cornerBottomLeft": "Abajo izquierda",
+  "settings.cornerBottomRight": "Abajo derecha",
+  "settings.inputOverlayScale": "Tamaño de superposición",
+  "settings.inputOverlayOpacity": "Opacidad",
+  "settings.inputOverlayNote": "Usa sondeo GetAsyncKeyState sin hooks (~0% CPU en reposo). En pantalla completa exclusiva, usa Ventana sin bordes para mantenerla visible en las grabaciones."
 }

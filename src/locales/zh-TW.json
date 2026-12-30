@@ -395,5 +395,13 @@
   "settings.micTest": "測試麥克風",
   "settings.micTestStop": "停止測試",
   "settings.micLevel": "輸入電平",
-  "toast.clipFailed": "儲存剪輯失敗"
+  "toast.clipFailed": "儲存剪輯失敗",
+  "settings.inputOverlayTitle": "按鍵與滑鼠疊加層 (Input Overlay)",
+  "settings.inputOverlayDesc": "在目前螢幕顯示按下的鍵盤與滑鼠按鍵。唯讀（無掛鉤）並直接錄製到剪輯中。",
+  "settings.inputOverlayPosition": "位置",
+  "settings.cornerBottomLeft": "左下角",
+  "settings.cornerBottomRight": "右下角",
+  "settings.inputOverlayScale": "疊加層大小",
+  "settings.inputOverlayOpacity": "不透明度",
+  "settings.inputOverlayNote": "採用無掛鉤 GetAsyncKeyState 輪詢（閒置約 0% CPU）。獨占全螢幕遊戲中請切換為無邊框視窗模式，以確保錄製中可見。"
 }

@@ -395,5 +395,13 @@
   "settings.micTest": "Test mic",
   "settings.micTestStop": "Ferma test",
   "settings.micLevel": "Livello ingresso",
-  "toast.clipFailed": "Salvataggio clip non riuscito"
+  "toast.clipFailed": "Salvataggio clip non riuscito",
+  "settings.inputOverlayTitle": "Overlay input (Tastiera e mouse)",
+  "settings.inputOverlayDesc": "Mostra tasti e pulsanti del mouse premuti sul monitor attivo. Sola lettura (senza hook) e registrato nei clip.",
+  "settings.inputOverlayPosition": "Posizione",
+  "settings.cornerBottomLeft": "In basso a sinistra",
+  "settings.cornerBottomRight": "In basso a destra",
+  "settings.inputOverlayScale": "Dimensione overlay",
+  "settings.inputOverlayOpacity": "Opacità",
+  "settings.inputOverlayNote": "Usa GetAsyncKeyState senza hook (~0% CPU a riposo). Nei giochi a schermo intero esclusivo passa a Finestra senza bordi per mantenerlo visibile nelle catture."
 }

@@ -22,6 +22,7 @@ export interface MonitorInfo {
 
 export type QualityProfile = "balanced" | "high" | "ultra";
 export type OverlayCorner = "top-right" | "top-left";
+export type InputOverlayPosition = "top-left" | "top-right" | "bottom-left" | "bottom-right";
 
 export type MediaKind = "video" | "recording" | "screenshot";
 export type TrimMode = "lossless_copy" | "frame_accurate";
@@ -112,6 +113,10 @@ export interface AppSettings {
   overlayCorner: OverlayCorner;
   overlayScalePct: number;
   overlayCustomImagePath: string;
+  inputOverlayEnabled: boolean;
+  inputOverlayPosition: InputOverlayPosition;
+  inputOverlayScale: number;
+  inputOverlayOpacity: number;
   autostartEnabled: boolean;
   monitorMode: MonitorMode;
 }
@@ -145,6 +150,10 @@ export interface SettingsPatch {
   overlayCorner?: OverlayCorner;
   overlayScalePct?: number;
   overlayCustomImagePath?: string;
+  inputOverlayEnabled?: boolean;
+  inputOverlayPosition?: InputOverlayPosition;
+  inputOverlayScale?: number;
+  inputOverlayOpacity?: number;
   autostartEnabled?: boolean;
   monitorMode?: MonitorMode;
 }

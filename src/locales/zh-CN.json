@@ -395,5 +395,13 @@
   "settings.micTest": "测试麦克风",
   "settings.micTestStop": "停止测试",
   "settings.micLevel": "输入电平",
-  "toast.clipFailed": "保存剪辑失败"
+  "toast.clipFailed": "保存剪辑失败",
+  "settings.inputOverlayTitle": "按键与鼠标叠加层 (Input Overlay)",
+  "settings.inputOverlayDesc": "在当前显示器显示按下的键盘和鼠标按键。只读（无钩子）并直接录制到剪辑中。",
+  "settings.inputOverlayPosition": "位置",
+  "settings.cornerBottomLeft": "左下角",
+  "settings.cornerBottomRight": "右下角",
+  "settings.inputOverlayScale": "叠加层大小",
+  "settings.inputOverlayOpacity": "不透明度",
+  "settings.inputOverlayNote": "采用无钩子 GetAsyncKeyState 轮询（空闲约 0% CPU）。独占全屏游戏中请切换为无边框窗口模式，以确保录制中可见。"
 }

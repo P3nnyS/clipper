@@ -395,5 +395,13 @@
   "settings.micTest": "Subukan ang Mic",
   "settings.micTestStop": "Itigil ang Test",
   "settings.micLevel": "Antas ng Input",
-  "toast.clipFailed": "Hindi na-save ang clip"
+  "toast.clipFailed": "Hindi na-save ang clip",
+  "settings.inputOverlayTitle": "Input Overlay (Keyboard at Mouse)",
+  "settings.inputOverlayDesc": "Ipinapakita ang mga pinindot na key at mouse button sa aktibong monitor. Read-only (walang hooks) at direkta sa clip.",
+  "settings.inputOverlayPosition": "Posisyon",
+  "settings.cornerBottomLeft": "Ibaba Kaliwa",
+  "settings.cornerBottomRight": "Ibaba Kanan",
+  "settings.inputOverlayScale": "Laki ng Overlay",
+  "settings.inputOverlayOpacity": "Opacity",
+  "settings.inputOverlayNote": "Gumagamit ng zero-hook GetAsyncKeyState polling (~0% CPU kapag idle). Sa Exclusive Fullscreen, lumipat sa Borderless Windowed upang manatiling nakikita sa record."
 }

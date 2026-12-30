@@ -500,6 +500,18 @@ impl AppState {
         if let Some(custom_img) = patch.overlay_custom_image_path {
             next.overlay_custom_image_path = custom_img;
         }
+        if let Some(enabled) = patch.input_overlay_enabled {
+            next.input_overlay_enabled = enabled;
+        }
+        if let Some(pos) = patch.input_overlay_position {
+            next.input_overlay_position = pos;
+        }
+        if let Some(scale) = patch.input_overlay_scale {
+            next.input_overlay_scale = scale;
+        }
+        if let Some(opacity) = patch.input_overlay_opacity {
+            next.input_overlay_opacity = opacity;
+        }
         if let Some(autostart) = patch.autostart_enabled {
             next.autostart_enabled = autostart;
         }

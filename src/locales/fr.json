@@ -395,5 +395,13 @@
   "settings.micTest": "Tester le micro",
   "settings.micTestStop": "Arrêter le test",
   "settings.micLevel": "Niveau d’entrée",
-  "toast.clipFailed": "Échec de l’enregistrement du clip"
+  "toast.clipFailed": "Échec de l’enregistrement du clip",
+  "settings.inputOverlayTitle": "Overlay d'entrées (Clavier & Souris)",
+  "settings.inputOverlayDesc": "Affiche les touches et boutons de souris pressés sur l'écran actif. Lecture seule (sans hooks) et capturé dans les clips.",
+  "settings.inputOverlayPosition": "Position",
+  "settings.cornerBottomLeft": "Bas gauche",
+  "settings.cornerBottomRight": "Bas droit",
+  "settings.inputOverlayScale": "Taille de l'overlay",
+  "settings.inputOverlayOpacity": "Opacité",
+  "settings.inputOverlayNote": "Utilise GetAsyncKeyState sans hooks (~0% CPU au repos). En plein écran exclusif, passez en fenêtré sans bordure pour garder l'overlay visible dans la capture."
 }

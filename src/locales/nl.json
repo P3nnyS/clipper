@@ -395,5 +395,13 @@
   "settings.micTest": "Mic testen",
   "settings.micTestStop": "Test stoppen",
   "settings.micLevel": "Invoerniveau",
-  "toast.clipFailed": "Clip opslaan mislukt"
+  "toast.clipFailed": "Clip opslaan mislukt",
+  "settings.inputOverlayTitle": "Invoer-overlay (Toetsenbord & muis)",
+  "settings.inputOverlayDesc": "Toont ingedrukte toetsen en muisknoppen op de actieve monitor. Alleen-lezen (geen hooks) en direct meegefilmd.",
+  "settings.inputOverlayPosition": "Positie",
+  "settings.cornerBottomLeft": "Linksonder",
+  "settings.cornerBottomRight": "Rechtsonder",
+  "settings.inputOverlayScale": "Overlaygrootte",
+  "settings.inputOverlayOpacity": "Dekking",
+  "settings.inputOverlayNote": "Gebruikt GetAsyncKeyState zonder hooks (~0% CPU in rust). Schakel bij exclusief volledig scherm over op Randloos venster zodat de overlay zichtbaar blijft."
 }

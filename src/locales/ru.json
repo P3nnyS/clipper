@@ -395,5 +395,13 @@
   "settings.micTest": "Тест мик.",
   "settings.micTestStop": "Стоп тест",
   "settings.micLevel": "Уровень входа",
-  "toast.clipFailed": "Не удалось сохранить клип"
+  "toast.clipFailed": "Не удалось сохранить клип",
+  "settings.inputOverlayTitle": "Оверлей ввода (Клавиатура и мышь)",
+  "settings.inputOverlayDesc": "Показывает нажатые клавиши и кнопки мыши на активном мониторе. Только чтение (без хуков), записывается прямо в клип.",
+  "settings.inputOverlayPosition": "Положение",
+  "settings.cornerBottomLeft": "Снизу слева",
+  "settings.cornerBottomRight": "Снизу справа",
+  "settings.inputOverlayScale": "Размер оверлея",
+  "settings.inputOverlayOpacity": "Непрозрачность",
+  "settings.inputOverlayNote": "Использует опрос GetAsyncKeyState без хуков (~0% CPU в простое). В эксклюзивном полном экране выберите «Окно без рамки», чтобы оверлей был виден в записи."
 }

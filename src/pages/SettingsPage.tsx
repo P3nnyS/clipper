@@ -94,6 +94,8 @@ export function SettingsPage({
   const [draftMicVol, setDraftMicVol] = useState(settings?.micVolumePct ?? 100);
   const [draftSoundVol, setDraftSoundVol] = useState(settings?.soundVolumePct ?? 100);
   const [draftOverlayScale, setDraftOverlayScale] = useState(settings?.overlayScalePct ?? 100);
+  const [draftInputScale, setDraftInputScale] = useState(settings?.inputOverlayScale ?? 100);
+  const [draftInputOpacity, setDraftInputOpacity] = useState(settings?.inputOverlayOpacity ?? 85);
   const [overlayImgError, setOverlayImgError] = useState(false);
   const [overlayActionError, setOverlayActionError] = useState<string | null>(null);
   const [soundActionError, setSoundActionError] = useState<string | null>(null);
@@ -119,6 +121,14 @@ export function SettingsPage({
   useEffect(() => {
     setDraftOverlayScale(settings?.overlayScalePct ?? 100);
   }, [settings?.overlayScalePct]);
+
+  useEffect(() => {
+    setDraftInputScale(settings?.inputOverlayScale ?? 100);
+  }, [settings?.inputOverlayScale]);
+
+  useEffect(() => {
+    setDraftInputOpacity(settings?.inputOverlayOpacity ?? 85);
+  }, [settings?.inputOverlayOpacity]);
 
   useEffect(() => {
     setOverlayImgError(false);
@@ -1168,6 +1178,147 @@ export function SettingsPage({
               {t("settings.overlayFullscreenNote")}
             </p>
           </div>
+        </div>
+      </section>
+
+      {/* Input Overlay (Zero-Hook Keyboard & Mouse) */}
+      <section className="rounded-2xl border border-line bg-surface">
+        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3.5">
+          <div className="flex items-center gap-2">
+            <Keyboard className="h-4 w-4 text-accent" />
+            <h2 className="text-sm font-semibold text-ink">{t("settings.inputOverlayTitle")}</h2>
+          </div>
+          <ToggleSwitch
+            checked={settings?.inputOverlayEnabled ?? false}
+            disabled={isBusy || !snapshot}
+            label={t("settings.inputOverlayTitle")}
+            onChange={(checked) => void onPatchSettings({ inputOverlayEnabled: checked })}
+          />
+        </header>
+
+        <div className="space-y-4 px-5 py-4">
+          <p className="text-xs text-ink-muted">{t("settings.inputOverlayDesc")}</p>
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span className="text-[11px] font-medium text-ink-muted">
+              {t("settings.inputOverlayPosition")}
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-line bg-canvas p-1">
+              {(
+                [
+                  { id: "top-left", label: t("settings.cornerTopLeft") },
+                  { id: "top-right", label: t("settings.cornerTopRight") },
+                  { id: "bottom-left", label: t("settings.cornerBottomLeft") },
+                  { id: "bottom-right", label: t("settings.cornerBottomRight") },
+                ] as const
+              ).map((pos) => (
+                <button
+                  key={pos.id}
+                  type="button"
+                  disabled={isBusy || !snapshot}
+                  onClick={() => void onPatchSettings({ inputOverlayPosition: pos.id })}
+                  className={cn(
+                    "rounded-md px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-50",
+                    (settings?.inputOverlayPosition ?? "bottom-left") === pos.id
+                      ? "bg-accent text-[#141008]"
+                      : "text-ink-muted hover:bg-elevated hover:text-ink",
+                  )}
+                >
+                  {pos.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-ink-muted">
+                  {t("settings.inputOverlayScale")}
+                </span>
+                <span className="font-mono text-xs tabular-nums text-ink">
+                  {fmtPct(draftInputScale)}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={60}
+                max={150}
+                step={5}
+                value={draftInputScale}
+                aria-label={t("settings.inputOverlayScale")}
+                disabled={isBusy || !(settings?.inputOverlayEnabled ?? false)}
+                onChange={(e) => setDraftInputScale(Number(e.target.value))}
+                onPointerUp={() => {
+                  if (draftInputScale !== settings?.inputOverlayScale) {
+                    void onPatchSettings({ inputOverlayScale: draftInputScale });
+                  }
+                }}
+                onPointerCancel={() => {
+                  if (draftInputScale !== settings?.inputOverlayScale) {
+                    void onPatchSettings({ inputOverlayScale: draftInputScale });
+                  }
+                }}
+                onBlur={() => {
+                  if (draftInputScale !== settings?.inputOverlayScale) {
+                    void onPatchSettings({ inputOverlayScale: draftInputScale });
+                  }
+                }}
+                onKeyUp={() => {
+                  if (draftInputScale !== settings?.inputOverlayScale) {
+                    void onPatchSettings({ inputOverlayScale: draftInputScale });
+                  }
+                }}
+                className="h-1.5 w-full cursor-pointer accent-accent disabled:opacity-45"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-ink-muted">
+                  {t("settings.inputOverlayOpacity")}
+                </span>
+                <span className="font-mono text-xs tabular-nums text-ink">
+                  {fmtPct(draftInputOpacity)}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={40}
+                max={100}
+                step={5}
+                value={draftInputOpacity}
+                aria-label={t("settings.inputOverlayOpacity")}
+                disabled={isBusy || !(settings?.inputOverlayEnabled ?? false)}
+                onChange={(e) => setDraftInputOpacity(Number(e.target.value))}
+                onPointerUp={() => {
+                  if (draftInputOpacity !== settings?.inputOverlayOpacity) {
+                    void onPatchSettings({ inputOverlayOpacity: draftInputOpacity });
+                  }
+                }}
+                onPointerCancel={() => {
+                  if (draftInputOpacity !== settings?.inputOverlayOpacity) {
+                    void onPatchSettings({ inputOverlayOpacity: draftInputOpacity });
+                  }
+                }}
+                onBlur={() => {
+                  if (draftInputOpacity !== settings?.inputOverlayOpacity) {
+                    void onPatchSettings({ inputOverlayOpacity: draftInputOpacity });
+                  }
+                }}
+                onKeyUp={() => {
+                  if (draftInputOpacity !== settings?.inputOverlayOpacity) {
+                    void onPatchSettings({ inputOverlayOpacity: draftInputOpacity });
+                  }
+                }}
+                className="h-1.5 w-full cursor-pointer accent-accent disabled:opacity-45"
+              />
+            </div>
+          </div>
+
+          <p className="text-[11px] leading-relaxed text-ink-subtle">
+            {t("settings.inputOverlayNote")}
+          </p>
         </div>
       </section>
 

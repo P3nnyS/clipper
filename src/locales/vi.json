@@ -395,5 +395,13 @@
   "settings.micTest": "Thử mic",
   "settings.micTestStop": "Dừng thử",
   "settings.micLevel": "Mức đầu vào",
-  "toast.clipFailed": "Lưu clip thất bại"
+  "toast.clipFailed": "Lưu clip thất bại",
+  "settings.inputOverlayTitle": "Lớp phủ thao tác (Bàn phím & Chuột)",
+  "settings.inputOverlayDesc": "Hiển thị phím và nút chuột đang nhấn trên màn hình hoạt động. Chỉ đọc (không hook) và được ghi trực tiếp vào clip.",
+  "settings.inputOverlayPosition": "Vị trí",
+  "settings.cornerBottomLeft": "Dưới trái",
+  "settings.cornerBottomRight": "Dưới phải",
+  "settings.inputOverlayScale": "Kích thước lớp phủ",
+  "settings.inputOverlayOpacity": "Độ mờ",
+  "settings.inputOverlayNote": "Dùng GetAsyncKeyState không hook (~0% CPU khi nghỉ). Với game Toàn màn hình độc quyền, hãy chuyển sang Cửa sổ không viền để lớp phủ hiển thị trong bản ghi."
 }

@@ -395,5 +395,13 @@
   "settings.micTest": "Δοκιμή μικρ.",
   "settings.micTestStop": "Διακοπή δοκιμής",
   "settings.micLevel": "Επίπεδο εισόδου",
-  "toast.clipFailed": "Αποτυχία αποθήκευσης κλιπ"
+  "toast.clipFailed": "Αποτυχία αποθήκευσης κλιπ",
+  "settings.inputOverlayTitle": "Επικάλυψη εισόδου (Πληκτρολόγιο & Ποντίκι)",
+  "settings.inputOverlayDesc": "Εμφανίζει τα πατημένα πλήκτρα και κουμπιά ποντικιού στην ενεργή οθόνη. Μόνο ανάγνωση (χωρίς hooks) και εγγράφεται στα κλιπ.",
+  "settings.inputOverlayPosition": "Θέση",
+  "settings.cornerBottomLeft": "Κάτω αριστερά",
+  "settings.cornerBottomRight": "Κάτω δεξιά",
+  "settings.inputOverlayScale": "Μέγεθος επικάλυψης",
+  "settings.inputOverlayOpacity": "Αδιαφάνεια",
+  "settings.inputOverlayNote": "Χρησιμοποιεί GetAsyncKeyState χωρίς hooks (~0% CPU σε αδράνεια). Σε αποκλειστική πλήρη οθόνη, επιλέξτε Παράθυρο χωρίς πλαίσιο ώστε να φαίνεται στην εγγραφή."
 }

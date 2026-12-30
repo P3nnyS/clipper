@@ -6,6 +6,7 @@ mod error;
 mod ffmpeg;
 mod hotkey;
 mod i18n;
+mod input_overlay;
 mod library;
 mod library_meta;
 mod logger;
@@ -158,6 +159,7 @@ pub fn run() {
             let buffer_dir = recorder::resolve_temp_buffer_dir(app.handle());
             app.manage(RecorderManager::new(buffer_dir));
             app.manage(audio::MicLevelMonitor::new());
+            app.manage(input_overlay::InputOverlayManager::default());
 
             tray::setup_tray(app.handle())?;
 
@@ -185,6 +187,7 @@ pub fn run() {
 
             monitor::spawn_monitor_watcher(app.handle().clone());
             recorder::spawn_privacy_watcher(app.handle().clone());
+            input_overlay::sync_from_settings(app.handle());
             bootstrap_capture_engine(app.handle().clone());
             Ok(())
         })
@@ -250,6 +253,9 @@ pub fn run() {
 
     app.run(|app_handle, event| {
         if let RunEvent::Exit = event {
+            if let Some(input_ov) = app_handle.try_state::<input_overlay::InputOverlayManager>() {
+                input_ov.shutdown();
+            }
             if let Some(monitor) = app_handle.try_state::<audio::MicLevelMonitor>() {
                 monitor.stop();
             }

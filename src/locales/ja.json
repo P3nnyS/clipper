@@ -395,5 +395,13 @@
   "settings.micTest": "マイクテスト",
   "settings.micTestStop": "テスト停止",
   "settings.micLevel": "入力レベル",
-  "toast.clipFailed": "クリップの保存に失敗しました"
+  "toast.clipFailed": "クリップの保存に失敗しました",
+  "settings.inputOverlayTitle": "入力オーバーレイ（キーボード＆マウス）",
+  "settings.inputOverlayDesc": "アクティブなモニターに押されたキーとマウスボタンを表示します。読み取り専用（フックなし）でクリップに直接記録されます。",
+  "settings.inputOverlayPosition": "位置",
+  "settings.cornerBottomLeft": "左下",
+  "settings.cornerBottomRight": "右下",
+  "settings.inputOverlayScale": "オーバーレイサイズ",
+  "settings.inputOverlayOpacity": "不透明度",
+  "settings.inputOverlayNote": "フック不要のGetAsyncKeyStateポーリングを使用（待機時CPU約0%）。排他フルスクリーン時はボーダーレスウィンドウに切り替えると録画に表示されます。"
 }

@@ -395,5 +395,13 @@
   "settings.micTest": "Mikrofonu Dene",
   "settings.micTestStop": "Testi Durdur",
   "settings.micLevel": "Giriş Seviyesi",
-  "toast.clipFailed": "Klip kaydedilemedi"
+  "toast.clipFailed": "Klip kaydedilemedi",
+  "settings.inputOverlayTitle": "Tuş ve Fare Göstergesi (Input Overlay)",
+  "settings.inputOverlayDesc": "Basılı tuşları ve fare düğmelerini aktif monitörde gösterir. Salt okunurdur (kanca/hook yok) ve doğrudan kliplere kaydedilir.",
+  "settings.inputOverlayPosition": "Konum",
+  "settings.cornerBottomLeft": "Sol Alt",
+  "settings.cornerBottomRight": "Sağ Alt",
+  "settings.inputOverlayScale": "Gösterge Boyutu",
+  "settings.inputOverlayOpacity": "Saydamlık",
+  "settings.inputOverlayNote": "Sıfır kancalı GetAsyncKeyState sorgulama kullanır (boşta ~%0 CPU). Özel Tam Ekran oyunlarda göstergenin kayıtta görünmesi için Çerçevesiz Pencere modunu seçin."
 }

@@ -15,6 +15,25 @@ pub const OVERLAY_SCALE_MIN_PCT: u32 = 60;
 pub const OVERLAY_SCALE_MAX_PCT: u32 = 180;
 pub const OVERLAY_SCALE_DEFAULT_PCT: u32 = 100;
 pub const OVERLAY_ICONS_DIR_NAME: &str = "overlay_icons";
+pub const INPUT_OVERLAY_SCALE_MIN_PCT: u32 = 60;
+pub const INPUT_OVERLAY_SCALE_MAX_PCT: u32 = 150;
+pub const INPUT_OVERLAY_SCALE_DEFAULT_PCT: u32 = 100;
+pub const INPUT_OVERLAY_OPACITY_MIN_PCT: u32 = 40;
+pub const INPUT_OVERLAY_OPACITY_MAX_PCT: u32 = 100;
+pub const INPUT_OVERLAY_OPACITY_DEFAULT_PCT: u32 = 85;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum InputOverlayPosition {
+    #[serde(rename = "top-left")]
+    TopLeft,
+    #[serde(rename = "top-right")]
+    TopRight,
+    #[default]
+    #[serde(rename = "bottom-left")]
+    BottomLeft,
+    #[serde(rename = "bottom-right")]
+    BottomRight,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum OverlayCorner {
@@ -95,6 +114,13 @@ pub struct AppSettings {
     pub overlay_scale_pct: u32,
     /// Optional custom image path copied into `overlay_icons/`; empty uses default Clipper logo.
     pub overlay_custom_image_path: String,
+    /// Optional zero-hook keyboard & mouse HUD (`GetAsyncKeyState`, captured by WGC).
+    pub input_overlay_enabled: bool,
+    pub input_overlay_position: InputOverlayPosition,
+    /// Input overlay scale percentage (60..=150, default 100).
+    pub input_overlay_scale: u32,
+    /// Input overlay opacity percentage (40..=100, default 85).
+    pub input_overlay_opacity: u32,
     pub autostart_enabled: bool,
     pub monitor_mode: MonitorMode,
 }
@@ -130,6 +156,10 @@ impl Default for AppSettings {
             overlay_corner: OverlayCorner::default(),
             overlay_scale_pct: OVERLAY_SCALE_DEFAULT_PCT,
             overlay_custom_image_path: String::new(),
+            input_overlay_enabled: false,
+            input_overlay_position: InputOverlayPosition::default(),
+            input_overlay_scale: INPUT_OVERLAY_SCALE_DEFAULT_PCT,
+            input_overlay_opacity: INPUT_OVERLAY_OPACITY_DEFAULT_PCT,
             autostart_enabled: false,
             monitor_mode: MonitorMode::default(),
         }
@@ -167,6 +197,10 @@ pub struct SettingsPatch {
     pub overlay_corner: Option<OverlayCorner>,
     pub overlay_scale_pct: Option<u32>,
     pub overlay_custom_image_path: Option<String>,
+    pub input_overlay_enabled: Option<bool>,
+    pub input_overlay_position: Option<InputOverlayPosition>,
+    pub input_overlay_scale: Option<u32>,
+    pub input_overlay_opacity: Option<u32>,
     pub autostart_enabled: Option<bool>,
     pub monitor_mode: Option<MonitorMode>,
 }
@@ -268,6 +302,14 @@ pub fn sanitize_overlay_scale_pct(pct: u32) -> u32 {
     pct.clamp(OVERLAY_SCALE_MIN_PCT, OVERLAY_SCALE_MAX_PCT)
 }
 
+pub fn sanitize_input_overlay_scale(pct: u32) -> u32 {
+    pct.clamp(INPUT_OVERLAY_SCALE_MIN_PCT, INPUT_OVERLAY_SCALE_MAX_PCT)
+}
+
+pub fn sanitize_input_overlay_opacity(pct: u32) -> u32 {
+    pct.clamp(INPUT_OVERLAY_OPACITY_MIN_PCT, INPUT_OVERLAY_OPACITY_MAX_PCT)
+}
+
 pub fn sanitize_volume_pct(pct: u32) -> u32 {
     pct.min(200)
 }
@@ -318,6 +360,8 @@ pub fn normalize_settings(mut settings: AppSettings, fallback_clips_dir: &Path) 
     settings.custom_sound_path = settings.custom_sound_path.trim().to_string();
     settings.overlay_scale_pct = sanitize_overlay_scale_pct(settings.overlay_scale_pct);
     settings.overlay_custom_image_path = settings.overlay_custom_image_path.trim().to_string();
+    settings.input_overlay_scale = sanitize_input_overlay_scale(settings.input_overlay_scale);
+    settings.input_overlay_opacity = sanitize_input_overlay_opacity(settings.input_overlay_opacity);
     settings.max_storage_gb = settings.max_storage_gb.min(500);
     if settings.hotkey.trim().is_empty() {
         settings.hotkey = DEFAULT_HOTKEY.to_string();
@@ -451,6 +495,10 @@ mod tests {
             overlay_corner: OverlayCorner::TopLeft,
             overlay_scale_pct: 250,
             overlay_custom_image_path: "C:\\Icons\\badge.png".to_string(),
+            input_overlay_enabled: true,
+            input_overlay_position: InputOverlayPosition::BottomRight,
+            input_overlay_scale: 220,
+            input_overlay_opacity: 10,
             autostart_enabled: true,
             monitor_mode: MonitorMode::Fixed { output_idx: 1 },
         };
@@ -487,6 +535,10 @@ mod tests {
         assert_eq!(reloaded.overlay_corner, OverlayCorner::TopLeft);
         assert_eq!(reloaded.overlay_scale_pct, OVERLAY_SCALE_MAX_PCT);
         assert_eq!(reloaded.overlay_custom_image_path, "C:\\Icons\\badge.png");
+        assert!(reloaded.input_overlay_enabled);
+        assert_eq!(reloaded.input_overlay_position, InputOverlayPosition::BottomRight);
+        assert_eq!(reloaded.input_overlay_scale, INPUT_OVERLAY_SCALE_MAX_PCT);
+        assert_eq!(reloaded.input_overlay_opacity, INPUT_OVERLAY_OPACITY_MIN_PCT);
         assert_eq!(reloaded.monitor_mode, MonitorMode::Fixed { output_idx: 1 });
 
         let _ = std::fs::remove_dir_all(&dir);
@@ -542,6 +594,10 @@ mod tests {
         assert_eq!(sanitize_overlay_scale_pct(10), OVERLAY_SCALE_MIN_PCT);
         assert_eq!(sanitize_overlay_scale_pct(135), 135);
         assert_eq!(sanitize_overlay_scale_pct(999), OVERLAY_SCALE_MAX_PCT);
+        assert!(!loaded.input_overlay_enabled);
+        assert_eq!(loaded.input_overlay_position, InputOverlayPosition::BottomLeft);
+        assert_eq!(loaded.input_overlay_scale, INPUT_OVERLAY_SCALE_DEFAULT_PCT);
+        assert_eq!(loaded.input_overlay_opacity, INPUT_OVERLAY_OPACITY_DEFAULT_PCT);
         assert_eq!(loaded.fps, 60);
 
         let _ = std::fs::remove_dir_all(&dir);

@@ -395,5 +395,13 @@
   "settings.micTest": "ทดสอบไมค์",
   "settings.micTestStop": "หยุดทดสอบ",
   "settings.micLevel": "ระดับสัญญาณเข้า",
-  "toast.clipFailed": "บันทึกคลิปไม่สำเร็จ"
+  "toast.clipFailed": "บันทึกคลิปไม่สำเร็จ",
+  "settings.inputOverlayTitle": "โอเวอร์เลย์อินพุต (คีย์บอร์ดและเมาส์)",
+  "settings.inputOverlayDesc": "แสดงปุ่มคีย์บอร์ดและเมาส์ที่กดบนจอที่ใช้งาน อ่านอย่างเดียว (ไม่ใช้ hook) และบันทึกลงคลิปโดยตรง",
+  "settings.inputOverlayPosition": "ตำแหน่ง",
+  "settings.cornerBottomLeft": "ซ้ายล่าง",
+  "settings.cornerBottomRight": "ขวาล่าง",
+  "settings.inputOverlayScale": "ขนาดโอเวอร์เลย์",
+  "settings.inputOverlayOpacity": "ความทึบ",
+  "settings.inputOverlayNote": "ใช้การตรวจเช็ค GetAsyncKeyState แบบไร้ hook (~0% CPU เมื่อว่าง) ในเกมเต็มจอแบบ Exclusive ให้เปลี่ยนเป็นโหมดไร้ขอบเพื่อให้แสดงในคลิป"
 }

@@ -395,5 +395,13 @@
   "settings.micTest": "اختبار الميكروفون",
   "settings.micTestStop": "إيقاف الاختبار",
   "settings.micLevel": "مستوى الإدخال",
-  "toast.clipFailed": "فشل حفظ المقطع"
+  "toast.clipFailed": "فشل حفظ المقطع",
+  "settings.inputOverlayTitle": "طبقة الإدخال (لوحة المفاتيح والفأرة)",
+  "settings.inputOverlayDesc": "تعرض المفاتيح وأزرار الفأرة المضغوطة على الشاشة النشطة. للقراءة فقط (بدون خطافات) وتُسجَّل مباشرة داخل المقاطع.",
+  "settings.inputOverlayPosition": "الموضع",
+  "settings.cornerBottomLeft": "أسفل اليسار",
+  "settings.cornerBottomRight": "أسفل اليمين",
+  "settings.inputOverlayScale": "حجم الطبقة",
+  "settings.inputOverlayOpacity": "الشفافية",
+  "settings.inputOverlayNote": "تستخدم استطلاع GetAsyncKeyState بدون خطافات (~0% معالج أثناء الخمول). في ألعاب ملء الشاشة الحصري، انتقل إلى نافذة بلا حدود لبقائها ظاهرة في التسجيل."
 }

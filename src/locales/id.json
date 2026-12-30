@@ -395,5 +395,13 @@
   "settings.micTest": "Tes Mikrofon",
   "settings.micTestStop": "Hentikan Tes",
   "settings.micLevel": "Level Input",
-  "toast.clipFailed": "Gagal menyimpan klip"
+  "toast.clipFailed": "Gagal menyimpan klip",
+  "settings.inputOverlayTitle": "Overlay Input (Keyboard & Mouse)",
+  "settings.inputOverlayDesc": "Menampilkan tombol keyboard dan mouse yang ditekan di monitor aktif. Hanya-baca (tanpa hook) dan ikut terekam ke klip.",
+  "settings.inputOverlayPosition": "Posisi",
+  "settings.cornerBottomLeft": "Kiri Bawah",
+  "settings.cornerBottomRight": "Kanan Bawah",
+  "settings.inputOverlayScale": "Ukuran Overlay",
+  "settings.inputOverlayOpacity": "Opasitas",
+  "settings.inputOverlayNote": "Menggunakan polling GetAsyncKeyState tanpa hook (~0% CPU saat idle). Di game Fullscreen Eksklusif, gunakan Borderless Windowed agar overlay tetap terlihat di rekaman."
 }

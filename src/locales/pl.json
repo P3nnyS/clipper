@@ -395,5 +395,13 @@
   "settings.micTest": "Testuj mikrofon",
   "settings.micTestStop": "Zatrzymaj test",
   "settings.micLevel": "Poziom wejścia",
-  "toast.clipFailed": "Nie udało się zapisać klipu"
+  "toast.clipFailed": "Nie udało się zapisać klipu",
+  "settings.inputOverlayTitle": "Nakładka wejścia (Klawiatura i mysz)",
+  "settings.inputOverlayDesc": "Pokazuje wciśnięte klawisze i przyciski myszy na aktywnym monitorze. Tylko do odczytu (bez hooków) i nagrywana w klipach.",
+  "settings.inputOverlayPosition": "Pozycja",
+  "settings.cornerBottomLeft": "Lewy dół",
+  "settings.cornerBottomRight": "Prawy dół",
+  "settings.inputOverlayScale": "Rozmiar nakładki",
+  "settings.inputOverlayOpacity": "Przezroczystość",
+  "settings.inputOverlayNote": "Używa odpytywania GetAsyncKeyState bez hooków (~0% CPU w spoczynku). W grach na pełnym ekranie przełącz na Okno bez ramek, aby nakładka była widoczna w nagraniu."
 }

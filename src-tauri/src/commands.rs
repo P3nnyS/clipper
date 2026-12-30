@@ -272,6 +272,8 @@ pub async fn update_settings(
         }
     }
 
+    crate::input_overlay::sync_from_settings(&app);
+
     let snapshot = app.state::<AppState>().snapshot(&app)?;
     let _ = app.emit(APP_STATE_CHANGED_EVENT, &snapshot);
     Ok(snapshot)

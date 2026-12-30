@@ -395,5 +395,13 @@
   "settings.micTest": "Testează mic",
   "settings.micTestStop": "Oprește testul",
   "settings.micLevel": "Nivel intrare",
-  "toast.clipFailed": "Nu s-a putut salva clipul"
+  "toast.clipFailed": "Nu s-a putut salva clipul",
+  "settings.inputOverlayTitle": "Suprapunere taste (Tastatură și mouse)",
+  "settings.inputOverlayDesc": "Afișează tastele și butoanele mouse-ului apăsate pe monitorul activ. Doar citire (fără hook-uri) și înregistrată direct în clip.",
+  "settings.inputOverlayPosition": "Poziție",
+  "settings.cornerBottomLeft": "Stânga jos",
+  "settings.cornerBottomRight": "Dreapta jos",
+  "settings.inputOverlayScale": "Dimensiune suprapunere",
+  "settings.inputOverlayOpacity": "Opacitate",
+  "settings.inputOverlayNote": "Folosește interogare GetAsyncKeyState fără hook-uri (~0% CPU în repaus). În jocuri pe ecran complet exclusiv, treceți la Fereastră fără margini pentru vizibilitate."
 }

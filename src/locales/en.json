@@ -395,5 +395,13 @@
   "settings.micTest": "Test Mic",
   "settings.micTestStop": "Stop Test",
   "settings.micLevel": "Input Level",
-  "toast.clipFailed": "Failed to save clip"
+  "toast.clipFailed": "Failed to save clip",
+  "settings.inputOverlayTitle": "Input Overlay (Keyboard & Mouse)",
+  "settings.inputOverlayDesc": "Shows pressed keys and mouse buttons on the active monitor. Read-only (no hooks) and recorded directly into clips.",
+  "settings.inputOverlayPosition": "Position",
+  "settings.cornerBottomLeft": "Bottom Left",
+  "settings.cornerBottomRight": "Bottom Right",
+  "settings.inputOverlayScale": "Overlay Size",
+  "settings.inputOverlayOpacity": "Opacity",
+  "settings.inputOverlayNote": "Uses zero-hook GetAsyncKeyState polling (~0% CPU when idle). In Exclusive Fullscreen games, switch to Borderless Windowed so Windows keeps the overlay visible in captures."
 }

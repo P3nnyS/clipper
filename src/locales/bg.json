@@ -395,5 +395,13 @@
   "settings.micTest": "Тест мик.",
   "settings.micTestStop": "Спри теста",
   "settings.micLevel": "Входно ниво",
-  "toast.clipFailed": "Неуспешно запазване на клипа"
+  "toast.clipFailed": "Неуспешно запазване на клипа",
+  "settings.inputOverlayTitle": "Наслагване на входа (Клавиатура и мишка)",
+  "settings.inputOverlayDesc": "Показва натиснатите клавиши и бутони на мишката на активния монитор. Само за четене (без hooks), записва се в клиповете.",
+  "settings.inputOverlayPosition": "Позиция",
+  "settings.cornerBottomLeft": "Долу вляво",
+  "settings.cornerBottomRight": "Долу вдясно",
+  "settings.inputOverlayScale": "Размер на наслагването",
+  "settings.inputOverlayOpacity": "Плътност",
+  "settings.inputOverlayNote": "Използва GetAsyncKeyState без hooks (~0% CPU в покой). При ексклузивен цял екран преминете към прозорец без рамка, за да остане видимо в записа."
 }

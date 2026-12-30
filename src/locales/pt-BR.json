@@ -395,5 +395,13 @@
   "settings.micTest": "Testar mic",
   "settings.micTestStop": "Parar teste",
   "settings.micLevel": "Nível de entrada",
-  "toast.clipFailed": "Falha ao salvar clipe"
+  "toast.clipFailed": "Falha ao salvar clipe",
+  "settings.inputOverlayTitle": "Sobreposição de entrada (Teclado e mouse)",
+  "settings.inputOverlayDesc": "Mostra teclas e botões do mouse pressionados no monitor ativo. Somente leitura (sem hooks) e gravado diretamente nos clipes.",
+  "settings.inputOverlayPosition": "Posição",
+  "settings.cornerBottomLeft": "Inferior esquerdo",
+  "settings.cornerBottomRight": "Inferior direito",
+  "settings.inputOverlayScale": "Tamanho da sobreposição",
+  "settings.inputOverlayOpacity": "Opacidade",
+  "settings.inputOverlayNote": "Usa GetAsyncKeyState sem hooks (~0% CPU em espera). Em Tela Cheia Exclusiva, mude para Janela sem Bordas para manter a sobreposição visível nas gravações."
 }
