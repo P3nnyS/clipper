@@ -520,15 +520,36 @@ pub fn crop_screenshot_file(
     };
 
     if overwrite {
-        let part = dest_path.with_extension("crop.part.png");
-        let backup = dest_path.with_extension("old.bak");
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let part = dest_path.with_extension(format!("crop.{nonce}.part.png"));
+        let backup = dest_path.with_extension(format!("old.{nonce}.bak"));
         let _ = std::fs::remove_file(&backup);
         std::fs::write(&part, &png_bytes)
             .map_err(|err| format!("Failed to write cropped PNG: {err}"))?;
-        std::fs::rename(&dest_path, &backup)
+        let rename_retry = |from: &Path, to: &Path| {
+            let mut last = None;
+            for attempt in 0..5 {
+                match std::fs::rename(from, to) {
+                    Ok(()) => return Ok(()),
+                    Err(err) => {
+                        last = Some(err);
+                        if attempt < 4 {
+                            std::thread::sleep(std::time::Duration::from_millis(40));
+                        }
+                    }
+                }
+            }
+            Err(last.unwrap_or_else(|| {
+                std::io::Error::other("rename failed")
+            }))
+        };
+        rename_retry(&dest_path, &backup)
             .map_err(|err| format!("Failed to back up original screenshot: {err}"))?;
-        if let Err(err) = std::fs::rename(&part, &dest_path) {
-            let _ = std::fs::rename(&backup, &dest_path);
+        if let Err(err) = rename_retry(&part, &dest_path) {
+            let _ = rename_retry(&backup, &dest_path);
             let _ = std::fs::remove_file(&part);
             return Err(format!("Failed to replace original screenshot: {err}"));
         }

@@ -2,8 +2,9 @@ use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
@@ -185,8 +186,47 @@ struct CachedMediaEntry {
     metadata: MediaMetadata,
 }
 
+fn unique_temp_nonce() -> String {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let ns = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    format!("{ns}_{seq}")
+}
+
+fn rename_with_retry(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut last_err = None;
+    for attempt in 0..5 {
+        match std::fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(err) => {
+                last_err = Some(err);
+                if attempt < 4 {
+                    std::thread::sleep(Duration::from_millis(40));
+                }
+            }
+        }
+    }
+    Err(last_err.unwrap_or_else(|| std::io::Error::other("rename failed")))
+}
+
 fn metadata_cache() -> &'static Mutex<HashMap<PathBuf, CachedMediaEntry>> {
     static CACHE: OnceLock<Mutex<HashMap<PathBuf, CachedMediaEntry>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+struct FailedThumbEntry {
+    size_bytes: u64,
+    modified_nanos: u128,
+    failed_at: Instant,
+}
+
+const FAILED_THUMB_TTL: Duration = Duration::from_secs(60);
+
+fn failed_thumbnail_cache() -> &'static Mutex<HashMap<PathBuf, FailedThumbEntry>> {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, FailedThumbEntry>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -204,8 +244,9 @@ fn probe_media_metadata_cached(
     size_bytes: u64,
     modified_nanos: u128,
 ) -> MediaMetadata {
+    let norm_key = strip_verbatim_prefix(clip_path);
     if let Ok(cache) = metadata_cache().lock() {
-        if let Some(entry) = cache.get(clip_path) {
+        if let Some(entry) = cache.get(&norm_key) {
             if entry.size_bytes == size_bytes && entry.modified_nanos == modified_nanos {
                 return entry.metadata.clone();
             }
@@ -214,8 +255,11 @@ fn probe_media_metadata_cached(
 
     let metadata = probe_media_metadata(ffmpeg_path, clip_path);
     if let Ok(mut cache) = metadata_cache().lock() {
+        if cache.len() > 64 {
+            cache.retain(|path, _| path.exists());
+        }
         cache.insert(
-            clip_path.to_path_buf(),
+            norm_key,
             CachedMediaEntry {
                 size_bytes,
                 modified_nanos,
@@ -355,6 +399,15 @@ pub fn mic_audio_cache_path_for(clips_dir: &Path, clip_path: &Path) -> PathBuf {
 }
 
 pub(crate) fn remove_cached_sidecars(clips_dir: &Path, clip_path: &Path) {
+    // Only video files (.mp4) own `.thumbs/<stem>.*` sidecars; deleting `Foo.png` or `Foo.gif`
+    // must never delete `Foo.mp4`'s cached thumbnail, filmstrip, or waveform files.
+    let ext = clip_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase());
+    if matches!(ext.as_deref(), Some("png") | Some("gif")) {
+        return;
+    }
     for candidate in [
         thumbnail_path_for(clips_dir, clip_path),
         filmstrip_path_for(clips_dir, clip_path),
@@ -368,6 +421,9 @@ pub(crate) fn remove_cached_sidecars(clips_dir: &Path, clip_path: &Path) {
             let _ = std::fs::remove_file(candidate);
         }
     }
+    if let Ok(mut cache) = failed_thumbnail_cache().lock() {
+        cache.remove(&strip_verbatim_prefix(clip_path));
+    }
 }
 
 fn extract_audio_track_preview_and_wave(
@@ -377,7 +433,8 @@ fn extract_audio_track_preview_and_wave(
     out_m4a: &Path,
     out_wave_json: &Path,
 ) -> (Vec<f32>, bool) {
-    let part_m4a = out_m4a.with_extension("part.m4a");
+    let nonce = unique_temp_nonce();
+    let part_m4a = out_m4a.with_extension(format!("{nonce}.part.m4a"));
     let map_spec = format!("0:a:{track_idx}");
     let mut cmd = Command::new(ffmpeg_path);
     cmd.args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
@@ -427,7 +484,7 @@ fn extract_audio_track_preview_and_wave(
 
     let peaks = normalize_waveform_peaks(&output.stdout, WAVEFORM_POINTS);
     if let Ok(json) = serde_json::to_string(&peaks) {
-        let tmp = out_wave_json.with_extension("json.tmp");
+        let tmp = out_wave_json.with_extension(format!("{nonce}.json.tmp"));
         if std::fs::write(&tmp, json).is_ok() {
             let _ = std::fs::rename(&tmp, out_wave_json);
         }
@@ -549,8 +606,9 @@ pub fn get_or_build_editor_timeline_assets(
     let strip_filter = format!(
         "fps={fps_expr:.4},scale=160:90:force_original_aspect_ratio=increase,crop=160:90,tile={FILMSTRIP_FRAMES}x1,format=yuvj420p"
     );
+    let nonce = unique_temp_nonce();
     let strip_part = thumbs_dir.join(format!(
-        "{}_strip.part.jpg",
+        "{}_strip.{nonce}.part.jpg",
         canonical
             .file_stem()
             .and_then(|s| s.to_str())
@@ -655,7 +713,7 @@ pub fn get_or_build_editor_timeline_assets(
         has_split_audio,
     };
     if let Ok(json) = serde_json::to_string(&cache_entry) {
-        let tmp_wave = wave_cache_path.with_extension("json.tmp");
+        let tmp_wave = wave_cache_path.with_extension(format!("{nonce}.json.tmp"));
         if std::fs::write(&tmp_wave, json).is_ok() {
             let _ = std::fs::rename(&tmp_wave, &wave_cache_path);
         }
@@ -880,21 +938,64 @@ pub fn ensure_thumbnail(
         return Some(thumb_path);
     }
 
+    let norm_key = strip_verbatim_prefix(clip_path);
+    let (size_bytes, modified_nanos) = std::fs::metadata(clip_path)
+        .map(|m| (m.len(), file_modified_nanos(&m)))
+        .unwrap_or((0, 0));
+
+    if !force_regenerate {
+        if let Ok(mut failed) = failed_thumbnail_cache().lock() {
+            if let Some(entry) = failed.get(&norm_key) {
+                if entry.size_bytes == size_bytes
+                    && entry.modified_nanos == modified_nanos
+                    && entry.failed_at.elapsed() < FAILED_THUMB_TTL
+                {
+                    return None;
+                }
+                failed.remove(&norm_key);
+            }
+        }
+    }
+
     let seek_str = if duration_secs > 0.3 { "0.2" } else { "0.0" };
+    let nonce = unique_temp_nonce();
+    let part_path = thumbs_dir.join(format!("{stem}.{nonce}.part.jpg"));
 
     let mut cmd = Command::new(ffmpeg_path);
     cmd.args(["-hide_banner", "-loglevel", "error", "-y", "-ss", seek_str, "-i"])
         .arg(clip_path)
         .args(["-frames:v", "1", "-vf", "scale=640:-2", "-q:v", "4"])
-        .arg(&thumb_path)
+        .arg(&part_path)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     configure_background_command(&mut cmd);
 
-    if cmd.status().ok().is_some_and(|st| st.success()) && thumb_path.is_file() {
+    let ok = cmd.status().ok().is_some_and(|st| st.success())
+        && part_path.is_file()
+        && std::fs::metadata(&part_path).map(|m| m.len() > 0).unwrap_or(false)
+        && rename_with_retry(&part_path, &thumb_path).is_ok();
+
+    if ok {
+        if let Ok(mut failed) = failed_thumbnail_cache().lock() {
+            failed.remove(&norm_key);
+        }
         Some(thumb_path)
     } else {
+        let _ = std::fs::remove_file(&part_path);
+        if let Ok(mut failed) = failed_thumbnail_cache().lock() {
+            if failed.len() > 64 {
+                failed.retain(|_, v| v.failed_at.elapsed() < FAILED_THUMB_TTL);
+            }
+            failed.insert(
+                norm_key,
+                FailedThumbEntry {
+                    size_bytes,
+                    modified_nanos,
+                    failed_at: Instant::now(),
+                },
+            );
+        }
         None
     }
 }
@@ -1189,8 +1290,8 @@ pub fn delete_clip(clips_dir: &Path, target_path: &Path) -> Result<(), String> {
         .map_err(|err| format!("Failed to delete clip: {err}"))?;
     remove_cached_sidecars(clips_dir, &canonical);
     if let Ok(mut cache) = metadata_cache().lock() {
-        cache.remove(&canonical);
-        cache.remove(target_path);
+        cache.remove(&strip_verbatim_prefix(&canonical));
+        cache.remove(&strip_verbatim_prefix(target_path));
     }
     Ok(())
 }
@@ -1510,6 +1611,54 @@ pub fn export_gif(
 
 /// Trims a clip to `[start_secs, end_secs]` using either fast lossless copy (`-c copy`)
 /// or frame-accurate re-encoding (active GPU encoder with `libx264` fallback).
+/// Clamps ranges to `[0, max_duration_secs]` (when known), drops segments shorter than `0.15 s`,
+/// sorts chronologically by `start_secs`, and merges overlapping or touching ranges.
+pub fn normalize_trim_segments(raw: Vec<TimeRange>, max_duration_secs: f64) -> Vec<TimeRange> {
+    let has_cap = max_duration_secs.is_finite() && max_duration_secs > 0.0;
+    let mut cleaned: Vec<TimeRange> = raw
+        .into_iter()
+        .filter(|s| s.start_secs.is_finite() && s.end_secs.is_finite())
+        .map(|s| {
+            let start = s.start_secs.max(0.0);
+            let end = if has_cap {
+                s.end_secs.min(max_duration_secs)
+            } else {
+                s.end_secs
+            };
+            TimeRange {
+                start_secs: start,
+                end_secs: end,
+            }
+        })
+        .filter(|s| s.end_secs - s.start_secs >= 0.15)
+        .collect();
+
+    cleaned.sort_by(|a, b| {
+        a.start_secs
+            .partial_cmp(&b.start_secs)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| {
+                a.end_secs
+                    .partial_cmp(&b.end_secs)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+    });
+
+    let mut merged: Vec<TimeRange> = Vec::with_capacity(cleaned.len());
+    for seg in cleaned {
+        if let Some(last) = merged.last_mut() {
+            if seg.start_secs <= last.end_secs + 0.001 {
+                if seg.end_secs > last.end_secs {
+                    last.end_secs = seg.end_secs;
+                }
+                continue;
+            }
+        }
+        merged.push(seg);
+    }
+    merged
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn trim_clip_with_mode(
     ffmpeg_path: &Path,
@@ -1530,16 +1679,27 @@ pub fn trim_clip_with_mode(
     target_size_mb: Option<f64>,
     downscale_720p_30fps: bool,
 ) -> Result<ClipItem, String> {
-    let valid_segments: Option<Vec<TimeRange>> = segments.map(|list| {
-        list.into_iter()
-            .filter(|s| {
-                s.start_secs.is_finite()
-                    && s.end_secs.is_finite()
-                    && s.start_secs >= 0.0
-                    && s.end_secs - s.start_secs >= 0.15
-            })
-            .collect()
-    });
+    let canonical_source = ensure_path_within_dir(clips_dir, source_path)?;
+    let (resolution, has_audio, audio_track_count, source_duration) = std::fs::metadata(&canonical_source)
+        .ok()
+        .map(|meta| {
+            let info = probe_media_metadata_cached(
+                ffmpeg_path,
+                &canonical_source,
+                meta.len(),
+                file_modified_nanos(&meta),
+            );
+            (
+                info.width.zip(info.height),
+                info.has_audio,
+                info.audio_track_count,
+                info.duration_secs,
+            )
+        })
+        .unwrap_or((None, true, 1, 0.0));
+
+    let valid_segments: Option<Vec<TimeRange>> =
+        segments.map(|list| normalize_trim_segments(list, source_duration));
 
     if let Some(ref segs) = valid_segments {
         if segs.is_empty() {
@@ -1558,10 +1718,17 @@ pub fn trim_clip_with_mode(
         .is_some_and(|segs| segs.len() > 1);
     let (single_start, single_end) = match valid_segments.as_deref() {
         Some([only]) => (only.start_secs, only.end_secs),
-        _ => (start_secs, end_secs),
+        _ => {
+            let s = start_secs.max(0.0);
+            let e = if source_duration > 0.0 {
+                end_secs.min(source_duration)
+            } else {
+                end_secs
+            };
+            (s, e)
+        }
     };
 
-    let canonical_source = ensure_path_within_dir(clips_dir, source_path)?;
     // Never overwrite the original clip when exporting with a Target Size preset.
     let actual_overwrite = overwrite && target_size_mb.is_none();
     let dest_path = if actual_overwrite {
@@ -1575,26 +1742,14 @@ pub fn trim_clip_with_mode(
     };
 
     let tmp_dir = dest_path.parent().unwrap_or(clips_dir);
+    let nonce = unique_temp_nonce();
     let tmp_output = tmp_dir.join(format!(
-        "{}.trim.part.mp4",
+        "{}.trim.{nonce}.part.mp4",
         dest_path
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("clip")
     ));
-
-    let (resolution, has_audio, audio_track_count) = std::fs::metadata(&canonical_source)
-        .ok()
-        .map(|meta| {
-            let info = probe_media_metadata_cached(
-                ffmpeg_path,
-                &canonical_source,
-                meta.len(),
-                file_modified_nanos(&meta),
-            );
-            (info.width.zip(info.height), info.has_audio, info.audio_track_count)
-        })
-        .unwrap_or((None, true, 1));
 
     let is_multi_track = audio_track_count >= 3;
     let use_custom_audio = audio_mix
@@ -1747,24 +1902,24 @@ pub fn trim_clip_with_mode(
     }
 
     if actual_overwrite {
-        // Windows requires removing existing destination before renaming on some FS drivers.
-        let backup = dest_path.with_extension("old.bak");
+        // Windows requires moving existing destination out of the way; retry briefly for sharing locks.
+        let backup = dest_path.with_extension(format!("old.{nonce}.bak"));
         let _ = std::fs::remove_file(&backup);
-        std::fs::rename(&dest_path, &backup)
+        rename_with_retry(&dest_path, &backup)
             .map_err(|err| format!("Failed to back up original clip: {err}"))?;
-        if let Err(err) = std::fs::rename(&tmp_output, &dest_path) {
-            let _ = std::fs::rename(&backup, &dest_path);
+        if let Err(err) = rename_with_retry(&tmp_output, &dest_path) {
+            let _ = rename_with_retry(&backup, &dest_path);
             let _ = std::fs::remove_file(&tmp_output);
             return Err(format!("Failed to save trimmed clip: {err}"));
         }
         let _ = std::fs::remove_file(&backup);
         remove_cached_sidecars(clips_dir, &dest_path);
         if let Ok(mut cache) = metadata_cache().lock() {
-            cache.remove(&dest_path);
-            cache.remove(source_path);
+            cache.remove(&strip_verbatim_prefix(&dest_path));
+            cache.remove(&strip_verbatim_prefix(source_path));
         }
     } else {
-        std::fs::rename(&tmp_output, &dest_path).map_err(|err| {
+        rename_with_retry(&tmp_output, &dest_path).map_err(|err| {
             let _ = std::fs::remove_file(&tmp_output);
             format!("Failed to move trimmed clip: {err}")
         })?;
@@ -2482,5 +2637,50 @@ mod tests {
         assert!(listed[0].thumbnail_path.is_some());
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn deleting_png_does_not_remove_mp4_sidecars() {
+        let nonce = unique_temp_nonce();
+        let root = std::env::temp_dir().join(format!("clipper_sidecar_ext_{nonce}"));
+        let thumbs = root.join(THUMBS_DIR_NAME);
+        std::fs::create_dir_all(&thumbs).unwrap();
+        let mp4 = root.join("Shared.mp4");
+        let png = root.join("Shared.png");
+        let mp4_thumb = thumbs.join("Shared.jpg");
+        let mp4_strip = thumbs.join("Shared_strip.jpg");
+        std::fs::write(&mp4, b"vid").unwrap();
+        std::fs::write(&png, b"img").unwrap();
+        std::fs::write(&mp4_thumb, b"jpg").unwrap();
+        std::fs::write(&mp4_strip, b"strip").unwrap();
+
+        remove_cached_sidecars(&root, &png);
+        assert!(mp4_thumb.is_file());
+        assert!(mp4_strip.is_file());
+
+        remove_cached_sidecars(&root, &mp4);
+        assert!(!mp4_thumb.exists());
+        assert!(!mp4_strip.exists());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn normalizes_overlapping_and_out_of_order_trim_segments() {
+        let merged = normalize_trim_segments(
+            vec![
+                TimeRange { start_secs: 5.0, end_secs: 10.0 },
+                TimeRange { start_secs: 1.0, end_secs: 3.0 },
+                TimeRange { start_secs: 2.5, end_secs: 4.0 },
+                TimeRange { start_secs: 9.0, end_secs: 20.0 },
+                TimeRange { start_secs: 4.5, end_secs: 4.55 }, // too short (<0.15s)
+            ],
+            12.0,
+        );
+        assert_eq!(merged.len(), 2);
+        assert!((merged[0].start_secs - 1.0).abs() < 1e-6);
+        assert!((merged[0].end_secs - 4.0).abs() < 1e-6);
+        assert!((merged[1].start_secs - 5.0).abs() < 1e-6);
+        assert!((merged[1].end_secs - 12.0).abs() < 1e-6);
     }
 }

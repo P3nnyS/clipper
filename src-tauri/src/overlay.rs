@@ -95,8 +95,9 @@ fn load_overlay_icon(custom_image_path: &str) -> Option<(u32, u32, Vec<u8>)> {
     decode_png_rgba_bytes(DEFAULT_LOGO_PNG)
 }
 
-/// Removes previously imported managed overlay icons inside `icons_dir`.
-pub fn clear_managed_overlay_icons(icons_dir: &Path) {
+/// Removes previously imported managed overlay icons inside `icons_dir`, optionally keeping `keep_path`.
+pub fn clear_managed_overlay_icons_except(icons_dir: &Path, keep_path: Option<&Path>) {
+    let keep_name = keep_path.and_then(|p| p.file_name()).and_then(|n| n.to_str());
     let Ok(entries) = std::fs::read_dir(icons_dir) else {
         return;
     };
@@ -104,12 +105,59 @@ pub fn clear_managed_overlay_icons(icons_dir: &Path) {
         let path = entry.path();
         if path.is_file() {
             if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                if name.starts_with("overlay_icon_") && name.ends_with(".png") {
+                if name.starts_with("overlay_icon_")
+                    && name.ends_with(".png")
+                    && keep_name != Some(name)
+                {
                     let _ = std::fs::remove_file(path);
                 }
             }
         }
     }
+}
+
+pub fn clear_managed_overlay_icons(icons_dir: &Path) {
+    clear_managed_overlay_icons_except(icons_dir, None);
+}
+
+fn downscale_rgba_fit(src_w: u32, src_h: u32, rgba: &[u8], max_side: u32) -> (u32, u32, Vec<u8>) {
+    if src_w <= max_side && src_h <= max_side {
+        return (src_w, src_h, rgba.to_vec());
+    }
+    let scale = (max_side as f32 / src_w.max(src_h) as f32).min(1.0);
+    let dst_w = (src_w as f32 * scale).round().max(1.0) as u32;
+    let dst_h = (src_h as f32 * scale).round().max(1.0) as u32;
+    let mut out = vec![0u8; (dst_w as usize) * (dst_h as usize) * 4];
+    for dy in 0..dst_h {
+        let sy = ((dy as f32 + 0.5) / dst_h as f32 * src_h as f32)
+            .floor()
+            .clamp(0.0, (src_h - 1) as f32) as usize;
+        for dx in 0..dst_w {
+            let sx = ((dx as f32 + 0.5) / dst_w as f32 * src_w as f32)
+                .floor()
+                .clamp(0.0, (src_w - 1) as f32) as usize;
+            let si = (sy * src_w as usize + sx) * 4;
+            let di = (dy as usize * dst_w as usize + dx as usize) * 4;
+            out[di..di + 4].copy_from_slice(&rgba[si..si + 4]);
+        }
+    }
+    (dst_w, dst_h, out)
+}
+
+fn encode_rgba_png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
+    let mut buf = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut buf, width, height);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder
+            .write_header()
+            .map_err(|err| format!("Failed to encode PNG header: {err}"))?;
+        writer
+            .write_image_data(rgba)
+            .map_err(|err| format!("Failed to encode PNG image: {err}"))?;
+    }
+    Ok(buf)
 }
 
 /// Imports a user-selected image (PNG/JPG/JPEG/WebP/BMP) into `<icons_dir>/overlay_icon_<nonce>.png`
@@ -163,19 +211,28 @@ pub fn import_overlay_image_to_png(
         let _ = std::fs::remove_file(&part);
         let bytes = std::fs::read(source_path)
             .map_err(|err| format!("Failed to read selected image: {err}"))?;
-        if decode_png_rgba_bytes(&bytes).is_none() {
-            return Err("Unsupported or invalid image file (use PNG, JPG, WebP, or BMP).".to_string());
+        let (w, h, rgba) = decode_png_rgba_bytes(&bytes).ok_or_else(|| {
+            "Unsupported or invalid image file (use PNG, JPG, WebP, or BMP).".to_string()
+        })?;
+        if w > 4096 || h > 4096 {
+            return Err("Selected image is too large (max 4096x4096).".to_string());
         }
-        std::fs::write(&part, &bytes)
+        let final_bytes = if w > 256 || h > 256 {
+            let (dw, dh, scaled) = downscale_rgba_fit(w, h, &rgba, 256);
+            encode_rgba_png(dw, dh, &scaled)?
+        } else {
+            bytes
+        };
+        std::fs::write(&part, &final_bytes)
             .map_err(|err| format!("Failed to save overlay image: {err}"))?;
     }
 
-    // Remove previous managed icons only after the new image is safely written.
-    clear_managed_overlay_icons(icons_dir);
+    // Move the new image into place first; remove old icons only after rename succeeds.
     std::fs::rename(&part, &dest).map_err(|err| {
         let _ = std::fs::remove_file(&part);
         format!("Failed to finalize overlay image: {err}")
     })?;
+    clear_managed_overlay_icons_except(icons_dir, Some(&dest));
     Ok(dest)
 }
 
@@ -192,13 +249,14 @@ mod imp {
     use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
     use windows::Win32::Graphics::Gdi::{
         CreateCompatibleDC, CreateDIBSection, CreateFontW, DeleteDC, DeleteObject, DrawTextW,
-        GetDC, GetDeviceCaps, ReleaseDC, SelectObject, SetBkMode, SetTextColor,
-        ANTIALIASED_QUALITY, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION,
-        CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, DIB_RGB_COLORS, DT_LEFT,
-        DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, FF_SWISS, FW_BOLD, FW_MEDIUM, LOGPIXELSX,
-        OUT_DEFAULT_PRECIS, TRANSPARENT,
+        MonitorFromPoint, SelectObject, SetBkMode, SetTextColor, ANTIALIASED_QUALITY, BITMAPINFO,
+        BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET,
+        DEFAULT_PITCH, DIB_RGB_COLORS, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE,
+        DT_VCENTER, FF_SWISS, FW_BOLD, FW_MEDIUM, MONITOR_DEFAULTTONEAREST, OUT_DEFAULT_PRECIS,
+        TRANSPARENT,
     };
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, PeekMessageW,
         RegisterClassW, SetWindowDisplayAffinity, TranslateMessage, UpdateLayeredWindow, MSG,
@@ -420,11 +478,19 @@ mod imp {
         let _ = thread::Builder::new()
             .name("clipper-win32-overlay".to_string())
             .spawn(move || unsafe {
-                let screen_dc = GetDC(None);
-                let dpi = if !screen_dc.0.is_null() {
-                    let val = GetDeviceCaps(Some(screen_dc), LOGPIXELSX);
-                    ReleaseDC(None, screen_dc);
-                    val.max(96)
+                let target_pt = match mon {
+                    Some(ref m) => POINT {
+                        x: (m.left + m.right) / 2,
+                        y: (m.top + m.bottom) / 2,
+                    },
+                    None => POINT { x: 0, y: 0 },
+                };
+                let hmon = MonitorFromPoint(target_pt, MONITOR_DEFAULTTONEAREST);
+                let mut dpi_x: u32 = 96;
+                let mut dpi_y: u32 = 96;
+                let dpi = if GetDpiForMonitor(hmon, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y).is_ok()
+                {
+                    (dpi_x as i32).max(96)
                 } else {
                     96
                 };
@@ -590,52 +656,85 @@ mod imp {
 
                 let text_right = width - (16.0 * scale).round() as i32;
 
-                let old_font = SelectObject(hdc_mem, title_font.into());
-                let _ = SetTextColor(hdc_mem, COLORREF(0x00F8_F5F3));
-                let mut title_w = to_wide_null(&title);
-                title_w.pop();
-                let mut title_rect = RECT {
-                    left: text_left,
-                    top: (12.0 * scale).round() as i32,
-                    right: text_right,
-                    bottom: (40.0 * scale).round() as i32,
-                };
-                let _ = DrawTextW(
-                    hdc_mem,
-                    &mut title_w,
-                    &mut title_rect,
-                    DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
-                );
+                // Render text onto an isolated black DIB luminance mask and composite
+                // anti-aliased glyph coverage so rounded pill edges never get alpha=255 halos.
+                let mask_dc = CreateCompatibleDC(None);
+                let mut mask_ptr: *mut c_void = core::ptr::null_mut();
+                let mask_bmp_opt = CreateDIBSection(
+                    Some(mask_dc),
+                    &bmi,
+                    DIB_RGB_COLORS,
+                    &mut mask_ptr,
+                    None,
+                    0,
+                )
+                .ok();
+                if let Some(mask_bmp) = mask_bmp_opt {
+                    if !mask_ptr.is_null() {
+                        let old_mask_bmp = SelectObject(mask_dc, mask_bmp.into());
+                        let mask_px =
+                            std::slice::from_raw_parts_mut(mask_ptr.cast::<u32>(), pixel_count);
+                        let _ = SetBkMode(mask_dc, TRANSPARENT);
+                        let _ = SetTextColor(mask_dc, COLORREF(0x00FF_FFFF));
 
-                let _ = SelectObject(hdc_mem, sub_font.into());
-                let _ = SetTextColor(hdc_mem, COLORREF(0x00B3_A298));
-                let mut sub_w = to_wide_null(&subtitle);
-                sub_w.pop();
-                let mut sub_rect = RECT {
-                    left: text_left,
-                    top: (40.0 * scale).round() as i32,
-                    right: text_right,
-                    bottom: (62.0 * scale).round() as i32,
-                };
-                let _ = DrawTextW(
-                    hdc_mem,
-                    &mut sub_w,
-                    &mut sub_rect,
-                    DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
-                );
+                        let draw_flags =
+                            DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS;
 
-                // GDI DrawText clears the alpha byte to 0 on pixels it touches; restore alpha=255.
-                for px in pixels.iter_mut() {
-                    let a = (*px >> 24) & 0xFF;
-                    let r = (*px >> 16) & 0xFF;
-                    let g = (*px >> 8) & 0xFF;
-                    let b = *px & 0xFF;
-                    if a == 0 && (r > 0 || g > 0 || b > 0) {
-                        *px = (0xFF << 24) | (r << 16) | (g << 8) | b;
+                        let blend_mask = |dst: &mut [u32], src: &[u32], rgb: (f32, f32, f32)| {
+                            for i in 0..dst.len() {
+                                let sp = src[i];
+                                let cov = (((sp >> 16) & 0xFF) + ((sp >> 8) & 0xFF) + (sp & 0xFF))
+                                    as f32
+                                    / (3.0 * 255.0);
+                                if cov <= 0.004 {
+                                    continue;
+                                }
+                                let dp = dst[i];
+                                let da = ((dp >> 24) & 0xFF) as f32 / 255.0;
+                                let dr = ((dp >> 16) & 0xFF) as f32;
+                                let dg = ((dp >> 8) & 0xFF) as f32;
+                                let db = (dp & 0xFF) as f32;
+                                let oa = (cov + da * (1.0 - cov)).clamp(0.0, 1.0);
+                                let or = (rgb.0 * cov + dr * (1.0 - cov)).round().clamp(0.0, 255.0) as u32;
+                                let og = (rgb.1 * cov + dg * (1.0 - cov)).round().clamp(0.0, 255.0) as u32;
+                                let ob = (rgb.2 * cov + db * (1.0 - cov)).round().clamp(0.0, 255.0) as u32;
+                                let oa_u = (oa * 255.0).round().clamp(0.0, 255.0) as u32;
+                                dst[i] = (oa_u << 24) | (or << 16) | (og << 8) | ob;
+                            }
+                        };
+
+                        mask_px.fill(0);
+                        let old_font = SelectObject(mask_dc, title_font.into());
+                        let mut title_w = to_wide_null(&title);
+                        title_w.pop();
+                        let mut title_rect = RECT {
+                            left: text_left,
+                            top: (12.0 * scale).round() as i32,
+                            right: text_right,
+                            bottom: (40.0 * scale).round() as i32,
+                        };
+                        let _ = DrawTextW(mask_dc, &mut title_w, &mut title_rect, draw_flags);
+                        blend_mask(pixels, mask_px, (243.0, 245.0, 248.0));
+
+                        mask_px.fill(0);
+                        let _ = SelectObject(mask_dc, sub_font.into());
+                        let mut sub_w = to_wide_null(&subtitle);
+                        sub_w.pop();
+                        let mut sub_rect = RECT {
+                            left: text_left,
+                            top: (40.0 * scale).round() as i32,
+                            right: text_right,
+                            bottom: (62.0 * scale).round() as i32,
+                        };
+                        let _ = DrawTextW(mask_dc, &mut sub_w, &mut sub_rect, draw_flags);
+                        blend_mask(pixels, mask_px, (152.0, 162.0, 179.0));
+
+                        let _ = SelectObject(mask_dc, old_font);
+                        let _ = SelectObject(mask_dc, old_mask_bmp);
                     }
+                    let _ = DeleteObject(mask_bmp.into());
                 }
-
-                let _ = SelectObject(hdc_mem, old_font);
+                let _ = DeleteDC(mask_dc);
                 let _ = DeleteObject(title_font.into());
                 let _ = DeleteObject(sub_font.into());
 
@@ -820,5 +919,30 @@ mod tests {
         let (lw, lh, rgba) = decode_png_rgba_bytes(DEFAULT_LOGO_PNG).expect("valid default logo");
         assert!(lw >= 32 && lh >= 32);
         assert_eq!(rgba.len(), (lw * lh * 4) as usize);
+    }
+
+    #[test]
+    fn downscales_oversized_fallback_image_and_keeps_new_managed_icon() {
+        let big = vec![200u8; 512 * 256 * 4];
+        let (dw, dh, scaled) = downscale_rgba_fit(512, 256, &big, 256);
+        assert_eq!((dw, dh), (256, 128));
+        assert_eq!(scaled.len(), 256 * 128 * 4);
+        let encoded = encode_rgba_png(dw, dh, &scaled).unwrap();
+        assert_eq!(decode_png_rgba_bytes(&encoded).map(|(w, h, _)| (w, h)), Some((256, 128)));
+
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("clipper_overlay_icon_{nonce}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let old_icon = dir.join("overlay_icon_1.png");
+        let new_icon = dir.join("overlay_icon_2.png");
+        std::fs::write(&old_icon, b"old").unwrap();
+        std::fs::write(&new_icon, b"new").unwrap();
+        clear_managed_overlay_icons_except(&dir, Some(&new_icon));
+        assert!(!old_icon.exists());
+        assert!(new_icon.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
