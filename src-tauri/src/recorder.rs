@@ -1214,6 +1214,8 @@ fn spawn_session_target(
         temp_buffer_dir,
         clear_existing,
         manual_mp4_path,
+        None,
+        None,
     )
 }
 
@@ -1230,6 +1232,8 @@ fn spawn_session_target_with_canvas(
     temp_buffer_dir: &Path,
     clear_existing: bool,
     manual_mp4_path: Option<&Path>,
+    overlay_source: Option<Arc<crate::input_overlay::InputOverlayFrameSource>>,
+    privacy_masked: Option<Arc<AtomicBool>>,
 ) -> Result<RunningSession, String> {
     if manual_mp4_path.is_none() {
         std::fs::create_dir_all(temp_buffer_dir)
@@ -1258,6 +1262,8 @@ fn spawn_session_target_with_canvas(
                 segment_duration_secs: SEGMENT_DURATION_SECS,
                 quality_profile: settings.quality_profile,
                 draw_mouse: true,
+                overlay_source,
+                privacy_masked,
             },
             Arc::clone(&video_stop),
             Arc::clone(&session_t0_100ns),
@@ -1775,6 +1781,9 @@ async fn start_recording_internal_locked(
     let buffer_dir = recorder.temp_buffer_dir().to_path_buf();
     let clip_duration_secs = settings.clip_duration_secs;
     let max_completed = max_completed_segments_for(clip_duration_secs) as usize;
+    let overlay_source = app
+        .try_state::<crate::input_overlay::InputOverlayManager>()
+        .map(|m| m.frame_source());
 
     let start_result = tokio::task::spawn_blocking(move || -> Result<RunningSession, String> {
         let mut attempts: Vec<(CaptureBackend, EncoderKind)> = vec![
@@ -1800,6 +1809,8 @@ async fn start_recording_internal_locked(
                 capture_fps,
                 &buffer_dir,
                 !effective_preserve,
+                None,
+                overlay_source.clone(),
                 None,
             ) {
                 Ok(mut session) => {
@@ -2088,6 +2099,9 @@ pub async fn start_manual_recording(app: &AppHandle) -> Result<(), String> {
         .unwrap_or((0, None, None, crate::settings::sanitize_fps(settings.fps)));
 
     let part_clone = part_path.clone();
+    let overlay_source = app
+        .try_state::<crate::input_overlay::InputOverlayManager>()
+        .map(|m| m.frame_source());
     let start_result = tokio::task::spawn_blocking(move || -> Result<RunningSession, String> {
         let mut attempts: Vec<(CaptureBackend, EncoderKind)> = vec![
             (CaptureBackend::NativeWgc, encoder_kind),
@@ -2112,6 +2126,8 @@ pub async fn start_manual_recording(app: &AppHandle) -> Result<(), String> {
                 &buffer_dir,
                 false,
                 Some(&part_clone),
+                overlay_source.clone(),
+                None,
             ) {
                 Ok(mut session) => {
                     thread::sleep(STARTUP_HEALTH_CHECK);
@@ -3250,6 +3266,8 @@ mod tests {
                 segment_duration_secs: SEGMENT_DURATION_SECS,
                 quality_profile: settings.quality_profile,
                 draw_mouse: true,
+                overlay_source: None,
+                privacy_masked: None,
             };
             let mut video_bridge = if let Some((every_n, stall_ms)) = stall_cfg {
                 crate::native_capture::start_native_capture_bridge_with_test_stall(
@@ -3835,6 +3853,8 @@ mod tests {
                     segment_duration_secs: SEGMENT_DURATION_SECS,
                     quality_profile: settings.quality_profile,
                     draw_mouse: true,
+                    overlay_source: None,
+                    privacy_masked: None,
                 },
                 Arc::clone(&video_stop),
                 Arc::clone(&session_t0),
@@ -4142,6 +4162,8 @@ mod tests {
                 &dir,
                 true,
                 is_manual.then_some(manual_part.as_path()),
+                None,
+                None,
             )
             .expect("spawn hot-swap session");
             let initial_pid = session.pid;

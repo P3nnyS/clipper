@@ -1348,6 +1348,35 @@ export function SettingsPage({
 
           <div className="flex flex-wrap items-center justify-between gap-3">
             <span className="text-[11px] font-medium text-ink-muted">
+              {t("settings.inputOverlayVisibility")}
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-line bg-canvas p-1">
+              {(
+                [
+                  { id: "clip-only", label: t("settings.inputOverlayClipOnly") },
+                  { id: "screen-and-clip", label: t("settings.inputOverlayScreenAndClip") },
+                ] as const
+              ).map((mode) => (
+                <button
+                  key={mode.id}
+                  type="button"
+                  disabled={isBusy || !snapshot}
+                  onClick={() => void onPatchSettings({ inputOverlayVisibility: mode.id })}
+                  className={cn(
+                    "rounded-md px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-50",
+                    (settings?.inputOverlayVisibility ?? "clip-only") === mode.id
+                      ? "bg-accent text-[#141008]"
+                      : "text-ink-muted hover:bg-elevated hover:text-ink",
+                  )}
+                >
+                  {mode.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span className="text-[11px] font-medium text-ink-muted">
               {t("settings.inputOverlayPosition")}
             </span>
             <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-line bg-canvas p-1">

@@ -78,6 +78,7 @@ const BROWSER_PREVIEW_SNAPSHOT: AppSnapshot = {
     overlayScalePct: 100,
     overlayCustomImagePath: "",
     inputOverlayEnabled: false,
+    inputOverlayVisibility: "clip-only",
     inputOverlayPosition: "bottom-left",
     inputOverlayScale: 100,
     inputOverlayOpacity: 85,

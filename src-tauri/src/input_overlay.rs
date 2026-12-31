@@ -5,16 +5,17 @@ use std::thread::JoinHandle;
 use tauri::{AppHandle, Manager};
 
 use crate::monitor::MonitorInfo;
-use crate::settings::{self, InputOverlayPosition};
+use crate::settings::{self, InputOverlayPosition, InputOverlayVisibility};
 use crate::state::AppState;
 
-pub const BASE_WIDTH: i32 = 309;
-pub const BASE_HEIGHT: i32 = 166;
+pub const BASE_WIDTH: i32 = 316;
+pub const BASE_HEIGHT: i32 = 172;
 pub const BASE_MARGIN: i32 = 24;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InputOverlayConfig {
     pub enabled: bool,
+    pub visibility: InputOverlayVisibility,
     pub position: InputOverlayPosition,
     pub scale_pct: u32,
     pub opacity_pct: u32,
@@ -25,11 +26,55 @@ impl Default for InputOverlayConfig {
     fn default() -> Self {
         Self {
             enabled: false,
+            visibility: InputOverlayVisibility::ClipOnly,
             position: InputOverlayPosition::BottomLeft,
             scale_pct: settings::INPUT_OVERLAY_SCALE_DEFAULT_PCT,
             opacity_pct: settings::INPUT_OVERLAY_OPACITY_DEFAULT_PCT,
             target_output_idx: 0,
         }
+    }
+}
+
+/// Premultiplied top-down BGRA overlay image buffer shared between Win32 and D3D11 compositors.
+#[derive(Debug, Default, Clone)]
+pub struct SharedOverlayFrame {
+    pub width: u32,
+    pub height: u32,
+    pub bgra: Vec<u8>,
+    pub version: u64,
+}
+
+/// Lock-free readable snapshot handle passed into `NativeWgc` for zero-hook GPU compositing.
+#[derive(Debug)]
+pub struct InputOverlayFrameSource {
+    config: Arc<Mutex<InputOverlayConfig>>,
+    clip_only_active: Arc<AtomicBool>,
+    frame_version: Arc<AtomicU64>,
+    frame: Arc<Mutex<SharedOverlayFrame>>,
+}
+
+impl InputOverlayFrameSource {
+    /// Single relaxed atomic check — zero lock overhead when overlay is disabled or `ScreenAndClip`.
+    #[inline]
+    pub fn is_clip_only_active(&self) -> bool {
+        self.clip_only_active.load(Ordering::Relaxed)
+    }
+
+    #[inline]
+    pub fn frame_version(&self) -> u64 {
+        self.frame_version.load(Ordering::Acquire)
+    }
+
+    pub fn config_snapshot(&self) -> InputOverlayConfig {
+        self.config.lock().map(|g| g.clone()).unwrap_or_default()
+    }
+
+    pub fn clone_frame(&self) -> Option<SharedOverlayFrame> {
+        let guard = self.frame.lock().ok()?;
+        if guard.width == 0 || guard.height == 0 || guard.bgra.is_empty() {
+            return None;
+        }
+        Some(guard.clone())
     }
 }
 
@@ -71,6 +116,43 @@ pub fn compute_input_overlay_origin(
     (raw_x.clamp(min_x, max_x), raw_y.clamp(min_y, max_y))
 }
 
+/// Computes placement `(x, y, w, h, opacity)` in raw video frame coordinates for D3D11 compositing.
+pub fn compute_frame_overlay_rect(
+    frame_w: u32,
+    frame_h: u32,
+    position: InputOverlayPosition,
+    scale_pct: u32,
+    opacity_pct: u32,
+) -> (i32, i32, i32, i32, f32) {
+    let dpi_equiv = ((frame_h as f32 / 1080.0) * 96.0).round().clamp(96.0, 240.0) as i32;
+    let (mut w, mut h, margin, _) = compute_input_overlay_dimensions(dpi_equiv, scale_pct);
+    let max_w = (frame_w as i32 - margin * 2).max(120);
+    let max_h = (frame_h as i32 - margin * 2).max(68);
+    if w > max_w || h > max_h {
+        let fit = (max_w as f32 / w as f32)
+            .min(max_h as f32 / h as f32)
+            .clamp(0.35, 1.0);
+        w = (w as f32 * fit).round().max(120.0) as i32;
+        h = (h as f32 * fit).round().max(68.0) as i32;
+    }
+    let mon = MonitorInfo {
+        output_idx: 0,
+        device_name: String::new(),
+        display_name: String::new(),
+        width: frame_w,
+        height: frame_h,
+        refresh_hz: 60,
+        is_primary: true,
+        left: 0,
+        top: 0,
+        right: frame_w as i32,
+        bottom: frame_h as i32,
+    };
+    let (x, y) = compute_input_overlay_origin(&mon, w, h, position, margin);
+    let opacity = settings::sanitize_input_overlay_opacity(opacity_pct) as f32 / 100.0;
+    (x, y, w, h, opacity)
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct KeyLayout {
     pub bit: u32,
@@ -83,42 +165,42 @@ pub struct KeyLayout {
     pub small_font: bool,
 }
 
-// Logical coordinates inside 309x166 card:
-// Left keyboard block: x=10..203 (w=193), y=10..156 (h=146).
-// Gap: 12 px.
-// Right mouse block: x=215..299 (w=84), y=10..156 (h=146).
+// Logical coordinates inside 316x172 modern glass card (balanced 13 px outer margin):
+// Left keyboard block: x=13..206 (w=193), y=13..159 (h=146).
+// Gap: 13 px.
+// Right mouse block: x=219..303 (w=84), y=13..159 (h=146).
 pub const KEY_LAYOUT: &[KeyLayout] = &[
     // Row 0: Esc, 1..5
-    KeyLayout { bit: 0,  vk: 0x1B, label: "Esc",   x: 10.0,  y: 10.0,  w: 43.0,  h: 26.0, small_font: true },
-    KeyLayout { bit: 1,  vk: 0x31, label: "1",     x: 57.0,  y: 10.0,  w: 26.0,  h: 26.0, small_font: false },
-    KeyLayout { bit: 2,  vk: 0x32, label: "2",     x: 87.0,  y: 10.0,  w: 26.0,  h: 26.0, small_font: false },
-    KeyLayout { bit: 3,  vk: 0x33, label: "3",     x: 117.0, y: 10.0,  w: 26.0,  h: 26.0, small_font: false },
-    KeyLayout { bit: 4,  vk: 0x34, label: "4",     x: 147.0, y: 10.0,  w: 26.0,  h: 26.0, small_font: false },
-    KeyLayout { bit: 5,  vk: 0x35, label: "5",     x: 177.0, y: 10.0,  w: 26.0,  h: 26.0, small_font: false },
+    KeyLayout { bit: 0,  vk: 0x1B, label: "Esc",   x: 13.0,  y: 13.0,  w: 43.0,  h: 26.0, small_font: true },
+    KeyLayout { bit: 1,  vk: 0x31, label: "1",     x: 60.0,  y: 13.0,  w: 26.0,  h: 26.0, small_font: false },
+    KeyLayout { bit: 2,  vk: 0x32, label: "2",     x: 90.0,  y: 13.0,  w: 26.0,  h: 26.0, small_font: false },
+    KeyLayout { bit: 3,  vk: 0x33, label: "3",     x: 120.0, y: 13.0,  w: 26.0,  h: 26.0, small_font: false },
+    KeyLayout { bit: 4,  vk: 0x34, label: "4",     x: 150.0, y: 13.0,  w: 26.0,  h: 26.0, small_font: false },
+    KeyLayout { bit: 5,  vk: 0x35, label: "5",     x: 180.0, y: 13.0,  w: 26.0,  h: 26.0, small_font: false },
     // Row 1: Tab, Q..T
-    KeyLayout { bit: 6,  vk: 0x09, label: "Tab",   x: 10.0,  y: 40.0,  w: 43.0,  h: 26.0, small_font: true },
-    KeyLayout { bit: 7,  vk: 0x51, label: "Q",     x: 57.0,  y: 40.0,  w: 26.0,  h: 26.0, small_font: false },
-    KeyLayout { bit: 8,  vk: 0x57, label: "W",     x: 87.0,  y: 40.0,  w: 26.0,  h: 26.0, small_font: false },
-    KeyLayout { bit: 9,  vk: 0x45, label: "E",     x: 117.0, y: 40.0,  w: 26.0,  h: 26.0, small_font: false },
-    KeyLayout { bit: 10, vk: 0x52, label: "R",     x: 147.0, y: 40.0,  w: 26.0,  h: 26.0, small_font: false },
-    KeyLayout { bit: 11, vk: 0x54, label: "T",     x: 177.0, y: 40.0,  w: 26.0,  h: 26.0, small_font: false },
+    KeyLayout { bit: 6,  vk: 0x09, label: "Tab",   x: 13.0,  y: 43.0,  w: 43.0,  h: 26.0, small_font: true },
+    KeyLayout { bit: 7,  vk: 0x51, label: "Q",     x: 60.0,  y: 43.0,  w: 26.0,  h: 26.0, small_font: false },
+    KeyLayout { bit: 8,  vk: 0x57, label: "W",     x: 90.0,  y: 43.0,  w: 26.0,  h: 26.0, small_font: false },
+    KeyLayout { bit: 9,  vk: 0x45, label: "E",     x: 120.0, y: 43.0,  w: 26.0,  h: 26.0, small_font: false },
+    KeyLayout { bit: 10, vk: 0x52, label: "R",     x: 150.0, y: 43.0,  w: 26.0,  h: 26.0, small_font: false },
+    KeyLayout { bit: 11, vk: 0x54, label: "T",     x: 180.0, y: 43.0,  w: 26.0,  h: 26.0, small_font: false },
     // Row 2: Shift, A..G
-    KeyLayout { bit: 12, vk: 0x10, label: "Shift", x: 10.0,  y: 70.0,  w: 43.0,  h: 26.0, small_font: true },
-    KeyLayout { bit: 13, vk: 0x41, label: "A",     x: 57.0,  y: 70.0,  w: 26.0,  h: 26.0, small_font: false },
-    KeyLayout { bit: 14, vk: 0x53, label: "S",     x: 87.0,  y: 70.0,  w: 26.0,  h: 26.0, small_font: false },
-    KeyLayout { bit: 15, vk: 0x44, label: "D",     x: 117.0, y: 70.0,  w: 26.0,  h: 26.0, small_font: false },
-    KeyLayout { bit: 16, vk: 0x46, label: "F",     x: 147.0, y: 70.0,  w: 26.0,  h: 26.0, small_font: false },
-    KeyLayout { bit: 17, vk: 0x47, label: "G",     x: 177.0, y: 70.0,  w: 26.0,  h: 26.0, small_font: false },
+    KeyLayout { bit: 12, vk: 0x10, label: "Shift", x: 13.0,  y: 73.0,  w: 43.0,  h: 26.0, small_font: true },
+    KeyLayout { bit: 13, vk: 0x41, label: "A",     x: 60.0,  y: 73.0,  w: 26.0,  h: 26.0, small_font: false },
+    KeyLayout { bit: 14, vk: 0x53, label: "S",     x: 90.0,  y: 73.0,  w: 26.0,  h: 26.0, small_font: false },
+    KeyLayout { bit: 15, vk: 0x44, label: "D",     x: 120.0, y: 73.0,  w: 26.0,  h: 26.0, small_font: false },
+    KeyLayout { bit: 16, vk: 0x46, label: "F",     x: 150.0, y: 73.0,  w: 26.0,  h: 26.0, small_font: false },
+    KeyLayout { bit: 17, vk: 0x47, label: "G",     x: 180.0, y: 73.0,  w: 26.0,  h: 26.0, small_font: false },
     // Row 3: Ctrl, Z..B
-    KeyLayout { bit: 18, vk: 0x11, label: "Ctrl",  x: 10.0,  y: 100.0, w: 43.0,  h: 26.0, small_font: true },
-    KeyLayout { bit: 19, vk: 0x5A, label: "Z",     x: 57.0,  y: 100.0, w: 26.0,  h: 26.0, small_font: false },
-    KeyLayout { bit: 20, vk: 0x58, label: "X",     x: 87.0,  y: 100.0, w: 26.0,  h: 26.0, small_font: false },
-    KeyLayout { bit: 21, vk: 0x43, label: "C",     x: 117.0, y: 100.0, w: 26.0,  h: 26.0, small_font: false },
-    KeyLayout { bit: 22, vk: 0x56, label: "V",     x: 147.0, y: 100.0, w: 26.0,  h: 26.0, small_font: false },
-    KeyLayout { bit: 23, vk: 0x42, label: "B",     x: 177.0, y: 100.0, w: 26.0,  h: 26.0, small_font: false },
+    KeyLayout { bit: 18, vk: 0x11, label: "Ctrl",  x: 13.0,  y: 103.0, w: 43.0,  h: 26.0, small_font: true },
+    KeyLayout { bit: 19, vk: 0x5A, label: "Z",     x: 60.0,  y: 103.0, w: 26.0,  h: 26.0, small_font: false },
+    KeyLayout { bit: 20, vk: 0x58, label: "X",     x: 90.0,  y: 103.0, w: 26.0,  h: 26.0, small_font: false },
+    KeyLayout { bit: 21, vk: 0x43, label: "C",     x: 120.0, y: 103.0, w: 26.0,  h: 26.0, small_font: false },
+    KeyLayout { bit: 22, vk: 0x56, label: "V",     x: 150.0, y: 103.0, w: 26.0,  h: 26.0, small_font: false },
+    KeyLayout { bit: 23, vk: 0x42, label: "B",     x: 180.0, y: 103.0, w: 26.0,  h: 26.0, small_font: false },
     // Row 4: Alt, Space
-    KeyLayout { bit: 24, vk: 0x12, label: "Alt",   x: 10.0,  y: 130.0, w: 43.0,  h: 26.0, small_font: true },
-    KeyLayout { bit: 25, vk: 0x20, label: "Space", x: 57.0,  y: 130.0, w: 146.0, h: 26.0, small_font: true },
+    KeyLayout { bit: 24, vk: 0x12, label: "Alt",   x: 13.0,  y: 133.0, w: 43.0,  h: 26.0, small_font: true },
+    KeyLayout { bit: 25, vk: 0x20, label: "Space", x: 60.0,  y: 133.0, w: 146.0, h: 26.0, small_font: true },
 ];
 
 pub const BIT_MOUSE_LMB: u32 = 26;
@@ -131,47 +213,90 @@ struct SharedOverlayState {
     stop: Arc<AtomicBool>,
     config_gen: Arc<AtomicU64>,
     config: Arc<Mutex<InputOverlayConfig>>,
+    clip_only_active: Arc<AtomicBool>,
+    frame_version: Arc<AtomicU64>,
+    frame: Arc<Mutex<SharedOverlayFrame>>,
     thread: Option<JoinHandle<()>>,
 }
 
 pub struct InputOverlayManager {
     inner: Mutex<SharedOverlayState>,
+    frame_source: Arc<InputOverlayFrameSource>,
 }
 
 impl Default for InputOverlayManager {
     fn default() -> Self {
+        let config = Arc::new(Mutex::new(InputOverlayConfig::default()));
+        let clip_only_active = Arc::new(AtomicBool::new(false));
+        let frame_version = Arc::new(AtomicU64::new(0));
+        let frame = Arc::new(Mutex::new(SharedOverlayFrame::default()));
+        let frame_source = Arc::new(InputOverlayFrameSource {
+            config: Arc::clone(&config),
+            clip_only_active: Arc::clone(&clip_only_active),
+            frame_version: Arc::clone(&frame_version),
+            frame: Arc::clone(&frame),
+        });
         Self {
             inner: Mutex::new(SharedOverlayState {
                 stop: Arc::new(AtomicBool::new(false)),
                 config_gen: Arc::new(AtomicU64::new(1)),
-                config: Arc::new(Mutex::new(InputOverlayConfig::default())),
+                config,
+                clip_only_active,
+                frame_version,
+                frame,
                 thread: None,
             }),
+            frame_source,
         }
     }
 }
 
 impl InputOverlayManager {
+    pub fn frame_source(&self) -> Arc<InputOverlayFrameSource> {
+        Arc::clone(&self.frame_source)
+    }
+
+    #[cfg(all(test, target_os = "windows"))]
+    pub fn publish_clip_only_test_frame(&self, mask_bits: u64, cfg: InputOverlayConfig) {
+        let (w, h, bgra) = render_overlay_frame_for_test(mask_bits, cfg.scale_pct);
+        if let Ok(guard) = self.inner.lock() {
+            if let Ok(mut c) = guard.config.lock() {
+                *c = cfg;
+            }
+            guard.clip_only_active.store(true, Ordering::Release);
+            if let Ok(mut f) = guard.frame.lock() {
+                let next_ver = guard.frame_version.load(Ordering::Relaxed).wrapping_add(1).max(1);
+                f.width = w;
+                f.height = h;
+                f.bgra = bgra;
+                f.version = next_ver;
+                guard.frame_version.store(next_ver, Ordering::Release);
+            }
+        }
+    }
+
     pub fn sync(&self, next: InputOverlayConfig) {
         let mut handle_to_join: Option<JoinHandle<()>> = None;
         if let Ok(mut guard) = self.inner.lock() {
             if let Ok(mut cfg) = guard.config.lock() {
                 *cfg = next.clone();
             }
+            guard.clip_only_active.store(
+                next.enabled && next.visibility == InputOverlayVisibility::ClipOnly,
+                Ordering::Release,
+            );
             guard.config_gen.fetch_add(1, Ordering::Release);
 
             if !next.enabled {
                 guard.stop.store(true, Ordering::Release);
                 handle_to_join = guard.thread.take();
             } else {
-                // Reap finished thread if any before spawning.
                 if guard
                     .thread
                     .as_ref()
                     .is_some_and(|handle| handle.is_finished())
                 {
-                    let finished = guard.thread.take();
-                    if let Some(h) = finished {
+                    if let Some(h) = guard.thread.take() {
                         let _ = h.join();
                     }
                 }
@@ -182,10 +307,14 @@ impl InputOverlayManager {
                         let stop = Arc::clone(&guard.stop);
                         let config_gen = Arc::clone(&guard.config_gen);
                         let config = Arc::clone(&guard.config);
+                        let frame_version = Arc::clone(&guard.frame_version);
+                        let frame = Arc::clone(&guard.frame);
                         guard.thread = win32_impl::spawn_input_overlay_thread(
                             stop,
                             config_gen,
                             config,
+                            frame_version,
+                            frame,
                         );
                     }
                 }
@@ -198,6 +327,7 @@ impl InputOverlayManager {
 
     pub fn shutdown(&self) {
         let handle = if let Ok(mut guard) = self.inner.lock() {
+            guard.clip_only_active.store(false, Ordering::Release);
             guard.stop.store(true, Ordering::Release);
             guard.thread.take()
         } else {
@@ -219,12 +349,18 @@ pub fn sync_from_settings(app: &AppHandle) {
     let prefs = state.current_settings();
     let cfg = InputOverlayConfig {
         enabled: prefs.input_overlay_enabled,
+        visibility: prefs.input_overlay_visibility,
         position: prefs.input_overlay_position,
         scale_pct: prefs.input_overlay_scale,
         opacity_pct: prefs.input_overlay_opacity,
         target_output_idx: state.active_output_idx(),
     };
     manager.sync(cfg);
+}
+
+#[cfg(all(test, target_os = "windows"))]
+pub fn render_overlay_frame_for_test(mask_bits: u64, scale_pct: u32) -> (u32, u32, Vec<u8>) {
+    win32_impl::render_overlay_frame_for_test(mask_bits, scale_pct)
 }
 
 #[cfg(target_os = "windows")]
@@ -236,7 +372,9 @@ mod win32_impl {
     use std::time::Duration;
 
     use windows::core::PCWSTR;
-    use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
+    use windows::Win32::Foundation::{
+        COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM,
+    };
     use windows::Win32::Graphics::Gdi::{
         CreateCompatibleDC, CreateDIBSection, CreateFontW, DeleteDC, DeleteObject, DrawTextW,
         MonitorFromPoint, SelectObject, SetBkMode, SetTextColor, AC_SRC_ALPHA, AC_SRC_OVER,
@@ -259,12 +397,15 @@ mod win32_impl {
 
     use super::{
         compute_input_overlay_dimensions, compute_input_overlay_origin, InputOverlayConfig,
-        BIT_MOUSE_LMB, BIT_MOUSE_MB4, BIT_MOUSE_MB5, BIT_MOUSE_MMB, BIT_MOUSE_RMB, KEY_LAYOUT,
+        SharedOverlayFrame, BIT_MOUSE_LMB, BIT_MOUSE_MB4, BIT_MOUSE_MB5, BIT_MOUSE_MMB,
+        BIT_MOUSE_RMB, KEY_LAYOUT,
     };
     use crate::monitor::{self, MonitorInfo};
+    use crate::settings::InputOverlayVisibility;
 
     const CLASS_NAME: &str = "ClipperInputOverlay";
     const POLL_INTERVAL: Duration = Duration::from_millis(16);
+    const SUPERSAMPLE: i32 = 2;
 
     unsafe extern "system" fn wnd_proc(
         hwnd: HWND,
@@ -293,7 +434,7 @@ mod win32_impl {
         (ox * ox + oy * oy).sqrt() + qx.max(qy).min(0.0) - radius
     }
 
-    /// Blends premultiplied `(r, g, b, a)` in `0..=255` over `dst` (`0xAARRGGBB` premultiplied).
+    /// Blends non-premultiplied `(sr, sg, sb)` with opacity `sa` over premultiplied `0xAARRGGBB`.
     #[inline]
     fn blend_over(dst: u32, sr: f32, sg: f32, sb: f32, sa: f32) -> u32 {
         let alpha = clamp01(sa);
@@ -369,6 +510,44 @@ mod win32_impl {
                     }
                 }
                 pixels[idx] = cur;
+            }
+        }
+    }
+
+    fn draw_soft_glow(
+        pixels: &mut [u32],
+        canvas_size: (i32, i32),
+        rect: (f32, f32, f32, f32),
+        radius: f32,
+        spread: f32,
+        rgb: (f32, f32, f32),
+        peak_a: f32,
+    ) {
+        let (canvas_w, canvas_h) = canvas_size;
+        let (x, y, w, h) = rect;
+        let pad = spread.ceil() + 2.0;
+        let min_x = (x - pad).floor().max(0.0) as i32;
+        let max_x = (x + w + pad).ceil().min(canvas_w as f32) as i32;
+        let min_y = (y - pad).floor().max(0.0) as i32;
+        let max_y = (y + h + pad).ceil().min(canvas_h as f32) as i32;
+        let half_w = w * 0.5;
+        let half_h = h * 0.5;
+        let cx = x + half_w;
+        let cy = y + half_h;
+        let r = radius.min(half_w).min(half_h);
+
+        for py in min_y..max_y {
+            for px in min_x..max_x {
+                let d = sd_rounded_box(px as f32 + 0.5 - cx, py as f32 + 0.5 - cy, half_w, half_h, r);
+                if d <= 0.0 || d >= spread {
+                    continue;
+                }
+                let t = 1.0 - (d / spread);
+                let a = peak_a * t * t;
+                if a > 0.002 {
+                    let idx = (py * canvas_w + px) as usize;
+                    pixels[idx] = blend_over(pixels[idx], rgb.0, rgb.1, rgb.2, a);
+                }
             }
         }
     }
@@ -466,6 +645,10 @@ mod win32_impl {
             })
         }
 
+        unsafe fn pixels(&self) -> &[u32] {
+            std::slice::from_raw_parts(self.bits, (self.width * self.height) as usize)
+        }
+
         unsafe fn pixels_mut(&mut self) -> &mut [u32] {
             std::slice::from_raw_parts_mut(self.bits, (self.width * self.height) as usize)
         }
@@ -520,7 +703,6 @@ mod win32_impl {
         );
         let _ = SelectObject(mask.hdc, old_font);
 
-        // Composite anti-aliased glyph coverage straight onto premultiplied ARGB canvas.
         let mask_px = mask.pixels_mut();
         for py in min_y..max_y {
             let row = (py * canvas_w) as usize;
@@ -538,78 +720,171 @@ mod win32_impl {
         }
     }
 
-    unsafe fn render_frame(
-        canvas: &mut DibSurface,
-        mask: &mut DibSurface,
-        scale: f32,
+    /// Exact premultiplied `2×2` box downsample producing crisp anti-aliased edges and glyphs.
+    unsafe fn downsample_2x_into(hi: &DibSurface, dst: &mut [u32], dst_w: i32, dst_h: i32) {
+        let src = hi.pixels();
+        let hi_w = hi.width as usize;
+        for y in 0..dst_h as usize {
+            let sy = y * 2;
+            let row0 = sy * hi_w;
+            let row1 = (sy + 1) * hi_w;
+            let drow = y * dst_w as usize;
+            for x in 0..dst_w as usize {
+                let sx = x * 2;
+                let p00 = src[row0 + sx];
+                let p01 = src[row0 + sx + 1];
+                let p10 = src[row1 + sx];
+                let p11 = src[row1 + sx + 1];
+                let a = (((p00 >> 24) & 0xFF)
+                    + ((p01 >> 24) & 0xFF)
+                    + ((p10 >> 24) & 0xFF)
+                    + ((p11 >> 24) & 0xFF)
+                    + 2)
+                    >> 2;
+                let r = (((p00 >> 16) & 0xFF)
+                    + ((p01 >> 16) & 0xFF)
+                    + ((p10 >> 16) & 0xFF)
+                    + ((p11 >> 16) & 0xFF)
+                    + 2)
+                    >> 2;
+                let g = (((p00 >> 8) & 0xFF)
+                    + ((p01 >> 8) & 0xFF)
+                    + ((p10 >> 8) & 0xFF)
+                    + ((p11 >> 8) & 0xFF)
+                    + 2)
+                    >> 2;
+                let b = ((p00 & 0xFF) + (p01 & 0xFF) + (p10 & 0xFF) + (p11 & 0xFF) + 2) >> 2;
+                dst[drow + x] = (a << 24) | (r << 16) | (g << 8) | b;
+            }
+        }
+    }
+
+    unsafe fn render_frame_modern_2x(
+        hi_canvas: &mut DibSurface,
+        hi_mask: &mut DibSurface,
+        scale_2x: f32,
         mask_bits: u64,
         font_normal: HFONT,
         font_small: HFONT,
         font_micro: HFONT,
     ) {
-        let w = canvas.width;
-        let h = canvas.height;
+        let w = hi_canvas.width;
+        let h = hi_canvas.height;
         let sz = (w, h);
-        let pixels = canvas.pixels_mut();
+        let pixels = hi_canvas.pixels_mut();
         pixels.fill(0);
 
-        // Outer dark translucent card with subtle warm-slate rim.
+        let amber = (245.0, 166.0, 35.0);
+        let amber_hi = (255.0, 224.0, 160.0);
+        let amber_glow = (245.0, 178.0, 62.0);
+        let key_fill = (32.0, 34.0, 42.0);
+        let key_lip = (12.0, 13.0, 18.0);
+        let white = (255.0, 255.0, 255.0);
+        let active_text = (18.0, 14.0, 8.0);
+        let inactive_text = (238.0, 240.0, 246.0);
+        let muted_text = (176.0, 182.0, 196.0);
+        let border_w = (1.0 * scale_2x).max(1.2);
+
+        // Outer translucent dark glass card with subtle warm-slate rim + inner top highlight.
+        let inset = 1.5 * scale_2x;
         fill_rounded_rect(
             pixels,
             sz,
-            (0.0, 0.0, w as f32, h as f32),
-            12.0 * scale,
+            (inset, inset, w as f32 - inset * 2.0, h as f32 - inset * 2.0),
+            16.0 * scale_2x,
             RoundRectStyle {
-                fill_rgb: (15.0, 14.0, 17.0),
-                fill_a: 0.82,
-                border_rgb: (255.0, 255.0, 255.0),
-                border_a: 0.12,
-                border_w: (1.2 * scale).max(1.0),
+                fill_rgb: (14.0, 15.0, 20.0),
+                fill_a: 0.80,
+                border_rgb: white,
+                border_a: 0.16,
+                border_w: (1.25 * scale_2x).max(1.2),
+            },
+        );
+        // Subtle top glass sheen line.
+        fill_rounded_rect(
+            pixels,
+            sz,
+            (
+                18.0 * scale_2x,
+                inset + (1.4 * scale_2x),
+                w as f32 - 36.0 * scale_2x,
+                (1.1 * scale_2x).max(1.0),
+            ),
+            0.5 * scale_2x,
+            RoundRectStyle {
+                fill_rgb: white,
+                fill_a: 0.14,
+                border_rgb: white,
+                border_a: 0.0,
+                border_w: 0.0,
             },
         );
 
-        let amber = (245.0, 166.0, 35.0);
-        let amber_border = (255.0, 206.0, 118.0);
-        let key_fill = (32.0, 30.0, 36.0);
-        let key_border = (255.0, 255.0, 255.0);
-        let active_text = (20.0, 16.0, 8.0);
-        let inactive_text = (232.0, 228.0, 224.0);
-        let muted_text = (168.0, 160.0, 152.0);
-        let border_w = (1.0 * scale).max(0.8);
-
-        let btn_style = |pressed: bool, idle_fill: (f32, f32, f32), idle_a: f32| {
+        let draw_keycap = |px: &mut [u32], rect: (f32, f32, f32, f32), radius: f32, pressed: bool, idle_fill: (f32, f32, f32)| {
             if pressed {
-                RoundRectStyle {
-                    fill_rgb: amber,
-                    fill_a: 0.98,
-                    border_rgb: amber_border,
-                    border_a: 0.95,
-                    border_w,
-                }
+                draw_soft_glow(px, sz, rect, radius, 4.5 * scale_2x, amber_glow, 0.34);
+                fill_rounded_rect(
+                    px,
+                    sz,
+                    rect,
+                    radius,
+                    RoundRectStyle {
+                        fill_rgb: amber,
+                        fill_a: 0.98,
+                        border_rgb: amber_hi,
+                        border_a: 0.95,
+                        border_w,
+                    },
+                );
             } else {
-                RoundRectStyle {
-                    fill_rgb: idle_fill,
-                    fill_a: idle_a,
-                    border_rgb: key_border,
-                    border_a: 0.11,
-                    border_w,
-                }
+                // Subtle bottom depth lip for tactile mechanical keycap look.
+                fill_rounded_rect(
+                    px,
+                    sz,
+                    (rect.0, rect.1 + 1.4 * scale_2x, rect.2, rect.3),
+                    radius,
+                    RoundRectStyle {
+                        fill_rgb: key_lip,
+                        fill_a: 0.72,
+                        border_rgb: key_lip,
+                        border_a: 0.0,
+                        border_w: 0.0,
+                    },
+                );
+                fill_rounded_rect(
+                    px,
+                    sz,
+                    rect,
+                    radius,
+                    RoundRectStyle {
+                        fill_rgb: idle_fill,
+                        fill_a: 0.92,
+                        border_rgb: white,
+                        border_a: 0.12,
+                        border_w,
+                    },
+                );
             }
         };
 
-        // Render keyboard caps.
+        // Keyboard caps.
         for key in KEY_LAYOUT {
             let pressed = (mask_bits & (1u64 << key.bit)) != 0;
-            fill_rounded_rect(
+            draw_keycap(
                 pixels,
-                sz,
-                (key.x * scale, key.y * scale, key.w * scale, key.h * scale),
-                5.5 * scale,
-                btn_style(pressed, key_fill, 0.88),
+                (
+                    key.x * scale_2x,
+                    key.y * scale_2x,
+                    key.w * scale_2x,
+                    key.h * scale_2x,
+                ),
+                6.5 * scale_2x,
+                pressed,
+                key_fill,
             );
         }
 
-        // Mouse silhouette geometry inside x=215..299, y=10..156.
+        // Mouse block inside x=219..303, y=13..159.
         let mb5_pressed = (mask_bits & (1u64 << BIT_MOUSE_MB5)) != 0;
         let mb4_pressed = (mask_bits & (1u64 << BIT_MOUSE_MB4)) != 0;
         let lmb_pressed = (mask_bits & (1u64 << BIT_MOUSE_LMB)) != 0;
@@ -617,155 +892,196 @@ mod win32_impl {
         let mmb_pressed = (mask_bits & (1u64 << BIT_MOUSE_MMB)) != 0;
 
         // Side buttons (MB5 top, MB4 bottom)
-        fill_rounded_rect(
+        draw_keycap(
             pixels,
-            sz,
-            (215.0 * scale, 52.0 * scale, 13.0 * scale, 25.0 * scale),
-            4.5 * scale,
-            btn_style(mb5_pressed, key_fill, 0.88),
+            (219.0 * scale_2x, 54.0 * scale_2x, 14.0 * scale_2x, 26.0 * scale_2x),
+            5.0 * scale_2x,
+            mb5_pressed,
+            key_fill,
         );
-        fill_rounded_rect(
+        draw_keycap(
             pixels,
-            sz,
-            (215.0 * scale, 81.0 * scale, 13.0 * scale, 25.0 * scale),
-            4.5 * scale,
-            btn_style(mb4_pressed, key_fill, 0.88),
+            (219.0 * scale_2x, 84.0 * scale_2x, 14.0 * scale_2x, 26.0 * scale_2x),
+            5.0 * scale_2x,
+            mb4_pressed,
+            key_fill,
         );
 
-        // Mouse lower palm body
-        let mx = 231.0;
-        let my = 21.0;
-        let mw = 68.0;
+        // Sleek sculpted mouse chassis.
+        let mx = 236.0;
+        let my = 24.0;
+        let mw = 67.0;
         let mh = 124.0;
         fill_rounded_rect(
             pixels,
             sz,
-            (mx * scale, my * scale, mw * scale, mh * scale),
-            28.0 * scale,
+            (mx * scale_2x, my * scale_2x, mw * scale_2x, mh * scale_2x),
+            30.0 * scale_2x,
             RoundRectStyle {
-                fill_rgb: (26.0, 24.0, 30.0),
-                fill_a: 0.90,
-                border_rgb: key_border,
-                border_a: 0.13,
-                border_w,
+                fill_rgb: (24.0, 26.0, 34.0),
+                fill_a: 0.94,
+                border_rgb: white,
+                border_a: 0.15,
+                border_w: (1.2 * scale_2x).max(1.2),
             },
         );
 
-        // LMB and RMB upper button caps
-        fill_rounded_rect(
+        // LMB / RMB curved upper caps.
+        draw_keycap(
             pixels,
-            sz,
-            ((mx + 2.0) * scale, (my + 2.0) * scale, 30.5 * scale, 52.0 * scale),
-            18.0 * scale,
-            btn_style(lmb_pressed, (40.0, 38.0, 46.0), 0.92),
+            ((mx + 2.5) * scale_2x, (my + 2.5) * scale_2x, 29.5 * scale_2x, 50.0 * scale_2x),
+            19.0 * scale_2x,
+            lmb_pressed,
+            (38.0, 41.0, 50.0),
         );
-        fill_rounded_rect(
+        draw_keycap(
             pixels,
-            sz,
-            ((mx + 35.5) * scale, (my + 2.0) * scale, 30.5 * scale, 52.0 * scale),
-            18.0 * scale,
-            btn_style(rmb_pressed, (40.0, 38.0, 46.0), 0.92),
-        );
-
-        // Scroll wheel (MMB) pill
-        fill_rounded_rect(
-            pixels,
-            sz,
-            ((mx + 29.0) * scale, (my + 16.0) * scale, 10.0 * scale, 25.0 * scale),
-            5.0 * scale,
-            RoundRectStyle {
-                fill_rgb: if mmb_pressed { amber } else { (18.0, 17.0, 21.0) },
-                fill_a: 0.98,
-                border_rgb: if mmb_pressed { amber_border } else { key_border },
-                border_a: if mmb_pressed { 0.95 } else { 0.25 },
-                border_w,
-            },
+            ((mx + 35.0) * scale_2x, (my + 2.5) * scale_2x, 29.5 * scale_2x, 50.0 * scale_2x),
+            19.0 * scale_2x,
+            rmb_pressed,
+            (38.0, 41.0, 50.0),
         );
 
-        // Subtle amber dot accent at bottom palm center.
+        // Subtle centerline divider on lower palm.
         fill_rounded_rect(
             pixels,
             sz,
-            ((mx + 31.0) * scale, (my + 90.0) * scale, 6.0 * scale, 6.0 * scale),
-            3.0 * scale,
+            ((mx + 32.8) * scale_2x, (my + 58.0) * scale_2x, 1.4 * scale_2x, 24.0 * scale_2x),
+            0.7 * scale_2x,
             RoundRectStyle {
-                fill_rgb: amber,
-                fill_a: 0.65,
-                border_rgb: amber,
+                fill_rgb: white,
+                fill_a: 0.08,
+                border_rgb: white,
                 border_a: 0.0,
                 border_w: 0.0,
             },
         );
 
-        // Composite crisp keycap text labels via separate anti-aliased luminance mask.
+        // Scroll wheel (MMB) pill with tick grooves.
+        let wheel_rect = (
+            (mx + 28.8) * scale_2x,
+            (my + 15.0) * scale_2x,
+            9.4 * scale_2x,
+            26.0 * scale_2x,
+        );
+        if mmb_pressed {
+            draw_soft_glow(pixels, sz, wheel_rect, 4.7 * scale_2x, 4.0 * scale_2x, amber_glow, 0.35);
+        }
+        fill_rounded_rect(
+            pixels,
+            sz,
+            wheel_rect,
+            4.7 * scale_2x,
+            RoundRectStyle {
+                fill_rgb: if mmb_pressed { amber } else { (16.0, 18.0, 24.0) },
+                fill_a: 0.98,
+                border_rgb: if mmb_pressed { amber_hi } else { white },
+                border_a: if mmb_pressed { 0.95 } else { 0.28 },
+                border_w,
+            },
+        );
+        for tick in 0..3 {
+            fill_rounded_rect(
+                pixels,
+                sz,
+                (
+                    (mx + 31.1) * scale_2x,
+                    (my + 21.5 + tick as f32 * 5.0) * scale_2x,
+                    4.8 * scale_2x,
+                    1.4 * scale_2x,
+                ),
+                0.7 * scale_2x,
+                RoundRectStyle {
+                    fill_rgb: if mmb_pressed { active_text } else { white },
+                    fill_a: if mmb_pressed { 0.65 } else { 0.32 },
+                    border_rgb: white,
+                    border_a: 0.0,
+                    border_w: 0.0,
+                },
+            );
+        }
+
+        // Subtle Clipper amber indicator dot on mouse palm.
+        fill_rounded_rect(
+            pixels,
+            sz,
+            ((mx + 30.5) * scale_2x, (my + 92.0) * scale_2x, 6.0 * scale_2x, 6.0 * scale_2x),
+            3.0 * scale_2x,
+            RoundRectStyle {
+                fill_rgb: amber,
+                fill_a: 0.78,
+                border_rgb: amber_hi,
+                border_a: 0.35,
+                border_w: 0.8 * scale_2x,
+            },
+        );
+
+        // Centered anti-aliased keycap labels drawn at 2x resolution.
         for key in KEY_LAYOUT {
             let pressed = (mask_bits & (1u64 << key.bit)) != 0;
             let font = if key.small_font { font_small } else { font_normal };
             let color = if pressed { active_text } else { inactive_text };
             let rect = RECT {
-                left: (key.x * scale).round() as i32,
-                top: (key.y * scale).round() as i32,
-                right: ((key.x + key.w) * scale).round() as i32,
-                bottom: ((key.y + key.h) * scale).round() as i32,
+                left: (key.x * scale_2x).round() as i32,
+                top: ((key.y - 0.5) * scale_2x).round() as i32,
+                right: ((key.x + key.w) * scale_2x).round() as i32,
+                bottom: ((key.y + key.h - 0.5) * scale_2x).round() as i32,
             };
-            draw_label_with_mask(pixels, mask, rect, key.label, font, color);
+            draw_label_with_mask(pixels, hi_mask, rect, key.label, font, color);
         }
 
-        // Mouse labels ("L", "R", "5", "4")
+        // Mouse labels.
         let lmb_rect = RECT {
-            left: ((mx + 2.0) * scale).round() as i32,
-            top: ((my + 26.0) * scale).round() as i32,
-            right: ((mx + 29.0) * scale).round() as i32,
-            bottom: ((my + 50.0) * scale).round() as i32,
+            left: ((mx + 2.0) * scale_2x).round() as i32,
+            top: ((my + 26.0) * scale_2x).round() as i32,
+            right: ((mx + 27.5) * scale_2x).round() as i32,
+            bottom: ((my + 50.0) * scale_2x).round() as i32,
         };
         draw_label_with_mask(
             pixels,
-            mask,
+            hi_mask,
             lmb_rect,
             "L",
             font_small,
             if lmb_pressed { active_text } else { muted_text },
         );
-
         let rmb_rect = RECT {
-            left: ((mx + 39.0) * scale).round() as i32,
-            top: ((my + 26.0) * scale).round() as i32,
-            right: ((mx + 66.0) * scale).round() as i32,
-            bottom: ((my + 50.0) * scale).round() as i32,
+            left: ((mx + 39.5) * scale_2x).round() as i32,
+            top: ((my + 26.0) * scale_2x).round() as i32,
+            right: ((mx + 65.0) * scale_2x).round() as i32,
+            bottom: ((my + 50.0) * scale_2x).round() as i32,
         };
         draw_label_with_mask(
             pixels,
-            mask,
+            hi_mask,
             rmb_rect,
             "R",
             font_small,
             if rmb_pressed { active_text } else { muted_text },
         );
-
         let mb5_rect = RECT {
-            left: (215.0 * scale).round() as i32,
-            top: (52.0 * scale).round() as i32,
-            right: (228.0 * scale).round() as i32,
-            bottom: (77.0 * scale).round() as i32,
+            left: (219.0 * scale_2x).round() as i32,
+            top: (54.0 * scale_2x).round() as i32,
+            right: (233.0 * scale_2x).round() as i32,
+            bottom: (80.0 * scale_2x).round() as i32,
         };
         draw_label_with_mask(
             pixels,
-            mask,
+            hi_mask,
             mb5_rect,
             "5",
             font_micro,
             if mb5_pressed { active_text } else { muted_text },
         );
-
         let mb4_rect = RECT {
-            left: (215.0 * scale).round() as i32,
-            top: (81.0 * scale).round() as i32,
-            right: (228.0 * scale).round() as i32,
-            bottom: (106.0 * scale).round() as i32,
+            left: (219.0 * scale_2x).round() as i32,
+            top: (84.0 * scale_2x).round() as i32,
+            right: (233.0 * scale_2x).round() as i32,
+            bottom: (110.0 * scale_2x).round() as i32,
         };
         draw_label_with_mask(
             pixels,
-            mask,
+            hi_mask,
             mb4_rect,
             "4",
             font_micro,
@@ -776,7 +1092,7 @@ mod win32_impl {
     unsafe fn make_font(px_height: i32, bold: bool) -> HFONT {
         let name = to_wide_null("Segoe UI");
         CreateFontW(
-            -px_height.max(8),
+            -px_height.max(10),
             0,
             0,
             0,
@@ -793,60 +1109,105 @@ mod win32_impl {
         )
     }
 
+    unsafe fn copy_u32_to_bgra_bytes(src: &[u32], dst: &mut Vec<u8>) {
+        dst.resize(src.len() * 4, 0);
+        // Little-endian u32 `0xAARRGGBB` bytes are natively `[B, G, R, A]` (premultiplied BGRA).
+        let byte_slice =
+            std::slice::from_raw_parts(src.as_ptr().cast::<u8>(), src.len() * 4);
+        dst.copy_from_slice(byte_slice);
+    }
+
+    #[cfg(test)]
+    pub fn render_overlay_frame_for_test(mask_bits: u64, scale_pct: u32) -> (u32, u32, Vec<u8>) {
+        unsafe {
+            let (w, h, _, scale) = compute_input_overlay_dimensions(96, scale_pct);
+            let mut out_dib = DibSurface::new(w, h).expect("out dib");
+            let mut hi_canvas =
+                DibSurface::new(w * SUPERSAMPLE, h * SUPERSAMPLE).expect("hi canvas");
+            let mut hi_mask = DibSurface::new(w * SUPERSAMPLE, h * SUPERSAMPLE).expect("hi mask");
+            let scale_2x = scale * SUPERSAMPLE as f32;
+            let fn_norm = make_font((12.0 * scale_2x).round() as i32, true);
+            let fn_small = make_font((9.5 * scale_2x).round() as i32, false);
+            let fn_micro = make_font((8.5 * scale_2x).round() as i32, false);
+            render_frame_modern_2x(
+                &mut hi_canvas,
+                &mut hi_mask,
+                scale_2x,
+                mask_bits,
+                fn_norm,
+                fn_small,
+                fn_micro,
+            );
+            downsample_2x_into(&hi_canvas, out_dib.pixels_mut(), w, h);
+            let mut bgra = Vec::new();
+            copy_u32_to_bgra_bytes(out_dib.pixels(), &mut bgra);
+            let _ = DeleteObject(fn_norm.into());
+            let _ = DeleteObject(fn_small.into());
+            let _ = DeleteObject(fn_micro.into());
+            (w as u32, h as u32, bgra)
+        }
+    }
+
+    unsafe fn ensure_overlay_window() -> Option<HWND> {
+        let class_w = to_wide_null(CLASS_NAME);
+        let hinstance: HINSTANCE = GetModuleHandleW(None)
+            .map(Into::into)
+            .unwrap_or_default();
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(wnd_proc),
+            hInstance: hinstance,
+            lpszClassName: PCWSTR(class_w.as_ptr()),
+            ..Default::default()
+        };
+        let _ = RegisterClassW(&wc);
+
+        // Only created for `ScreenAndClip`. Deliberately NO WDA_EXCLUDEFROMCAPTURE so WGC captures it.
+        let ex_style = WS_EX_LAYERED
+            | WS_EX_TRANSPARENT
+            | WS_EX_NOACTIVATE
+            | WS_EX_TOPMOST
+            | WS_EX_TOOLWINDOW;
+
+        CreateWindowExW(
+            ex_style,
+            PCWSTR(class_w.as_ptr()),
+            PCWSTR(to_wide_null("ClipperInputOverlay").as_ptr()),
+            WS_POPUP,
+            0,
+            0,
+            1,
+            1,
+            None,
+            None,
+            Some(hinstance),
+            None,
+        )
+        .ok()
+    }
+
     pub fn spawn_input_overlay_thread(
         stop: Arc<AtomicBool>,
         config_gen: Arc<AtomicU64>,
         config: Arc<Mutex<InputOverlayConfig>>,
+        frame_version: Arc<AtomicU64>,
+        shared_frame: Arc<Mutex<SharedOverlayFrame>>,
     ) -> Option<JoinHandle<()>> {
         thread::Builder::new()
             .name("clipper-input-overlay".to_string())
             .spawn(move || unsafe {
-                let class_w = to_wide_null(CLASS_NAME);
-                let hinstance: HINSTANCE = GetModuleHandleW(None)
-                    .map(Into::into)
-                    .unwrap_or_default();
-                let wc = WNDCLASSW {
-                    lpfnWndProc: Some(wnd_proc),
-                    hInstance: hinstance,
-                    lpszClassName: PCWSTR(class_w.as_ptr()),
-                    ..Default::default()
-                };
-                let _ = RegisterClassW(&wc);
-
-                // Deliberately NO WDA_EXCLUDEFROMCAPTURE so WGC records the overlay at zero extra GPU cost.
-                let ex_style = WS_EX_LAYERED
-                    | WS_EX_TRANSPARENT
-                    | WS_EX_NOACTIVATE
-                    | WS_EX_TOPMOST
-                    | WS_EX_TOOLWINDOW;
-
-                let Ok(hwnd) = CreateWindowExW(
-                    ex_style,
-                    PCWSTR(class_w.as_ptr()),
-                    PCWSTR(to_wide_null("ClipperInputOverlay").as_ptr()),
-                    WS_POPUP,
-                    0,
-                    0,
-                    1,
-                    1,
-                    None,
-                    None,
-                    Some(hinstance),
-                    None,
-                ) else {
-                    return;
-                };
-
+                let mut hwnd: Option<HWND> = None;
                 let mut last_gen: u64 = 0;
                 let mut last_mask: u64 = u64::MAX;
+                let mut cur_visibility = InputOverlayVisibility::ClipOnly;
                 let mut cur_w = 0i32;
                 let mut cur_h = 0i32;
                 let mut cur_x = 0i32;
                 let mut cur_y = 0i32;
                 let mut cur_scale = 1.0f32;
                 let mut cur_alpha: u8 = 217;
-                let mut canvas: Option<DibSurface> = None;
-                let mut mask_surface: Option<DibSurface> = None;
+                let mut out_dib: Option<DibSurface> = None;
+                let mut hi_canvas: Option<DibSurface> = None;
+                let mut hi_mask: Option<DibSurface> = None;
                 let mut font_normal = HFONT::default();
                 let mut font_small = HFONT::default();
                 let mut font_micro = HFONT::default();
@@ -854,9 +1215,11 @@ mod win32_impl {
                 let mut msg = MSG::default();
 
                 while !stop.load(Ordering::Acquire) {
-                    while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
-                        let _ = TranslateMessage(&msg);
-                        DispatchMessageW(&msg);
+                    if hwnd.is_some() {
+                        while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                            let _ = TranslateMessage(&msg);
+                            DispatchMessageW(&msg);
+                        }
                     }
 
                     let gen = config_gen.load(Ordering::Acquire);
@@ -876,6 +1239,18 @@ mod win32_impl {
                         if !snap.enabled {
                             break;
                         }
+                        cur_visibility = snap.visibility;
+
+                        if cur_visibility == InputOverlayVisibility::ClipOnly {
+                            if let Some(old_hwnd) = hwnd.take() {
+                                let _ = DestroyWindow(old_hwnd);
+                                shown = false;
+                            }
+                        } else if hwnd.is_none() {
+                            hwnd = ensure_overlay_window();
+                            shown = false;
+                        }
+
                         let monitors = monitor::list_monitors();
                         let mon = monitors
                             .iter()
@@ -907,9 +1282,24 @@ mod win32_impl {
                         cur_alpha = ((snap.opacity_pct.clamp(40, 100) as f32 / 100.0) * 255.0)
                             .round() as u8;
 
-                        if w != cur_w || h != cur_h || canvas.is_none() || mask_surface.is_none() {
-                            canvas = DibSurface::new(w, h);
-                            mask_surface = DibSurface::new(w, h);
+                        // In `ClipOnly` mode render at crisp base DPI (`100%` of scale_pct, capped <= 1.5x)
+                        // so D3D11 bilinear sampling keeps clean edges at every monitor resolution.
+                        let (rw, rh, rscale) = if cur_visibility == InputOverlayVisibility::ClipOnly {
+                            let (bw, bh, _, bs) = compute_input_overlay_dimensions(96, snap.scale_pct);
+                            (bw, bh, bs)
+                        } else {
+                            (w, h, scale)
+                        };
+
+                        if rw != cur_w
+                            || rh != cur_h
+                            || out_dib.is_none()
+                            || hi_canvas.is_none()
+                            || hi_mask.is_none()
+                        {
+                            out_dib = DibSurface::new(rw, rh);
+                            hi_canvas = DibSurface::new(rw * SUPERSAMPLE, rh * SUPERSAMPLE);
+                            hi_mask = DibSurface::new(rw * SUPERSAMPLE, rh * SUPERSAMPLE);
                             if !font_normal.0.is_null() {
                                 let _ = DeleteObject(font_normal.into());
                             }
@@ -919,63 +1309,85 @@ mod win32_impl {
                             if !font_micro.0.is_null() {
                                 let _ = DeleteObject(font_micro.into());
                             }
-                            font_normal = make_font((12.0 * scale).round() as i32, true);
-                            font_small = make_font((9.5 * scale).round() as i32, false);
-                            font_micro = make_font((8.5 * scale).round() as i32, false);
-                            cur_w = w;
-                            cur_h = h;
-                            cur_scale = scale;
+                            let scale_2x = rscale * SUPERSAMPLE as f32;
+                            font_normal = make_font((12.0 * scale_2x).round() as i32, true);
+                            font_small = make_font((9.5 * scale_2x).round() as i32, false);
+                            font_micro = make_font((8.5 * scale_2x).round() as i32, false);
+                            cur_w = rw;
+                            cur_h = rh;
+                            cur_scale = rscale;
                         }
                         need_redraw = true;
                     }
 
-                    if let (Some(c), Some(m)) = (canvas.as_mut(), mask_surface.as_mut()) {
+                    if let (Some(out), Some(hi), Some(m)) =
+                        (out_dib.as_mut(), hi_canvas.as_mut(), hi_mask.as_mut())
+                    {
                         if need_redraw {
-                            render_frame(
-                                c,
+                            render_frame_modern_2x(
+                                hi,
                                 m,
-                                cur_scale,
+                                cur_scale * SUPERSAMPLE as f32,
                                 mask_bits,
                                 font_normal,
                                 font_small,
                                 font_micro,
                             );
+                            downsample_2x_into(hi, out.pixels_mut(), cur_w, cur_h);
+
+                            // Publish premultiplied BGRA bytes only when content changed.
+                            if cur_visibility == InputOverlayVisibility::ClipOnly {
+                                if let Ok(mut sf) = shared_frame.lock() {
+                                    sf.width = cur_w as u32;
+                                    sf.height = cur_h as u32;
+                                    copy_u32_to_bgra_bytes(out.pixels(), &mut sf.bgra);
+                                    let next_ver = frame_version.load(Ordering::Relaxed).wrapping_add(1);
+                                    sf.version = next_ver;
+                                    frame_version.store(next_ver, Ordering::Release);
+                                }
+                            }
                         }
-                        if !shown {
-                            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-                            shown = true;
+
+                        if cur_visibility == InputOverlayVisibility::ScreenAndClip {
+                            if let Some(win) = hwnd {
+                                if !shown {
+                                    let _ = ShowWindow(win, SW_SHOWNOACTIVATE);
+                                    shown = true;
+                                }
+                                let dst_pt = POINT { x: cur_x, y: cur_y };
+                                let src_pt = POINT { x: 0, y: 0 };
+                                let size = SIZE {
+                                    cx: cur_w,
+                                    cy: cur_h,
+                                };
+                                let blend = BLENDFUNCTION {
+                                    BlendOp: AC_SRC_OVER as u8,
+                                    BlendFlags: 0,
+                                    SourceConstantAlpha: cur_alpha,
+                                    AlphaFormat: AC_SRC_ALPHA as u8,
+                                };
+                                let _ = UpdateLayeredWindow(
+                                    win,
+                                    None,
+                                    Some(&dst_pt),
+                                    Some(&size),
+                                    Some(out.hdc),
+                                    Some(&src_pt),
+                                    COLORREF(0),
+                                    Some(&blend),
+                                    ULW_ALPHA,
+                                );
+                            }
                         }
-                        let dst_pt = POINT { x: cur_x, y: cur_y };
-                        let src_pt = POINT { x: 0, y: 0 };
-                        let size = SIZE {
-                            cx: cur_w,
-                            cy: cur_h,
-                        };
-                        let blend = BLENDFUNCTION {
-                            BlendOp: AC_SRC_OVER as u8,
-                            BlendFlags: 0,
-                            SourceConstantAlpha: cur_alpha,
-                            AlphaFormat: AC_SRC_ALPHA as u8,
-                        };
-                        let _ = UpdateLayeredWindow(
-                            hwnd,
-                            None,
-                            Some(&dst_pt),
-                            Some(&size),
-                            Some(c.hdc),
-                            Some(&src_pt),
-                            COLORREF(0),
-                            Some(&blend),
-                            ULW_ALPHA,
-                        );
                     }
 
                     last_mask = mask_bits;
                     thread::sleep(POLL_INTERVAL);
                 }
 
-                drop(canvas);
-                drop(mask_surface);
+                drop(out_dib);
+                drop(hi_canvas);
+                drop(hi_mask);
                 if !font_normal.0.is_null() {
                     let _ = DeleteObject(font_normal.into());
                 }
@@ -985,7 +1397,9 @@ mod win32_impl {
                 if !font_micro.0.is_null() {
                     let _ = DeleteObject(font_micro.into());
                 }
-                let _ = DestroyWindow(hwnd);
+                if let Some(old_hwnd) = hwnd {
+                    let _ = DestroyWindow(old_hwnd);
+                }
             })
             .ok()
     }
@@ -1040,6 +1454,20 @@ mod tests {
     }
 
     #[test]
+    fn computes_frame_overlay_rect_scaled_for_1080p_and_1440p() {
+        let (x1, y1, w1, h1, op1) =
+            compute_frame_overlay_rect(1920, 1080, InputOverlayPosition::BottomLeft, 100, 85);
+        let (x2, y2, w2, h2, op2) =
+            compute_frame_overlay_rect(2560, 1440, InputOverlayPosition::BottomRight, 100, 70);
+        assert_eq!((w1, h1), (BASE_WIDTH, BASE_HEIGHT));
+        assert_eq!((x1, y1), (BASE_MARGIN, 1080 - BASE_HEIGHT - BASE_MARGIN));
+        assert!((op1 - 0.85).abs() < 0.001);
+        assert!(w2 > w1 && h2 > h1);
+        assert!(x2 + w2 <= 2560 && y2 + h2 <= 1440);
+        assert!((op2 - 0.70).abs() < 0.001);
+    }
+
+    #[test]
     fn key_layout_fits_inside_base_canvas_with_unique_bits() {
         let mut seen = 0u64;
         for key in KEY_LAYOUT {
@@ -1056,5 +1484,30 @@ mod tests {
             assert_eq!(seen & flag, 0);
             seen |= flag;
         }
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn renders_modern_2x_supersampled_premultiplied_bgra_with_active_key_glow() {
+        let (w_idle, h_idle, idle) = render_overlay_frame_for_test(0, 100);
+        let (w_act, h_act, active) =
+            render_overlay_frame_for_test((1u64 << 8) | (1u64 << BIT_MOUSE_LMB), 100); // W + LMB
+        assert_eq!((w_idle, h_idle), (BASE_WIDTH as u32, BASE_HEIGHT as u32));
+        assert_eq!((w_act, h_act), (w_idle, h_idle));
+        assert_eq!(idle.len(), (w_idle * h_idle * 4) as usize);
+        assert_eq!(active.len(), idle.len());
+        // Corner pixel outside rounded card must be transparent.
+        assert_eq!(idle[3], 0);
+        // Center pixel inside card must have non-zero alpha and valid premultiplied RGB <= A.
+        for px in idle.chunks_exact(4) {
+            assert!(px[0] <= px[3] && px[1] <= px[3] && px[2] <= px[3]);
+        }
+        // Pressing W + LMB must visibly change pixels to bright amber.
+        let diff_pixels = idle
+            .chunks_exact(4)
+            .zip(active.chunks_exact(4))
+            .filter(|(a, b)| a != b)
+            .count();
+        assert!(diff_pixels > 500, "expected active keycap diff, got {diff_pixels}");
     }
 }

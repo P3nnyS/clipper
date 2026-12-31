@@ -503,6 +503,9 @@ impl AppState {
         if let Some(enabled) = patch.input_overlay_enabled {
             next.input_overlay_enabled = enabled;
         }
+        if let Some(vis) = patch.input_overlay_visibility {
+            next.input_overlay_visibility = vis;
+        }
         if let Some(pos) = patch.input_overlay_position {
             next.input_overlay_position = pos;
         }

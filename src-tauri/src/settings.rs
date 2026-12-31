@@ -36,6 +36,15 @@ pub enum InputOverlayPosition {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum InputOverlayVisibility {
+    #[default]
+    #[serde(rename = "clip-only")]
+    ClipOnly,
+    #[serde(rename = "screen-and-clip")]
+    ScreenAndClip,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum OverlayCorner {
     #[default]
     #[serde(rename = "top-right")]
@@ -114,8 +123,9 @@ pub struct AppSettings {
     pub overlay_scale_pct: u32,
     /// Optional custom image path copied into `overlay_icons/`; empty uses default Clipper logo.
     pub overlay_custom_image_path: String,
-    /// Optional zero-hook keyboard & mouse HUD (`GetAsyncKeyState`, captured by WGC).
+    /// Optional zero-hook keyboard & mouse HUD (`GetAsyncKeyState`, Clip Only via D3D11 or Screen & Clip).
     pub input_overlay_enabled: bool,
+    pub input_overlay_visibility: InputOverlayVisibility,
     pub input_overlay_position: InputOverlayPosition,
     /// Input overlay scale percentage (60..=150, default 100).
     pub input_overlay_scale: u32,
@@ -157,6 +167,7 @@ impl Default for AppSettings {
             overlay_scale_pct: OVERLAY_SCALE_DEFAULT_PCT,
             overlay_custom_image_path: String::new(),
             input_overlay_enabled: false,
+            input_overlay_visibility: InputOverlayVisibility::default(),
             input_overlay_position: InputOverlayPosition::default(),
             input_overlay_scale: INPUT_OVERLAY_SCALE_DEFAULT_PCT,
             input_overlay_opacity: INPUT_OVERLAY_OPACITY_DEFAULT_PCT,
@@ -198,6 +209,7 @@ pub struct SettingsPatch {
     pub overlay_scale_pct: Option<u32>,
     pub overlay_custom_image_path: Option<String>,
     pub input_overlay_enabled: Option<bool>,
+    pub input_overlay_visibility: Option<InputOverlayVisibility>,
     pub input_overlay_position: Option<InputOverlayPosition>,
     pub input_overlay_scale: Option<u32>,
     pub input_overlay_opacity: Option<u32>,
@@ -496,6 +508,7 @@ mod tests {
             overlay_scale_pct: 250,
             overlay_custom_image_path: "C:\\Icons\\badge.png".to_string(),
             input_overlay_enabled: true,
+            input_overlay_visibility: InputOverlayVisibility::ScreenAndClip,
             input_overlay_position: InputOverlayPosition::BottomRight,
             input_overlay_scale: 220,
             input_overlay_opacity: 10,
@@ -536,6 +549,7 @@ mod tests {
         assert_eq!(reloaded.overlay_scale_pct, OVERLAY_SCALE_MAX_PCT);
         assert_eq!(reloaded.overlay_custom_image_path, "C:\\Icons\\badge.png");
         assert!(reloaded.input_overlay_enabled);
+        assert_eq!(reloaded.input_overlay_visibility, InputOverlayVisibility::ScreenAndClip);
         assert_eq!(reloaded.input_overlay_position, InputOverlayPosition::BottomRight);
         assert_eq!(reloaded.input_overlay_scale, INPUT_OVERLAY_SCALE_MAX_PCT);
         assert_eq!(reloaded.input_overlay_opacity, INPUT_OVERLAY_OPACITY_MIN_PCT);
@@ -595,6 +609,7 @@ mod tests {
         assert_eq!(sanitize_overlay_scale_pct(135), 135);
         assert_eq!(sanitize_overlay_scale_pct(999), OVERLAY_SCALE_MAX_PCT);
         assert!(!loaded.input_overlay_enabled);
+        assert_eq!(loaded.input_overlay_visibility, InputOverlayVisibility::ClipOnly);
         assert_eq!(loaded.input_overlay_position, InputOverlayPosition::BottomLeft);
         assert_eq!(loaded.input_overlay_scale, INPUT_OVERLAY_SCALE_DEFAULT_PCT);
         assert_eq!(loaded.input_overlay_opacity, INPUT_OVERLAY_OPACITY_DEFAULT_PCT);

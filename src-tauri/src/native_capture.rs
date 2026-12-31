@@ -25,6 +25,8 @@ pub struct NativeCaptureConfig {
     pub segment_duration_secs: u32,
     pub quality_profile: QualityProfile,
     pub draw_mouse: bool,
+    pub overlay_source: Option<Arc<crate::input_overlay::InputOverlayFrameSource>>,
+    pub privacy_masked: Option<Arc<AtomicBool>>,
 }
 
 /// Computes an aspect-preserving `(left, top, right, bottom)` destination rectangle inside
@@ -577,21 +579,31 @@ mod imp {
     use windows::Graphics::DirectX::DirectXPixelFormat;
     use windows::Graphics::SizeInt32;
     use windows::Win32::Foundation::{HMODULE, RECT, SIZE};
-    use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
+    use windows::Win32::Graphics::Direct3D::{
+        ID3DBlob, D3D_DRIVER_TYPE_UNKNOWN, D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP,
+    };
     use windows::Win32::Graphics::Direct3D10::ID3D10Multithread;
     use windows::Win32::Graphics::Direct3D11::{
-        D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Multithread,
-        ID3D11Texture2D, ID3D11VideoContext, ID3D11VideoContext1, ID3D11VideoDevice,
-        ID3D11VideoProcessor, ID3D11VideoProcessorEnumerator, ID3D11VideoProcessorInputView,
-        ID3D11VideoProcessorOutputView, D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE,
-        D3D11_BIND_VIDEO_ENCODER, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-        D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC,
-        D3D11_USAGE_DEFAULT, D3D11_VIDEO_COLOR, D3D11_VIDEO_COLOR_0, D3D11_VIDEO_COLOR_RGBA,
+        D3D11CreateDevice, ID3D11BlendState, ID3D11Buffer, ID3D11Device, ID3D11DeviceContext,
+        ID3D11Multithread, ID3D11PixelShader, ID3D11RasterizerState, ID3D11RenderTargetView,
+        ID3D11SamplerState, ID3D11ShaderResourceView, ID3D11Texture2D, ID3D11VertexShader,
+        ID3D11VideoContext, ID3D11VideoContext1, ID3D11VideoDevice, ID3D11VideoProcessor,
+        ID3D11VideoProcessorEnumerator, ID3D11VideoProcessorInputView,
+        ID3D11VideoProcessorOutputView, D3D11_BIND_CONSTANT_BUFFER, D3D11_BIND_RENDER_TARGET,
+        D3D11_BIND_SHADER_RESOURCE, D3D11_BIND_VIDEO_ENCODER, D3D11_BLEND_DESC,
+        D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_ONE, D3D11_BLEND_OP_ADD, D3D11_BUFFER_DESC,
+        D3D11_COLOR_WRITE_ENABLE_ALL, D3D11_COMPARISON_ALWAYS,
+        D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_CULL_NONE,
+        D3D11_FILL_SOLID, D3D11_FILTER_MIN_MAG_MIP_LINEAR, D3D11_RASTERIZER_DESC,
+        D3D11_RENDER_TARGET_BLEND_DESC, D3D11_SAMPLER_DESC, D3D11_SDK_VERSION,
+        D3D11_TEXTURE2D_DESC, D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_USAGE_DEFAULT,
+        D3D11_VIDEO_COLOR, D3D11_VIDEO_COLOR_0, D3D11_VIDEO_COLOR_RGBA,
         D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE, D3D11_VIDEO_PROCESSOR_CONTENT_DESC,
         D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC, D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC,
-        D3D11_VIDEO_PROCESSOR_STREAM, D3D11_VIDEO_USAGE_OPTIMAL_QUALITY,
+        D3D11_VIDEO_PROCESSOR_STREAM, D3D11_VIDEO_USAGE_OPTIMAL_QUALITY, D3D11_VIEWPORT,
         D3D11_VPIV_DIMENSION_TEXTURE2D, D3D11_VPOV_DIMENSION_TEXTURE2D,
     };
+    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
     use windows::Win32::Graphics::Dxgi::Common::{
         DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709, DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709,
         DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_NV12, DXGI_RATIONAL, DXGI_SAMPLE_DESC,
@@ -1067,6 +1079,318 @@ mod imp {
         }
     }
 
+    const OVERLAY_HLSL: &str = r#"
+cbuffer OverlayCB : register(b0) {
+    float4 rect_ndc;
+    float4 params;
+};
+struct VSOut {
+    float4 pos : SV_Position;
+    float2 uv  : TEXCOORD0;
+};
+VSOut vs_main(uint vid : SV_VertexID) {
+    VSOut o;
+    float2 corner = float2((vid & 1) ? 1.0 : 0.0, (vid & 2) ? 1.0 : 0.0);
+    o.pos = float4(
+        lerp(rect_ndc.x, rect_ndc.z, corner.x),
+        lerp(rect_ndc.y, rect_ndc.w, corner.y),
+        0.0,
+        1.0
+    );
+    o.uv = corner;
+    return o;
+}
+Texture2D overlay_tex : register(t0);
+SamplerState overlay_samp : register(s0);
+float4 ps_main(VSOut i) : SV_Target {
+    return overlay_tex.Sample(overlay_samp, i.uv) * params.x;
+}
+"#;
+
+    #[repr(C)]
+    struct OverlayConstants {
+        rect_ndc: [f32; 4], // (x0, y_top, x1, y_bottom) in NDC
+        params: [f32; 4],   // (opacity, 0, 0, 0)
+    }
+
+    fn compile_hlsl(entry: &[u8], target: &[u8]) -> Result<Vec<u8>, String> {
+        use std::ffi::c_void;
+        type D3DCompileFn = unsafe extern "system" fn(
+            *const c_void,
+            usize,
+            *const u8,
+            *const c_void,
+            *const c_void,
+            *const u8,
+            *const u8,
+            u32,
+            u32,
+            *mut *mut c_void,
+            *mut *mut c_void,
+        ) -> i32;
+
+        static D3D_COMPILE: OnceLock<Option<D3DCompileFn>> = OnceLock::new();
+        let compile_fn = D3D_COMPILE
+            .get_or_init(|| unsafe {
+                let name: Vec<u16> = "d3dcompiler_47.dll\0".encode_utf16().collect();
+                let hmod = LoadLibraryW(windows::core::PCWSTR(name.as_ptr())).ok()?;
+                let proc = GetProcAddress(hmod, windows::core::s!("D3DCompile"))?;
+                Some(std::mem::transmute::<unsafe extern "system" fn() -> isize, D3DCompileFn>(proc))
+            })
+            .ok_or_else(|| "d3dcompiler_47.dll unavailable".to_string())?;
+
+        unsafe {
+            let mut blob_ptr: *mut c_void = core::ptr::null_mut();
+            let mut err_ptr: *mut c_void = core::ptr::null_mut();
+            let hr = compile_fn(
+                OVERLAY_HLSL.as_ptr().cast(),
+                OVERLAY_HLSL.len(),
+                c"clipper_overlay.hlsl".as_ptr().cast(),
+                core::ptr::null(),
+                core::ptr::null(),
+                entry.as_ptr(),
+                target.as_ptr(),
+                1 << 15, // D3DCOMPILE_OPTIMIZATION_LEVEL3
+                0,
+                &mut blob_ptr,
+                &mut err_ptr,
+            );
+            if !err_ptr.is_null() {
+                let err_blob = ID3DBlob::from_raw(err_ptr);
+                if hr < 0 {
+                    let msg = std::slice::from_raw_parts(
+                        err_blob.GetBufferPointer().cast::<u8>(),
+                        err_blob.GetBufferSize(),
+                    );
+                    return Err(format!("HLSL compile error: {}", String::from_utf8_lossy(msg)));
+                }
+            }
+            if hr < 0 || blob_ptr.is_null() {
+                return Err(format!("D3DCompile failed hr=0x{hr:08X}"));
+            }
+            let blob = ID3DBlob::from_raw(blob_ptr);
+            let bytes = std::slice::from_raw_parts(
+                blob.GetBufferPointer().cast::<u8>(),
+                blob.GetBufferSize(),
+            );
+            Ok(bytes.to_vec())
+        }
+    }
+
+    struct D3D11OverlayCompositor {
+        vs: ID3D11VertexShader,
+        ps: ID3D11PixelShader,
+        blend: ID3D11BlendState,
+        sampler: ID3D11SamplerState,
+        raster: ID3D11RasterizerState,
+        cb: ID3D11Buffer,
+        tex: Option<ID3D11Texture2D>,
+        srv: Option<ID3D11ShaderResourceView>,
+        tex_w: u32,
+        tex_h: u32,
+        uploaded_version: u64,
+    }
+
+    impl D3D11OverlayCompositor {
+        fn new(device: &ID3D11Device) -> Result<Self, String> {
+            unsafe {
+                let vs_bc = compile_hlsl(b"vs_main\0", b"vs_5_0\0")?;
+                let ps_bc = compile_hlsl(b"ps_main\0", b"ps_5_0\0")?;
+                let mut vs: Option<ID3D11VertexShader> = None;
+                device
+                    .CreateVertexShader(&vs_bc, None, Some(&mut vs))
+                    .map_err(|e| format!("CreateVertexShader failed: {e}"))?;
+                let mut ps: Option<ID3D11PixelShader> = None;
+                device
+                    .CreatePixelShader(&ps_bc, None, Some(&mut ps))
+                    .map_err(|e| format!("CreatePixelShader failed: {e}"))?;
+
+                let mut blend_desc = D3D11_BLEND_DESC::default();
+                blend_desc.RenderTarget[0] = D3D11_RENDER_TARGET_BLEND_DESC {
+                    BlendEnable: true.into(),
+                    SrcBlend: D3D11_BLEND_ONE,
+                    DestBlend: D3D11_BLEND_INV_SRC_ALPHA,
+                    BlendOp: D3D11_BLEND_OP_ADD,
+                    SrcBlendAlpha: D3D11_BLEND_ONE,
+                    DestBlendAlpha: D3D11_BLEND_INV_SRC_ALPHA,
+                    BlendOpAlpha: D3D11_BLEND_OP_ADD,
+                    RenderTargetWriteMask: D3D11_COLOR_WRITE_ENABLE_ALL.0 as u8,
+                };
+                let mut blend: Option<ID3D11BlendState> = None;
+                device
+                    .CreateBlendState(&blend_desc, Some(&mut blend))
+                    .map_err(|e| format!("CreateBlendState failed: {e}"))?;
+
+                let samp_desc = D3D11_SAMPLER_DESC {
+                    Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR,
+                    AddressU: D3D11_TEXTURE_ADDRESS_CLAMP,
+                    AddressV: D3D11_TEXTURE_ADDRESS_CLAMP,
+                    AddressW: D3D11_TEXTURE_ADDRESS_CLAMP,
+                    ComparisonFunc: D3D11_COMPARISON_ALWAYS,
+                    MaxLOD: f32::MAX,
+                    ..Default::default()
+                };
+                let mut sampler: Option<ID3D11SamplerState> = None;
+                device
+                    .CreateSamplerState(&samp_desc, Some(&mut sampler))
+                    .map_err(|e| format!("CreateSamplerState failed: {e}"))?;
+
+                let rast_desc = D3D11_RASTERIZER_DESC {
+                    FillMode: D3D11_FILL_SOLID,
+                    CullMode: D3D11_CULL_NONE,
+                    DepthClipEnable: true.into(),
+                    ..Default::default()
+                };
+                let mut raster: Option<ID3D11RasterizerState> = None;
+                device
+                    .CreateRasterizerState(&rast_desc, Some(&mut raster))
+                    .map_err(|e| format!("CreateRasterizerState failed: {e}"))?;
+
+                let cb_desc = D3D11_BUFFER_DESC {
+                    ByteWidth: std::mem::size_of::<OverlayConstants>() as u32,
+                    Usage: D3D11_USAGE_DEFAULT,
+                    BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32,
+                    ..Default::default()
+                };
+                let mut cb: Option<ID3D11Buffer> = None;
+                device
+                    .CreateBuffer(&cb_desc, None, Some(&mut cb))
+                    .map_err(|e| format!("CreateBuffer(overlay CB) failed: {e}"))?;
+
+                Ok(Self {
+                    vs: vs.ok_or_else(|| "Overlay VS null".to_string())?,
+                    ps: ps.ok_or_else(|| "Overlay PS null".to_string())?,
+                    blend: blend.ok_or_else(|| "Overlay blend null".to_string())?,
+                    sampler: sampler.ok_or_else(|| "Overlay sampler null".to_string())?,
+                    raster: raster.ok_or_else(|| "Overlay raster null".to_string())?,
+                    cb: cb.ok_or_else(|| "Overlay CB null".to_string())?,
+                    tex: None,
+                    srv: None,
+                    tex_w: 0,
+                    tex_h: 0,
+                    uploaded_version: 0,
+                })
+            }
+        }
+
+        fn composite(
+            &mut self,
+            device: &ID3D11Device,
+            context: &ID3D11DeviceContext,
+            src_rtv: &ID3D11RenderTargetView,
+            src_w: u32,
+            src_h: u32,
+            source: &crate::input_overlay::InputOverlayFrameSource,
+        ) {
+            let ver = source.frame_version();
+            if ver == 0 {
+                return;
+            }
+            if ver != self.uploaded_version || self.srv.is_none() {
+                if let Some(frame) = source.clone_frame() {
+                    if frame.width > 0 && frame.height > 0 && frame.bgra.len() == (frame.width * frame.height * 4) as usize {
+                        unsafe {
+                            if self.tex_w != frame.width || self.tex_h != frame.height || self.tex.is_none() {
+                                let desc = D3D11_TEXTURE2D_DESC {
+                                    Width: frame.width,
+                                    Height: frame.height,
+                                    MipLevels: 1,
+                                    ArraySize: 1,
+                                    Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                                    SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                                    Usage: D3D11_USAGE_DEFAULT,
+                                    BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+                                    ..Default::default()
+                                };
+                                let mut tex: Option<ID3D11Texture2D> = None;
+                                if device.CreateTexture2D(&desc, None, Some(&mut tex)).is_ok() {
+                                    if let Some(t) = tex {
+                                        let mut srv: Option<ID3D11ShaderResourceView> = None;
+                                        if device.CreateShaderResourceView(&t, None, Some(&mut srv)).is_ok() {
+                                            self.tex = Some(t);
+                                            self.srv = srv;
+                                            self.tex_w = frame.width;
+                                            self.tex_h = frame.height;
+                                        }
+                                    }
+                                }
+                            }
+                            if let Some(ref tex) = self.tex {
+                                context.UpdateSubresource(
+                                    tex,
+                                    0,
+                                    None,
+                                    frame.bgra.as_ptr().cast(),
+                                    frame.width * 4,
+                                    0,
+                                );
+                                self.uploaded_version = frame.version;
+                            }
+                        }
+                    }
+                }
+            }
+
+            let Some(ref srv) = self.srv else {
+                return;
+            };
+            let cfg = source.config_snapshot();
+            let (x, y, w, h, opacity) = crate::input_overlay::compute_frame_overlay_rect(
+                src_w,
+                src_h,
+                cfg.position,
+                cfg.scale_pct,
+                cfg.opacity_pct,
+            );
+            let fw = src_w.max(1) as f32;
+            let fh = src_h.max(1) as f32;
+            let ndc_x0 = (x as f32 / fw) * 2.0 - 1.0;
+            let ndc_x1 = ((x + w) as f32 / fw) * 2.0 - 1.0;
+            let ndc_y_top = 1.0 - (y as f32 / fh) * 2.0;
+            let ndc_y_bot = 1.0 - ((y + h) as f32 / fh) * 2.0;
+
+            let constants = OverlayConstants {
+                rect_ndc: [ndc_x0, ndc_y_top, ndc_x1, ndc_y_bot],
+                params: [opacity, 0.0, 0.0, 0.0],
+            };
+
+            unsafe {
+                context.UpdateSubresource(
+                    &self.cb,
+                    0,
+                    None,
+                    (&constants as *const OverlayConstants).cast(),
+                    0,
+                    0,
+                );
+                let vp = D3D11_VIEWPORT {
+                    TopLeftX: 0.0,
+                    TopLeftY: 0.0,
+                    Width: fw,
+                    Height: fh,
+                    MinDepth: 0.0,
+                    MaxDepth: 1.0,
+                };
+                context.RSSetViewports(Some(&[vp]));
+                context.RSSetState(&self.raster);
+                context.OMSetRenderTargets(Some(&[Some(src_rtv.clone())]), None);
+                context.OMSetBlendState(&self.blend, None, 0xFFFF_FFFF);
+                context.IASetInputLayout(None);
+                context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+                context.VSSetShader(&self.vs, None);
+                context.VSSetConstantBuffers(0, Some(&[Some(self.cb.clone())]));
+                context.PSSetShader(&self.ps, None);
+                context.PSSetConstantBuffers(0, Some(&[Some(self.cb.clone())]));
+                context.PSSetShaderResources(0, Some(&[Some(srv.clone())]));
+                context.PSSetSamplers(0, Some(&[Some(self.sampler.clone())]));
+                context.Draw(4, 0);
+                // Unbind RTV immediately so VideoProcessorBlt never hits an RTV/SRV hazard.
+                context.OMSetRenderTargets(None, None);
+                context.PSSetShaderResources(0, Some(&[None]));
+            }
+        }
+    }
+
     fn try_set_codec_u32(codec: &ICodecAPI, guid: &GUID, value: u32) -> bool {
         unsafe {
             let var = VARIANT::from(value);
@@ -1496,13 +1820,19 @@ mod imp {
                 boost_realtime_capture_thread();
 
                 struct ActiveGpuSource {
+                    device: ID3D11Device,
                     context: ID3D11DeviceContext,
                     src_bgra: ID3D11Texture2D,
+                    src_rtv: Option<ID3D11RenderTargetView>,
+                    overlay_comp: Option<D3D11OverlayCompositor>,
+                    overlay_init_failed: bool,
                     converter: VideoColorConverter,
                     src_w: u32,
                     src_h: u32,
                     generation: u64,
                 }
+                let overlay_source_cfg = config.overlay_source.clone();
+                let privacy_masked_cfg = config.privacy_masked.clone();
 
                 let attach_monitor_source = |device: &ID3D11Device,
                                              winrt_device: &IDirect3DDevice,
@@ -1537,6 +1867,8 @@ mod imp {
                     let gpu_cb = Arc::clone(gpu_state);
                     let gen_cb = Arc::clone(gen_atomic);
                     let wake_cb = Arc::clone(&wake_for_thread);
+                    let ov_cb = overlay_source_cfg.clone();
+                    let pm_cb = privacy_masked_cfg.clone();
 
                     let token = frame_pool
                         .FrameArrived(&TypedEventHandler::<
@@ -1576,7 +1908,7 @@ mod imp {
                                         let mut td = D3D11_TEXTURE2D_DESC::default();
                                         unsafe { tex.GetDesc(&mut td) };
 
-                                        let converted = if let Ok(guard) = gpu_cb.lock() {
+                                        let converted = if let Ok(mut guard) = gpu_cb.lock() {
                                             if guard.generation != new_gen
                                                 || td.Width != guard.src_w
                                                 || td.Height != guard.src_h
@@ -1602,8 +1934,50 @@ mod imp {
                                                 };
 
                                                 if let Some(dst_slot) = dst_slot_opt {
-                                                    unsafe {
-                                                        guard.context.CopyResource(&guard.src_bgra, &tex);
+                                                    let masked = pm_cb
+                                                        .as_ref()
+                                                        .is_some_and(|f| f.load(Ordering::Relaxed));
+                                                    if masked {
+                                                        if let Some(ref rtv) = guard.src_rtv {
+                                                            unsafe {
+                                                                guard.context.ClearRenderTargetView(
+                                                                    rtv,
+                                                                    &[0.0, 0.0, 0.0, 1.0],
+                                                                );
+                                                            }
+                                                        }
+                                                    } else {
+                                                        unsafe {
+                                                            guard.context.CopyResource(&guard.src_bgra, &tex);
+                                                        }
+                                                        if let Some(ref ov) = ov_cb {
+                                                            if ov.is_clip_only_active() {
+                                                                if guard.overlay_comp.is_none()
+                                                                    && !guard.overlay_init_failed
+                                                                {
+                                                                    match D3D11OverlayCompositor::new(&guard.device) {
+                                                                        Ok(comp) => {
+                                                                            guard.overlay_comp = Some(comp);
+                                                                        }
+                                                                        Err(e) => {
+                                                                            guard.overlay_init_failed = true;
+                                                                            crate::logger::warn(&format!(
+                                                                                "Clip-Only D3D11 Input Overlay init failed: {e}"
+                                                                            ));
+                                                                        }
+                                                                    }
+                                                                }
+                                                                let (sw, sh) = (guard.src_w, guard.src_h);
+                                                                let dev = guard.device.clone();
+                                                                let ctx = guard.context.clone();
+                                                                let rtv_opt = guard.src_rtv.clone();
+                                                                if let (Some(comp), Some(rtv)) =
+                                                                    (guard.overlay_comp.as_mut(), rtv_opt.as_ref())
+                                                                {
+                                                                    comp.composite(&dev, &ctx, rtv, sw, sh, ov);
+                                                                }
+                                                            }
+                                                        }
                                                     }
                                                     let ok = guard.converter.convert_to_slot(dst_slot).is_ok();
                                                     Some((dst_slot, ok))
@@ -1700,9 +2074,17 @@ mod imp {
                         Mutex::new(MailboxState::new(NV12_MAILBOX_SLOTS)),
                         Condvar::new(),
                     ));
+                    let mut src_rtv: Option<ID3D11RenderTargetView> = None;
+                    let _ = unsafe {
+                        device.CreateRenderTargetView(&shared_bgra, None, Some(&mut src_rtv))
+                    };
                     let gpu_state = Arc::new(Mutex::new(ActiveGpuSource {
+                        device: device.clone(),
                         context: context.clone(),
                         src_bgra: shared_bgra,
+                        src_rtv,
+                        overlay_comp: None,
+                        overlay_init_failed: false,
                         converter,
                         src_w,
                         src_h,
@@ -1940,7 +2322,16 @@ mod imp {
                                             )?
                                         };
                                         if let Ok(mut gs) = gpu_state.lock() {
+                                            let mut new_rtv: Option<ID3D11RenderTargetView> = None;
+                                            let _ = unsafe {
+                                                device.CreateRenderTargetView(
+                                                    &new_bgra,
+                                                    None,
+                                                    Some(&mut new_rtv),
+                                                )
+                                            };
                                             gs.src_bgra = new_bgra;
+                                            gs.src_rtv = new_rtv;
                                             gs.converter = new_conv;
                                             gs.src_w = new_w;
                                             gs.src_h = new_h;
@@ -2481,6 +2872,8 @@ mod tests {
                     segment_duration_secs: 1,
                     quality_profile: QualityProfile::High,
                     draw_mouse: true,
+                    overlay_source: None,
+                    privacy_masked: None,
                 },
                 Arc::clone(&stop),
                 Arc::clone(&t0),
@@ -2541,6 +2934,137 @@ mod tests {
             assert!(size > 10_000, "output too small for {fps} fps");
             let _ = std::fs::remove_file(&out);
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "Live Clip-Only D3D11 Input Overlay verification"]
+    fn live_clip_only_d3d11_input_overlay_verify() {
+        use windows::core::PCWSTR;
+        use windows::Win32::UI::WindowsAndMessaging::FindWindowW;
+
+        let ffmpeg = crate::ffmpeg::resolve_sidecar_path().expect("sidecar ffmpeg");
+        let ov_mgr = crate::input_overlay::InputOverlayManager::default();
+        // Press W (bit 8) + LMB (bit 26) so bright amber pixels appear inside the bottom-left card.
+        ov_mgr.publish_clip_only_test_frame(
+            (1u64 << 8) | (1u64 << crate::input_overlay::BIT_MOUSE_LMB),
+            crate::input_overlay::InputOverlayConfig {
+                enabled: true,
+                visibility: crate::settings::InputOverlayVisibility::ClipOnly,
+                position: crate::settings::InputOverlayPosition::BottomLeft,
+                scale_pct: 100,
+                opacity_pct: 90,
+                target_output_idx: 0,
+            },
+        );
+        let class_w: Vec<u16> = "ClipperInputOverlay\0".encode_utf16().collect();
+        let hwnd = unsafe { FindWindowW(PCWSTR(class_w.as_ptr()), None) };
+        assert!(
+            hwnd.is_err() || hwnd.unwrap().0.is_null(),
+            "Clip-Only mode must NOT create a Win32 ClipperInputOverlay window"
+        );
+
+        let privacy_flag = Arc::new(AtomicBool::new(false));
+        let stop = Arc::new(AtomicBool::new(false));
+        let t0 = Arc::new(AtomicI64::new(0));
+        let mut bridge = start_native_capture_bridge(
+            NativeCaptureConfig {
+                output_idx: 0,
+                canvas_override: None,
+                fps: 60,
+                segment_duration_secs: 1,
+                quality_profile: QualityProfile::High,
+                draw_mouse: true,
+                overlay_source: Some(ov_mgr.frame_source()),
+                privacy_masked: Some(Arc::clone(&privacy_flag)),
+            },
+            Arc::clone(&stop),
+            Arc::clone(&t0),
+        )
+        .expect("native capture bridge start");
+
+        let out_mp4 = std::env::temp_dir().join("clipper_clip_only_ov_test.mp4");
+        let frame_rgb = std::env::temp_dir().join("clipper_clip_only_ov_frame.rgb");
+        let status = std::process::Command::new(&ffmpeg)
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "warning",
+                "-y",
+                "-analyzeduration",
+                "100000",
+                "-probesize",
+                "65536",
+                "-fpsprobesize",
+                "0",
+                "-f",
+                "mpegts",
+                "-i",
+                bridge.url(),
+                "-c:v",
+                "copy",
+                "-fps_mode",
+                "passthrough",
+                "-t",
+                "3",
+                "-movflags",
+                "+faststart",
+            ])
+            .arg(&out_mp4)
+            .status()
+            .expect("ffmpeg record");
+        let w = bridge.width();
+        let h = bridge.height();
+        bridge.stop();
+        assert!(status.success(), "ffmpeg mux failed");
+        assert!(bridge.take_error().is_none(), "unexpected bridge error");
+
+        // Verify zero decode errors and extract first frame RGB24.
+        let decode_check = std::process::Command::new(&ffmpeg)
+            .args(["-hide_banner", "-v", "error", "-i"])
+            .arg(&out_mp4)
+            .args(["-f", "null", "-"])
+            .output()
+            .expect("decode check");
+        let dec_err = String::from_utf8_lossy(&decode_check.stderr);
+        assert!(dec_err.trim().is_empty(), "decode errors: {dec_err}");
+
+        let rgb_ok = std::process::Command::new(&ffmpeg)
+            .args(["-hide_banner", "-v", "error", "-y", "-ss", "0.5", "-i"])
+            .arg(&out_mp4)
+            .args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24"])
+            .arg(&frame_rgb)
+            .status()
+            .expect("extract rgb frame");
+        assert!(rgb_ok.success());
+        let bytes = std::fs::read(&frame_rgb).expect("read rgb");
+        let (ox, oy, ow, oh, _) = crate::input_overlay::compute_frame_overlay_rect(
+            w,
+            h,
+            crate::settings::InputOverlayPosition::BottomLeft,
+            100,
+            90,
+        );
+        // Count bright amber-gold pixels (R > 180, G > 110, B < 90) inside the overlay rect!
+        let mut amber_hits = 0usize;
+        for y in oy.max(0)..(oy + oh).min(h as i32) {
+            for x in ox.max(0)..(ox + ow).min(w as i32) {
+                let idx = ((y as u32 * w + x as u32) * 3) as usize;
+                let (r, g, b) = (bytes[idx], bytes[idx + 1], bytes[idx + 2]);
+                if r > 175 && g > 105 && b < 100 {
+                    amber_hits += 1;
+                }
+            }
+        }
+        println!(
+            "CLIP_ONLY_D3D11_OV res={w}x{h} rect=({ox},{oy},{ow}x{oh}) amber_hits={amber_hits} decode_err=0 win32_hwnd=none"
+        );
+        assert!(
+            amber_hits > 150,
+            "expected pressed W+LMB amber overlay pixels inside encoded MP4 frame, got {amber_hits}"
+        );
+        let _ = std::fs::remove_file(&out_mp4);
+        let _ = std::fs::remove_file(&frame_rgb);
     }
 
     #[test]

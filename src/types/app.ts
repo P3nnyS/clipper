@@ -23,6 +23,7 @@ export interface MonitorInfo {
 export type QualityProfile = "balanced" | "high" | "ultra";
 export type OverlayCorner = "top-right" | "top-left";
 export type InputOverlayPosition = "top-left" | "top-right" | "bottom-left" | "bottom-right";
+export type InputOverlayVisibility = "clip-only" | "screen-and-clip";
 
 export type MediaKind = "video" | "recording" | "screenshot" | "gif";
 export type TrimMode = "lossless_copy" | "frame_accurate";
@@ -121,6 +122,7 @@ export interface AppSettings {
   overlayScalePct: number;
   overlayCustomImagePath: string;
   inputOverlayEnabled: boolean;
+  inputOverlayVisibility: InputOverlayVisibility;
   inputOverlayPosition: InputOverlayPosition;
   inputOverlayScale: number;
   inputOverlayOpacity: number;
