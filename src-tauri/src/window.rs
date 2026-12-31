@@ -27,6 +27,9 @@ pub fn show_main_window(app: &AppHandle) {
 
 /// Hides the window into the system tray, suspends WebView2, and enables Windows Efficiency Mode.
 pub fn hide_main_window(app: &AppHandle) {
+    if let Some(monitor) = app.try_state::<crate::audio::MicLevelMonitor>() {
+        monitor.stop();
+    }
     if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
         let _ = window.hide();
     }
@@ -36,6 +39,9 @@ pub fn hide_main_window(app: &AppHandle) {
 /// Unregisters global hotkeys, gracefully stops FFmpeg, removes `temp_buffer`, and exits Clipper.
 pub fn request_quit(app: &AppHandle, state: &AppState) {
     state.mark_quitting();
+    if let Some(monitor) = app.try_state::<crate::audio::MicLevelMonitor>() {
+        monitor.stop();
+    }
     power::exit_tray_efficiency_mode(app);
     hotkey::unregister_all(app);
     if let Some(recorder) = app.try_state::<RecorderManager>() {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Keyboard, X } from "lucide-react";
 import { useI18n } from "../../i18n";
 import { resumeHotkey, suspendHotkey } from "../../lib/ipc";
@@ -7,6 +7,8 @@ import { cn } from "../../lib/utils";
 interface HotkeyInputProps {
   value: string;
   disabled?: boolean;
+  allowClear?: boolean;
+  placeholder?: string;
   onSave: (nextHotkey: string) => Promise<boolean>;
 }
 
@@ -58,11 +60,27 @@ function normalizeKeyToken(event: KeyboardEvent): string | null {
   return parts.join("+");
 }
 
-export function HotkeyInput({ value, disabled = false, onSave }: HotkeyInputProps) {
+export function HotkeyInput({
+  value,
+  disabled = false,
+  allowClear = false,
+  placeholder,
+  onSave,
+}: HotkeyInputProps) {
   const { t } = useI18n();
   const [recording, setRecording] = useState(false);
+  const recordingRef = useRef(false);
+  recordingRef.current = recording;
   const [preview, setPreview] = useState<string | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (recordingRef.current) {
+        void resumeHotkey();
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!recording) {
@@ -106,7 +124,7 @@ export function HotkeyInput({ value, disabled = false, onSave }: HotkeyInputProp
     return () => {
       window.removeEventListener("keydown", handleKeyDown, true);
     };
-  }, [recording, onSave]);
+  }, [recording, onSave, t]);
 
   const startCapture = () => {
     if (disabled) return;
@@ -138,8 +156,20 @@ export function HotkeyInput({ value, disabled = false, onSave }: HotkeyInputProp
           )}
         >
           <Keyboard className="h-3.5 w-3.5 shrink-0" />
-          <span>{recording ? t("hotkey.press") : preview ?? value}</span>
+          <span>{recording ? t("hotkey.press") : preview ?? (value || placeholder || "—")}</span>
         </button>
+
+        {allowClear && !recording && value && (
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => void onSave("")}
+            title={t("common.reset")}
+            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-line-strong bg-elevated text-ink-muted hover:text-ink disabled:opacity-50"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        )}
 
         {recording && (
           <button

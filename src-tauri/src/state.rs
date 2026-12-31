@@ -57,6 +57,14 @@ pub struct AppSnapshot {
     pub settings_file: String,
     pub hotkey_registered: bool,
     pub screenshot_hotkey_registered: bool,
+    pub manual_record_hotkey_registered: bool,
+    pub bookmark_hotkey_registered: bool,
+    pub privacy_paused: bool,
+    pub privacy_paused_app: Option<String>,
+    pub manual_recording: bool,
+    pub manual_recording_started_at_secs: Option<u64>,
+    pub manual_recording_markers_count: usize,
+    pub manual_recording_output_idx: Option<u32>,
     pub is_saving_clip: bool,
     pub efficiency_mode_active: bool,
     pub clips_dir_exists: bool,
@@ -73,6 +81,7 @@ pub struct AppSnapshot {
 struct RecorderRuntimeState {
     capture_backend: Option<CaptureBackend>,
     active_output_idx: u32,
+    active_capture_fps: u32,
     monitor_notice: Option<String>,
     audio_mode: AudioMode,
     segment_count: usize,
@@ -81,7 +90,15 @@ struct RecorderRuntimeState {
     is_ffmpeg_running: bool,
     ffmpeg_pid: Option<u32>,
     last_error: Option<String>,
+    is_reconnecting: bool,
+    reconnecting_hint: Option<String>,
+    recovery_count: u32,
     audio_availability: AudioAvailability,
+    privacy_paused_app: Option<String>,
+    manual_recording: bool,
+    manual_recording_started_at_secs: Option<u64>,
+    manual_recording_markers_count: usize,
+    manual_recording_output_idx: Option<u32>,
 }
 
 impl Default for RecorderRuntimeState {
@@ -89,6 +106,7 @@ impl Default for RecorderRuntimeState {
         Self {
             capture_backend: None,
             active_output_idx: 0,
+            active_capture_fps: 0,
             monitor_notice: None,
             audio_mode: AudioMode::Preparing,
             segment_count: 0,
@@ -97,7 +115,15 @@ impl Default for RecorderRuntimeState {
             is_ffmpeg_running: false,
             ffmpeg_pid: None,
             last_error: None,
+            is_reconnecting: false,
+            reconnecting_hint: None,
+            recovery_count: 0,
             audio_availability: AudioAvailability::default(),
+            privacy_paused_app: None,
+            manual_recording: false,
+            manual_recording_started_at_secs: None,
+            manual_recording_markers_count: 0,
+            manual_recording_output_idx: None,
         }
     }
 }
@@ -117,6 +143,10 @@ pub struct AppState {
     tray_active: AtomicBool,
     hotkey_registered: AtomicBool,
     screenshot_hotkey_registered: AtomicBool,
+    manual_record_hotkey_registered: AtomicBool,
+    bookmark_hotkey_registered: AtomicBool,
+    privacy_paused: AtomicBool,
+    privacy_buffer_paused: AtomicBool,
     efficiency_mode_active: AtomicBool,
     pub is_saving_clip: AtomicBool,
     started_at_unix_secs: u64,
@@ -144,6 +174,10 @@ impl AppState {
             tray_active: AtomicBool::new(false),
             hotkey_registered: AtomicBool::new(false),
             screenshot_hotkey_registered: AtomicBool::new(false),
+            manual_record_hotkey_registered: AtomicBool::new(false),
+            bookmark_hotkey_registered: AtomicBool::new(false),
+            privacy_paused: AtomicBool::new(false),
+            privacy_buffer_paused: AtomicBool::new(false),
             efficiency_mode_active: AtomicBool::new(false),
             is_saving_clip: AtomicBool::new(false),
             started_at_unix_secs,
@@ -171,6 +205,64 @@ impl AppState {
             .store(registered, Ordering::SeqCst);
     }
 
+    pub fn set_manual_record_hotkey_registered(&self, registered: bool) {
+        self.manual_record_hotkey_registered
+            .store(registered, Ordering::SeqCst);
+    }
+
+    pub fn set_bookmark_hotkey_registered(&self, registered: bool) {
+        self.bookmark_hotkey_registered
+            .store(registered, Ordering::SeqCst);
+    }
+
+    pub fn is_privacy_paused(&self) -> bool {
+        self.privacy_paused.load(Ordering::SeqCst)
+    }
+
+    /// True ONLY when Buffer Recording was explicitly stopped by Privacy Pause (`"pause"` mode).
+    /// Window masking (`"mask"` mode) sets the UI badge via `set_privacy_mask_badge` while keeping
+    /// this `false` so buffer restarts/watchdog/manual-stop never mistake a mask badge for a pause.
+    pub fn is_privacy_buffer_paused(&self) -> bool {
+        self.privacy_buffer_paused.load(Ordering::SeqCst)
+    }
+
+    pub fn set_privacy_paused(&self, paused: bool, app_name: Option<String>) {
+        self.privacy_paused.store(paused, Ordering::SeqCst);
+        self.privacy_buffer_paused.store(paused, Ordering::SeqCst);
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.recorder.privacy_paused_app = app_name;
+        }
+    }
+
+    pub fn set_privacy_mask_badge(&self, active: bool, app_name: Option<String>) {
+        self.privacy_paused.store(active, Ordering::SeqCst);
+        self.privacy_buffer_paused.store(false, Ordering::SeqCst);
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.recorder.privacy_paused_app = app_name;
+        }
+    }
+
+    pub fn set_manual_recording_state(
+        &self,
+        active: bool,
+        started_at_secs: Option<u64>,
+        markers_count: usize,
+        output_idx: Option<u32>,
+    ) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.recorder.manual_recording = active;
+            guard.recorder.manual_recording_started_at_secs = started_at_secs;
+            guard.recorder.manual_recording_markers_count = markers_count;
+            guard.recorder.manual_recording_output_idx = output_idx;
+        }
+    }
+
+    pub fn set_manual_recording_markers_count(&self, markers_count: usize) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.recorder.manual_recording_markers_count = markers_count;
+        }
+    }
+
     pub fn set_efficiency_mode(&self, active: bool) {
         self.efficiency_mode_active.store(active, Ordering::SeqCst);
     }
@@ -182,9 +274,44 @@ impl AppState {
             .unwrap_or(0)
     }
 
+    pub fn set_active_output_idx(&self, output_idx: u32) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.recorder.active_output_idx = output_idx;
+            if guard.recorder.manual_recording {
+                guard.recorder.manual_recording_output_idx = Some(output_idx);
+            }
+        }
+    }
+
+    pub fn active_capture_fps(&self) -> u32 {
+        self.inner
+            .lock()
+            .map(|guard| guard.recorder.active_capture_fps)
+            .unwrap_or(0)
+    }
+
+    pub fn set_active_capture_fps(&self, fps: u32) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.recorder.active_capture_fps = fps;
+        }
+    }
+
     pub fn set_monitor_notice(&self, notice: Option<String>) {
         if let Ok(mut guard) = self.inner.lock() {
             guard.recorder.monitor_notice = notice;
+        }
+    }
+
+    pub fn set_reconnecting(
+        &self,
+        is_reconnecting: bool,
+        recovery_count: u32,
+        reconnecting_hint: Option<String>,
+    ) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.recorder.is_reconnecting = is_reconnecting;
+            guard.recorder.recovery_count = recovery_count;
+            guard.recorder.reconnecting_hint = reconnecting_hint;
         }
     }
 
@@ -328,6 +455,18 @@ impl AppState {
         if let Some(screenshot_hotkey) = patch.screenshot_hotkey {
             next.screenshot_hotkey = screenshot_hotkey;
         }
+        if let Some(manual_hotkey) = patch.manual_record_hotkey {
+            next.manual_record_hotkey = manual_hotkey;
+        }
+        if let Some(bm_hotkey) = patch.bookmark_hotkey {
+            next.bookmark_hotkey = bm_hotkey;
+        }
+        if let Some(blacklist) = patch.privacy_blacklist {
+            next.privacy_blacklist = blacklist;
+        }
+        if let Some(privacy_mode) = patch.privacy_blacklist_mode {
+            next.privacy_blacklist_mode = privacy_mode;
+        }
         if let Some(copy_cb) = patch.copy_screenshot_to_clipboard {
             next.copy_screenshot_to_clipboard = copy_cb;
         }
@@ -337,11 +476,20 @@ impl AppState {
         if let Some(value) = patch.system_audio_enabled {
             next.system_audio_enabled = value;
         }
+        if let Some(value) = patch.multi_track_audio {
+            next.multi_track_audio = value;
+        }
         if let Some(vol) = patch.system_audio_volume_pct {
             next.system_audio_volume_pct = vol;
         }
         if let Some(vol) = patch.mic_volume_pct {
             next.mic_volume_pct = vol;
+        }
+        if let Some(boost) = patch.mic_boost_enabled {
+            next.mic_boost_enabled = boost;
+        }
+        if let Some(dev_id) = patch.mic_device_id {
+            next.mic_device_id = dev_id;
         }
         if let Some(profile) = patch.quality_profile {
             next.quality_profile = profile;
@@ -372,6 +520,21 @@ impl AppState {
         }
         if let Some(custom_img) = patch.overlay_custom_image_path {
             next.overlay_custom_image_path = custom_img;
+        }
+        if let Some(enabled) = patch.input_overlay_enabled {
+            next.input_overlay_enabled = enabled;
+        }
+        if let Some(vis) = patch.input_overlay_visibility {
+            next.input_overlay_visibility = vis;
+        }
+        if let Some(pos) = patch.input_overlay_position {
+            next.input_overlay_position = pos;
+        }
+        if let Some(scale) = patch.input_overlay_scale {
+            next.input_overlay_scale = scale;
+        }
+        if let Some(opacity) = patch.input_overlay_opacity {
+            next.input_overlay_opacity = opacity;
         }
         if let Some(autostart) = patch.autostart_enabled {
             next.autostart_enabled = autostart;
@@ -414,6 +577,9 @@ impl AppState {
             is_ffmpeg_running: guard.recorder.is_ffmpeg_running,
             ffmpeg_pid: guard.recorder.ffmpeg_pid,
             last_error: guard.recorder.last_error.clone(),
+            is_reconnecting: guard.recorder.is_reconnecting,
+            reconnecting_hint: guard.recorder.reconnecting_hint.clone(),
+            recovery_count: guard.recorder.recovery_count,
             audio_availability: guard.recorder.audio_availability.clone(),
         };
 
@@ -423,6 +589,16 @@ impl AppState {
             settings_file: guard.settings_file.to_string_lossy().into_owned(),
             hotkey_registered: self.hotkey_registered.load(Ordering::SeqCst),
             screenshot_hotkey_registered: self.screenshot_hotkey_registered.load(Ordering::SeqCst),
+            manual_record_hotkey_registered: self
+                .manual_record_hotkey_registered
+                .load(Ordering::SeqCst),
+            bookmark_hotkey_registered: self.bookmark_hotkey_registered.load(Ordering::SeqCst),
+            privacy_paused: self.privacy_paused.load(Ordering::SeqCst),
+            privacy_paused_app: guard.recorder.privacy_paused_app.clone(),
+            manual_recording: guard.recorder.manual_recording,
+            manual_recording_started_at_secs: guard.recorder.manual_recording_started_at_secs,
+            manual_recording_markers_count: guard.recorder.manual_recording_markers_count,
+            manual_recording_output_idx: guard.recorder.manual_recording_output_idx,
             is_saving_clip: self.is_saving_clip.load(Ordering::SeqCst),
             efficiency_mode_active: self.efficiency_mode_active.load(Ordering::SeqCst),
             clips_dir_exists,
@@ -495,6 +671,19 @@ mod tests {
         assert_eq!(updated.fps, 60);
         assert!(!updated.mic_enabled);
         assert!(settings_file.exists());
+
+        // Mask badge must NOT flip `is_privacy_buffer_paused()` (which previously blocked manual-stop resume).
+        state.set_privacy_mask_badge(true, Some("Notepad.exe".to_string()));
+        assert!(state.is_privacy_paused());
+        assert!(!state.is_privacy_buffer_paused());
+
+        // True Privacy Pause mode flips BOTH flags; switching back to mask badge clears buffer pause.
+        state.set_privacy_paused(true, Some("chrome.exe".to_string()));
+        assert!(state.is_privacy_paused());
+        assert!(state.is_privacy_buffer_paused());
+        state.set_privacy_mask_badge(false, None);
+        assert!(!state.is_privacy_paused());
+        assert!(!state.is_privacy_buffer_paused());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -1,4 +1,6 @@
 import {
+  Bookmark,
+  CircleDot,
   Clapperboard,
   Film,
   HardDrive,
@@ -10,7 +12,9 @@ import {
   Radio,
   Scissors,
   Settings,
+  ShieldAlert,
   ShieldCheck,
+  Square,
 } from "lucide-react";
 import { useI18n } from "../../i18n";
 import { cn, formatBytes, getShortPath } from "../../lib/utils";
@@ -26,6 +30,8 @@ interface SidebarProps {
   isBusy: boolean;
   isSavingClip: boolean;
   onToggleRecording: () => void;
+  onToggleManualRecord: () => void;
+  onAddBookmark: () => void;
   onCaptureClipNow: () => void;
   onHideToTray: () => void;
 }
@@ -45,6 +51,8 @@ export function Sidebar({
   isBusy,
   isSavingClip,
   onToggleRecording,
+  onToggleManualRecord,
+  onAddBookmark,
   onCaptureClipNow,
   onHideToTray,
 }: SidebarProps) {
@@ -59,10 +67,26 @@ export function Sidebar({
   ];
 
   const status = snapshot?.recordingStatus ?? "paused";
-  const isActive = status === "active";
+  const isManual = Boolean(snapshot?.manualRecording);
+  const isManualAutoFocusFallbackLocked =
+    isManual &&
+    snapshot?.settings.monitorMode.kind === "auto_focus" &&
+    snapshot?.recorder.captureBackend !== "native_wgc";
+  const isManualAutoFocusLive =
+    isManual &&
+    snapshot?.settings.monitorMode.kind === "auto_focus" &&
+    snapshot?.recorder.captureBackend === "native_wgc";
+  const manualDisplayNum =
+    (snapshot?.manualRecordingOutputIdx ?? snapshot?.recorder.activeOutputIdx ?? 0) + 1;
+  const isPrivacyPaused = Boolean(snapshot?.privacyPaused);
+  const isPrivacyMaskMode =
+    (snapshot?.settings.privacyBlacklistMode ?? "mask") === "mask" &&
+    snapshot?.recorder.captureBackend === "native_wgc";
+  const isActive = status === "active" && !isManual;
   const isStarting = status === "starting";
   const isError = status === "error";
 
+  const hasActiveEncoder = Boolean(snapshot?.encoderReport.active);
   const activeEncoder = snapshot?.encoderReport.active?.shortLabel ?? "—";
   const completedCount = snapshot?.recorder.completedSegmentCount ?? 0;
   const maxSegs = snapshot?.recorder.maxSegments ?? 30;
@@ -78,7 +102,7 @@ export function Sidebar({
           <div className="flex items-center gap-2">
             <span className="text-[15px] font-bold tracking-tight text-ink">Clipper</span>
             <span className="rounded bg-accent-soft px-1.5 py-0.5 text-[10px] font-semibold text-accent-bright">
-              v{snapshot?.appVersion ?? "0.2.8"}
+              v{snapshot?.appVersion ?? "0.3.0"}
             </span>
           </div>
           <p className="truncate text-[11px] text-ink-subtle">{t("app.tagline")}</p>
@@ -92,20 +116,25 @@ export function Sidebar({
             <span
               className={cn(
                 "h-2 w-2 shrink-0 rounded-full",
-                isActive && "bg-rec shadow-[0_0_6px_rgba(255,69,87,0.55)]",
+                (isActive || isManual) && "bg-rec shadow-[0_0_6px_rgba(255,69,87,0.55)]",
+                isPrivacyPaused && "bg-sky-400",
                 isStarting && "bg-accent",
-                status === "paused" && "bg-accent",
+                !isActive && !isManual && !isPrivacyPaused && status === "paused" && "bg-accent",
                 isError && "bg-rec",
               )}
             />
             <span className="truncate text-xs font-semibold text-ink">
-              {isActive
-                ? t("status.bufferRecording")
-                : isStarting
-                  ? t("status.startingEllipsis")
-                  : isError
-                    ? t("status.error")
-                    : t("status.paused")}
+              {isManual
+                ? t("capture.manualRecordingActive")
+                : isPrivacyPaused && !isPrivacyMaskMode
+                  ? t("capture.privacyPauseBadge")
+                  : isActive
+                    ? t("status.bufferRecording")
+                    : isStarting
+                      ? t("status.startingEllipsis")
+                      : isError
+                        ? t("status.error")
+                        : t("status.paused")}
             </span>
           </div>
           <span className="rounded bg-canvas px-1.5 py-0.5 font-mono text-[10px] font-medium text-accent-bright">
@@ -114,33 +143,110 @@ export function Sidebar({
         </div>
 
         <p className="font-mono text-[11px] tabular-nums text-ink-muted">
-          {isActive
-            ? t("sidebar.readyBytes", {
-                count: completedCount,
-                max: maxSegs,
-                bytes: formatBytes(bufBytes),
+          {isManual && isPrivacyPaused
+            ? t("capture.privacyMaskBadge", {
+                app: snapshot?.privacyPausedApp ?? "app",
               })
-            : isError
-              ? t("sidebar.seeError")
-              : t("sidebar.readyZero", { count: completedCount, max: maxSegs })}
+            : isManual
+              ? t("capture.manualMarkersCount", {
+                  count: snapshot?.manualRecordingMarkersCount ?? 0,
+                })
+              : isPrivacyPaused && isPrivacyMaskMode
+                ? t("capture.privacyMaskBadge", {
+                    app: snapshot?.privacyPausedApp ?? "app",
+                  })
+                : isPrivacyPaused
+                  ? t("capture.privacyPausedApp", {
+                      app: snapshot?.privacyPausedApp ?? "app",
+                    })
+                  : isActive
+                    ? t("sidebar.readyBytes", {
+                        count: completedCount,
+                        max: maxSegs,
+                        bytes: formatBytes(bufBytes),
+                      })
+                    : isError
+                      ? t("sidebar.seeError")
+                      : t("sidebar.readyZero", { count: completedCount, max: maxSegs })}
         </p>
+
+        {isManualAutoFocusFallbackLocked && (
+          <p
+            title={t("capture.manualLockedDisplayTooltip")}
+            className="inline-flex w-fit items-center gap-1 rounded-md border border-sky-400/35 bg-sky-500/10 px-2 py-0.5 text-[10px] font-medium text-sky-300"
+          >
+            {t("capture.manualLockedDisplay", { index: manualDisplayNum })}
+          </p>
+        )}
+        {isManualAutoFocusLive && (
+          <p
+            dir="ltr"
+            className="inline-flex w-fit items-center gap-1 rounded-md border border-emerald-400/35 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-300"
+          >
+            {t("common.display", { index: manualDisplayNum })}
+          </p>
+        )}
+
+        {/* Manual Start/Stop Recording + Optional Bookmark */}
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            disabled={isBusy || isStarting}
+            onClick={onToggleManualRecord}
+            className={cn(
+              "inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border px-2 py-1.5 text-[11px] font-semibold transition-colors disabled:opacity-50",
+              isManual
+                ? "border-[#ff4557]/55 bg-rec text-white hover:bg-[#ff5d6d]"
+                : "border-line-strong bg-canvas text-ink hover:border-accent/45",
+            )}
+          >
+            {isManual ? (
+              <>
+                <Square className="h-3 w-3 fill-current" />
+                {t("capture.stopManualRec")}
+              </>
+            ) : (
+              <>
+                <CircleDot className="h-3.5 w-3.5 text-rec" />
+                {t("capture.startManualRec")}
+              </>
+            )}
+          </button>
+          {isManual && (
+            <button
+              type="button"
+              onClick={onAddBookmark}
+              title={t("capture.addBookmark")}
+              aria-label={t("capture.addBookmark")}
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-emerald-400/50 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
+            >
+              <Bookmark className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
 
         {/* Instant Clip Primary CTA */}
         <button
           type="button"
-          disabled={isSavingClip || completedCount === 0}
+          disabled={isSavingClip || isManual || !isActive || completedCount === 0 || !hasActiveEncoder}
+          title={!isActive && !isManual ? t("clips.pausedResumeTooltip") : undefined}
           onClick={onCaptureClipNow}
-          className="flex w-full items-center justify-between gap-2 rounded-lg bg-accent px-2.5 py-2 text-xs font-semibold text-[#141008] transition-colors hover:bg-accent-bright disabled:cursor-not-allowed disabled:opacity-45"
+          className="flex w-full min-w-0 items-center justify-between gap-2 rounded-lg bg-accent px-2.5 py-2 text-xs font-semibold text-[#141008] transition-colors hover:bg-accent-bright disabled:cursor-not-allowed disabled:opacity-45"
         >
-          <span className="inline-flex items-center gap-1.5">
+          <span className="inline-flex min-w-0 items-center gap-1.5">
             {isSavingClip ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
             ) : (
-              <Clapperboard className="h-3.5 w-3.5" />
+              <Clapperboard className="h-3.5 w-3.5 shrink-0" />
             )}
-            {isSavingClip ? t("sidebar.saving") : t("sidebar.clipNow")}
+            <span className="truncate">
+              {isSavingClip ? t("sidebar.saving") : t("sidebar.clipNow")}
+            </span>
           </span>
-          <span className="rounded bg-[#141008]/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold">
+          <span
+            dir="ltr"
+            className="shrink-0 rounded bg-[#141008]/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold"
+          >
             {hotkey}
           </span>
         </button>
@@ -148,7 +254,7 @@ export function Sidebar({
         <div className="flex items-center gap-2">
           <button
             type="button"
-            disabled={isBusy || isStarting}
+            disabled={isBusy || isStarting || !hasActiveEncoder}
             onClick={onToggleRecording}
             className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-line-strong bg-interactive px-2.5 py-1.5 text-xs font-semibold text-ink transition-colors hover:bg-[#2a3140] disabled:opacity-50"
           >
@@ -191,6 +297,7 @@ export function Sidebar({
             <button
               key={item.id}
               type="button"
+              aria-current={selected ? "page" : undefined}
               onClick={() => onSelectPage(item.id)}
               className={cn(
                 "group relative flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-start text-[13px] font-medium transition-all",
@@ -247,8 +354,17 @@ export function Sidebar({
 
         <div className="flex items-center px-1 text-[11px] text-ink-subtle">
           <span className="inline-flex items-center gap-1.5">
-            <ShieldCheck className="h-3.5 w-3.5 text-ok" />
-            {t("sidebar.localMode")}
+            {isPrivacyPaused ? (
+              <>
+                <ShieldAlert className="h-3.5 w-3.5 text-sky-400" />
+                <span className="text-sky-300">{t("capture.privacyPauseBadge")}</span>
+              </>
+            ) : (
+              <>
+                <ShieldCheck className="h-3.5 w-3.5 text-ok" />
+                {t("sidebar.localMode")}
+              </>
+            )}
           </span>
         </div>
       </div>

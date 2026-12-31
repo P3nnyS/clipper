@@ -22,8 +22,11 @@ export interface MonitorInfo {
 
 export type QualityProfile = "balanced" | "high" | "ultra";
 export type OverlayCorner = "top-right" | "top-left";
+export type InputOverlayPosition = "top-left" | "top-right" | "bottom-left" | "bottom-right";
+export type InputOverlayVisibility = "clip-only" | "screen-and-clip";
+export type PrivacyBlacklistMode = "mask" | "pause";
 
-export type MediaKind = "video" | "screenshot";
+export type MediaKind = "video" | "recording" | "screenshot" | "gif";
 export type TrimMode = "lossless_copy" | "frame_accurate";
 
 export type CropEffect = "crop" | "spotlight";
@@ -47,10 +50,51 @@ export interface TimeRange {
   endSecs: number;
 }
 
+export type MicEffect = "off" | "headset_2009" | "dogshit_mic";
+
+export interface AudioMixOptions {
+  systemVolumePct: number;
+  micVolumePct: number;
+  muteSystem: boolean;
+  muteMic: boolean;
+  volumePct: number;
+  fadeInSecs: number;
+  fadeOutSecs: number;
+  normalizeAudio: boolean;
+  micEffect: MicEffect;
+}
+
 export interface EditorTimelineAssets {
   filmstripPath: string | null;
   waveformPeaks: number[];
+  audioTrackCount: number;
+  audioTrackTitles: string[];
+  systemWaveformPeaks: number[];
+  micWaveformPeaks: number[];
+  systemAudioPath: string | null;
+  micAudioPath: string | null;
 }
+
+export interface GifExportResult {
+  path: string;
+  fileName: string;
+  sizeBytes: number;
+}
+
+export interface Album {
+  id: string;
+  name: string;
+  color: string;
+}
+
+export interface MediaMetaEntry {
+  favorite: boolean;
+  tags: string[];
+  markers: number[];
+  albumIds?: string[];
+}
+
+export type LibraryMetaMap = Record<string, MediaMetaEntry>;
 
 export interface AppSettings {
   language: string;
@@ -58,11 +102,18 @@ export interface AppSettings {
   fps: number;
   hotkey: string;
   screenshotHotkey: string;
+  manualRecordHotkey: string;
+  bookmarkHotkey: string;
+  privacyBlacklist: string[];
+  privacyBlacklistMode: PrivacyBlacklistMode;
   copyScreenshotToClipboard: boolean;
   micEnabled: boolean;
   systemAudioEnabled: boolean;
+  multiTrackAudio: boolean;
   systemAudioVolumePct: number;
   micVolumePct: number;
+  micBoostEnabled: boolean;
+  micDeviceId: string;
   qualityProfile: QualityProfile;
   maxStorageGb: number;
   clipsDir: string;
@@ -75,6 +126,11 @@ export interface AppSettings {
   overlayCorner: OverlayCorner;
   overlayScalePct: number;
   overlayCustomImagePath: string;
+  inputOverlayEnabled: boolean;
+  inputOverlayVisibility: InputOverlayVisibility;
+  inputOverlayPosition: InputOverlayPosition;
+  inputOverlayScale: number;
+  inputOverlayOpacity: number;
   autostartEnabled: boolean;
   monitorMode: MonitorMode;
 }
@@ -85,11 +141,18 @@ export interface SettingsPatch {
   fps?: number;
   hotkey?: string;
   screenshotHotkey?: string;
+  manualRecordHotkey?: string;
+  bookmarkHotkey?: string;
+  privacyBlacklist?: string[];
+  privacyBlacklistMode?: PrivacyBlacklistMode;
   copyScreenshotToClipboard?: boolean;
   micEnabled?: boolean;
   systemAudioEnabled?: boolean;
+  multiTrackAudio?: boolean;
   systemAudioVolumePct?: number;
   micVolumePct?: number;
+  micBoostEnabled?: boolean;
+  micDeviceId?: string;
   qualityProfile?: QualityProfile;
   maxStorageGb?: number;
   clipsDir?: string;
@@ -102,6 +165,11 @@ export interface SettingsPatch {
   overlayCorner?: OverlayCorner;
   overlayScalePct?: number;
   overlayCustomImagePath?: string;
+  inputOverlayEnabled?: boolean;
+  inputOverlayVisibility?: InputOverlayVisibility;
+  inputOverlayPosition?: InputOverlayPosition;
+  inputOverlayScale?: number;
+  inputOverlayOpacity?: number;
   autostartEnabled?: boolean;
   monitorMode?: MonitorMode;
 }
@@ -137,10 +205,22 @@ export interface AudioAvailability {
   micAudioAvailable: boolean;
 }
 
+export interface AudioDeviceInfo {
+  id: string;
+  name: string;
+  isDefault: boolean;
+}
+
+export interface MicLevelEvent {
+  rms: number;
+  peak: number;
+  clipped: boolean;
+}
+
 export type AudioMode = "preparing" | "system_mic" | "system_only" | "mic_only" | "muted";
 
 export interface RecorderSnapshot {
-  captureBackend: "ddagrab" | "gdigrab" | null;
+  captureBackend: "native_wgc" | "ddagrab" | "gdigrab" | null;
   captureBackendLabel: string | null;
   activeOutputIdx: number;
   monitorNotice: string | null;
@@ -155,6 +235,9 @@ export interface RecorderSnapshot {
   isFfmpegRunning: boolean;
   ffmpegPid: number | null;
   lastError: string | null;
+  isReconnecting: boolean;
+  reconnectingHint: string | null;
+  recoveryCount: number;
   audioAvailability: AudioAvailability;
 }
 
@@ -162,6 +245,12 @@ export interface RecorderMetricsEvent {
   segmentCount: number;
   completedSegmentCount: number;
   bufferBytes: number;
+}
+
+export interface RecorderNoticeEvent {
+  kind: string;
+  title: string;
+  body: string;
 }
 
 export interface ClipItem {
@@ -203,6 +292,14 @@ export interface AppSnapshot {
   settingsFile: string;
   hotkeyRegistered: boolean;
   screenshotHotkeyRegistered: boolean;
+  manualRecordHotkeyRegistered: boolean;
+  bookmarkHotkeyRegistered: boolean;
+  privacyPaused: boolean;
+  privacyPausedApp: string | null;
+  manualRecording: boolean;
+  manualRecordingStartedAtSecs: number | null;
+  manualRecordingMarkersCount: number;
+  manualRecordingOutputIdx: number | null;
   isSavingClip: boolean;
   efficiencyModeActive: boolean;
   clipsDirExists: boolean;

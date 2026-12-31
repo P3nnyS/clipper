@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { AlertCircle, CheckCircle2, Maximize2, Scissors, X } from "lucide-react";
+import { AlertCircle, Bookmark, CheckCircle2, CircleDot, FolderOpen, Maximize2, Scissors, X } from "lucide-react";
+import { revealClipInFolder } from "./lib/ipc";
 import { Titlebar } from "./components/layout/Titlebar";
 import { Sidebar } from "./components/layout/Sidebar";
 import { useAppState } from "./hooks/useAppState";
@@ -25,31 +26,51 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
   const {
     snapshot,
     clips,
+    libraryMeta,
+    albums,
     clipsLoading,
     isSavingClip,
     isTakingScreenshot,
     lastSavedToast,
+    noticeToast,
     error,
     isBusy,
     isDesktop,
     toggleRecording,
+    toggleManualRecord,
+    addBookmark,
     patchSettings,
     refreshEncoders,
     refreshClips,
+    toggleFavorite,
+    updateMediaTags,
+    updateMediaAlbums,
+    createNewAlbum,
+    renameExistingAlbum,
+    deleteExistingAlbum,
+    bulkAddMediaToAlbum,
+    bulkRemoveMediaFromAlbum,
+    bulkUpdateMeta,
+    bulkRemoveClips,
     captureClipNow,
     captureScreenshotNow,
     removeClipLocal,
     dismissToast,
+    dismissNoticeToast,
     clearError,
     minimizeToTrayNow,
     exitApp,
   } = ctrl;
 
   const videoClips = useMemo(
-    () => clips.filter((item) => item.mediaKind !== "screenshot"),
+    () => clips.filter((item) => item.mediaKind === "video" || item.mediaKind === "recording"),
     [clips],
   );
-  const screenshots = useMemo(
+  const screenshotsAndGifs = useMemo(
+    () => clips.filter((item) => item.mediaKind === "screenshot" || item.mediaKind === "gif"),
+    [clips],
+  );
+  const pngScreenshots = useMemo(
     () => clips.filter((item) => item.mediaKind === "screenshot"),
     [clips],
   );
@@ -81,23 +102,29 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
           onSelectPage={setActivePage}
           snapshot={snapshot}
           clipsCount={videoClips.length}
-          screenshotsCount={screenshots.length}
+          screenshotsCount={screenshotsAndGifs.length}
           isBusy={isBusy}
           isSavingClip={isSavingClip}
           onToggleRecording={() => void toggleRecording()}
+          onToggleManualRecord={() => void toggleManualRecord()}
+          onAddBookmark={() => void addBookmark()}
           onCaptureClipNow={() => void captureClipNow()}
           onHideToTray={() => void minimizeToTrayNow()}
         />
 
         <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-canvas">
           {error && (
-            <div className="mx-6 mt-4 flex items-center justify-between gap-2 rounded-lg border border-[#ff4557]/35 bg-rec-soft px-3.5 py-2 text-xs text-[#ff8a96]">
+            <div
+              role="alert"
+              className="mx-6 mt-4 flex items-center justify-between gap-2 rounded-lg border border-[#ff4557]/35 bg-rec-soft px-3.5 py-2 text-xs text-[#ff8a96]"
+            >
               <div className="flex min-w-0 items-center gap-2">
                 <AlertCircle className="h-4 w-4 shrink-0" />
                 <span className="truncate">{error}</span>
               </div>
               <button
                 type="button"
+                aria-label={t("common.close")}
                 onClick={clearError}
                 className="shrink-0 text-[#ff8a96]/80 hover:text-white"
               >
@@ -110,11 +137,26 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
             <ClipsPage
               snapshot={snapshot}
               clips={videoClips}
+              libraryMeta={libraryMeta}
+              albums={albums}
+              mediaVersions={mediaVersions}
               clipsLoading={clipsLoading}
               isSavingClip={isSavingClip}
+              isBusy={isBusy}
               onCaptureClipNow={() => void captureClipNow()}
+              onToggleManualRecord={() => void toggleManualRecord()}
               onRefreshClips={() => void refreshClips()}
               onClipDeleted={removeClipLocal}
+              onToggleFavorite={(id) => void toggleFavorite(id)}
+              onUpdateTags={(id, tags) => void updateMediaTags(id, tags)}
+              onUpdateAlbums={(id, albumIds) => void updateMediaAlbums(id, albumIds)}
+              onCreateAlbum={(name, color) => createNewAlbum(name, color)}
+              onRenameAlbum={(id, name) => renameExistingAlbum(id, name)}
+              onDeleteAlbum={(id) => deleteExistingAlbum(id)}
+              onBulkAddToAlbum={(ids, albumId) => void bulkAddMediaToAlbum(ids, albumId)}
+              onBulkRemoveFromAlbum={(ids, albumId) => void bulkRemoveMediaFromAlbum(ids, albumId)}
+              onBulkUpdateMeta={(p) => void bulkUpdateMeta(p)}
+              onBulkDelete={(items) => void bulkRemoveClips(items)}
               onOpenInEditor={handleOpenInEditor}
               onNavigate={setActivePage}
             />
@@ -123,7 +165,9 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
           {activePage === "screenshots" && (
             <ScreenshotsPage
               snapshot={snapshot}
-              screenshots={screenshots}
+              screenshots={screenshotsAndGifs}
+              libraryMeta={libraryMeta}
+              albums={albums}
               mediaVersions={mediaVersions}
               loading={clipsLoading}
               isTakingScreenshot={isTakingScreenshot}
@@ -133,6 +177,16 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
               onTakeScreenshotNow={() => void captureScreenshotNow()}
               onRefresh={() => void refreshClips()}
               onDeleted={removeClipLocal}
+              onToggleFavorite={(id) => void toggleFavorite(id)}
+              onUpdateTags={(id, tags) => void updateMediaTags(id, tags)}
+              onUpdateAlbums={(id, albumIds) => void updateMediaAlbums(id, albumIds)}
+              onCreateAlbum={(name, color) => createNewAlbum(name, color)}
+              onRenameAlbum={(id, name) => renameExistingAlbum(id, name)}
+              onDeleteAlbum={(id) => deleteExistingAlbum(id)}
+              onBulkAddToAlbum={(ids, albumId) => void bulkAddMediaToAlbum(ids, albumId)}
+              onBulkRemoveFromAlbum={(ids, albumId) => void bulkRemoveMediaFromAlbum(ids, albumId)}
+              onBulkUpdateMeta={(p) => void bulkUpdateMeta(p)}
+              onBulkDelete={(items) => void bulkRemoveClips(items)}
             />
           )}
 
@@ -143,6 +197,8 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
               isSavingClip={isSavingClip}
               isTakingScreenshot={isTakingScreenshot}
               onToggleRecording={() => void toggleRecording()}
+              onToggleManualRecord={() => void toggleManualRecord()}
+              onAddBookmark={() => void addBookmark()}
               onCaptureClipNow={() => void captureClipNow()}
               onTakeScreenshotNow={() => void captureScreenshotNow()}
               onPatchSettings={patchSettings}
@@ -157,14 +213,24 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
               editorMode={editorMode}
               onChangeEditorMode={setEditorMode}
               clips={videoClips.filter((c) => !c.isProcessing)}
-              screenshots={screenshots}
+              screenshots={pngScreenshots}
               selectedClip={editingClip}
               selectedScreenshot={editingScreenshot}
+              libraryMeta={libraryMeta}
+              albums={albums}
               mediaVersions={mediaVersions}
+              clipsDir={snapshot?.settings.clipsDir ?? ""}
               activeEncoderName={snapshot?.encoderReport.active?.ffmpegName}
+              onToggleFavorite={(id) => void toggleFavorite(id)}
+              onUpdateTags={(id, tags) => void updateMediaTags(id, tags)}
+              onUpdateAlbums={(id, albumIds) => void updateMediaAlbums(id, albumIds)}
+              onCreateAlbum={(name, color) => createNewAlbum(name, color)}
               onSelectClip={setEditingClip}
               onSelectScreenshot={setEditingScreenshot}
-              onClipUpdated={(updated) => {
+              onClipUpdated={(updated, overwritten) => {
+                if (overwritten) {
+                  setMediaVersions((prev) => ({ ...prev, [updated.path]: Date.now() }));
+                }
                 setEditingClip(updated);
                 void refreshClips();
               }}
@@ -191,8 +257,56 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
             />
           )}
 
+          {noticeToast && (
+            <div
+              role={noticeToast.kind === "clip_failed" ? "alert" : "status"}
+              aria-live={noticeToast.kind === "clip_failed" ? "assertive" : "polite"}
+              className={
+                lastSavedToast
+                  ? "fixed bottom-24 end-5 z-50 flex max-w-xs items-center gap-2.5 rounded-xl border border-line-strong bg-[#151a23] px-3.5 py-2.5 shadow-2xl"
+                  : "fixed bottom-5 end-5 z-50 flex max-w-xs items-center gap-2.5 rounded-xl border border-line-strong bg-[#151a23] px-3.5 py-2.5 shadow-2xl"
+              }
+            >
+              {noticeToast.kind === "bookmark_added" ? (
+                <Bookmark className="h-4 w-4 shrink-0 text-emerald-400" />
+              ) : noticeToast.kind === "clip_failed" ? (
+                <AlertCircle className="h-4 w-4 shrink-0 text-[#ff8a96]" />
+              ) : noticeToast.kind === "buffer_paused" ? (
+                <AlertCircle className="h-4 w-4 shrink-0 text-amber-400" />
+              ) : (
+                <CircleDot className="h-4 w-4 shrink-0 text-rec" />
+              )}
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-semibold text-ink">
+                  {noticeToast.kind === "buffer_paused"
+                    ? t("toast.bufferPausedTitle")
+                    : noticeToast.title}
+                </p>
+                {(noticeToast.kind === "buffer_paused" || noticeToast.body) && (
+                  <p className="truncate font-mono text-[11px] text-ink-muted">
+                    {noticeToast.kind === "buffer_paused"
+                      ? t("toast.bufferPausedBody")
+                      : noticeToast.body}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                aria-label={t("common.close")}
+                onClick={dismissNoticeToast}
+                className="shrink-0 text-ink-subtle hover:text-ink"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
           {lastSavedToast && (
-            <div className="fixed bottom-5 end-5 z-50 flex max-w-sm items-center gap-3 rounded-xl border border-accent/45 bg-[#151a23] px-4 py-3 shadow-2xl">
+            <div
+              role="status"
+              aria-live="polite"
+              className="fixed bottom-5 end-5 z-50 flex max-w-md items-center gap-2.5 rounded-xl border border-accent/45 bg-[#151a23] px-4 py-3 shadow-2xl"
+            >
               <CheckCircle2 className="h-5 w-5 shrink-0 text-ok" />
               <div className="min-w-0 flex-1">
                 <p className="text-xs font-semibold text-ink">
@@ -207,6 +321,18 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
                     : ""}
                 </p>
               </div>
+              <button
+                type="button"
+                onClick={() => {
+                  void revealClipInFolder(lastSavedToast.clip.path);
+                  dismissToast();
+                }}
+                title={t("common.revealInFolder")}
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-line-strong bg-elevated px-2.5 py-1.5 text-[11px] font-medium text-ink hover:bg-interactive"
+              >
+                <FolderOpen className="h-3 w-3" />
+                {t("common.open")}
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -234,6 +360,7 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
               </button>
               <button
                 type="button"
+                aria-label={t("common.close")}
                 onClick={dismissToast}
                 className="shrink-0 text-ink-subtle hover:text-ink"
               >

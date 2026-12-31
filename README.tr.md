@@ -11,21 +11,26 @@
 
 ---
 
-## Öne Çıkan Özellikler (v0.2.7)
+## Öne Çıkan Özellikler (v0.3.0)
 
-- **Her Yerde Klip Alma:** Tam ekran oyunlar, kenarlıksız pencereler ve masaüstünde arka planda kesintisiz çalışır.
-- **22 Yerleşik Dil (RTL ve Yerel Biçimlendirme):** Arayüz, sistem tepsisi menüsü ve Win32 köşe bildirimleri yeniden başlatma gerekmeden anında değişir:
+- **Anti-Cheat Güvenli, Sıfır-Kopya Native WGC Motoru:** Hiçbir DLL enjeksiyonu, DXGI `Present` hook'u veya oyun belleği erişimi olmadan resmi **Windows `Windows.Graphics.Capture` + `D3D11` + Donanım H.264 MFT** hattını kullanır (gerekirse otomatik `ddagrab` / `gdigrab` yedeği). Gerçek monotonic QPC zaman damgaları, tam **BT.709** renk bilgisi ve sabit **30 / 60 / 90 / 120 FPS** sunar (`120 sn`'ye kadar döngüsel tampon, **Manuel Kayıt** ve **Yer İmleri** dahil).
+- **Sıfır Kesintili Oturum İçi `Auto Focus`:** Hem **Buffer Recording** hem **Manuel Kayıt** sırasında FFmpeg, MFT kodlayıcı ve WASAPI ses akışlarını durdurmadan aktif monitöre anlık geçiş yapar (gerçek saat sürekliliği ve `temp_buffer` segmentleri korunur). Bir monitör çıkarılırsa otomatik olarak birincil ekrana düşer.
+- **3-İzli MP4 Ses & Gelişmiş Mikrofon Kontrolleri:** **Track 1 (`Mix`)**, **Track 2 (`System`)** ve **Track 3 (`Microphone`)** izlerini eşzamanlı olarak **48 kHz stereo AAC** kaydeder; Discord ve Windows oynatıcılarıyla tam uyumluyken editörde ayrı düzenleme imkânı verir. Mikrofon cihaz seçici, canlı seviye ölçer, **%400'e kadar mikrofon kazancı** ve gürültü kapılı **`Mic Boost`** içerir.
+- **Kapsamlı Video ve Ekran Görüntüsü Editörü:**
+  - Çok izli kliplerde bağımsız sistem/mikrofon ses mikseri ve önbellekli FFmpeg filtre zinciriyle **`2009 Headset`** & **`Dogshit Mic`** canlı önizleme ve dışa aktarım (Web Audio takılmaları olmadan).
+  - Kayıpsız (`-c copy`) veya kare hassasiyetli kırpma, `Split` / `Cut Out` / `Undo`, film şeridi + 120 noktalı dalga formu önbelleği, **`Crop`**, **`Spotlight`**, **`Focus Zoom`**, paylaşım için hedef dosya boyutu (**`Target Size`**), oynatma **hızı** dışa aktarımı ve kısa **`GIF`** dışa aktarımı.
+  - RTL uyumlu **`OTHER CLIPS`** ve **`OTHER SCREENSHOTS`** alt şeritlerinde **fare tekerleği (`deltaY`/`deltaX`)** ve **tutup sürükleyerek kaydırma** desteği.
+- **İsteğe Bağlı `Clip-Only` D3D11 `Input Overlay`:** Hook'suz, salt-okunur klavye & fare katmanı (2× supersampled modern tasarım). Varsayılan **`Clip Only`** modunda kendi monitörünüzde gizlidir ve doğrudan D3D11 karesine işlendiği için Exclusive Fullscreen oyunlarda dahi yalnızca klipte görünür (isteğe bağlı `Screen & Clip` modu da vardır).
+- **Akıllı `Privacy Blacklist` (GPU Maske / `Pause Buffer`):** `.exe` dosya seçicisi veya çalışan uygulamalar listesinden uygulama ekleyin. Z-sıralı D3D11 **Pencere Maskeleme** (olay güdümlü `SetWinEventHook` + çoklu monitör haritası + PID önbelleğiyle kayıt durmadan maskeleme) veya **`Pause Buffer`** modunu seçin.
+- **Düzenli Kütüphane, Albümler ve Güvenli Silme:**
+  - Ayrı **`Clips | Recordings`** ve **`Screenshots | GIFs`** sekmeleri, Watch Mode video izleyici, arama, uygulama filtresi, favoriler, etiketler ve toplu işlemler.
+  - Klasörsüz **Albümler** (tekli/toplu ekleme ve çıkarma).
+  - Temiz ana klasör düzeni (`clips/`, `screenshots/`, `recordings/`, `exports/` ve gizli `.thumbs/`; eski kök dosyalarla uyumlu).
+  - Elle silinen medya dosyaları doğrudan **Windows Geri Dönüşüm Kutusu**'na (`SHFileOperationW`) taşınır.
+- **Aktif Monitörden Ekran Görüntüsü (`Ctrl+Shift+F11`):** Saf Win32 GDI `BitBlt` (`SRCCOPY`, `CAPTUREBLT` olmadan) video kayıt monitör ayarından bağımsız olarak her zaman bulunduğun monitörü (fare imleci veya shell/görev çubuğu hariç ön plan penceresi) kayıpsız PNG olarak kaydeder ve doğrudan panoya (`CF_DIB`) kopyalar.
+- **Düşük Yük, Köşe Bildirimi ve `Open Logs`:** Canlı kayıt `timeBeginPeriod(1)` hassasiyetinde ve EcoQoS dışı çalışır; çevrimdışı dışa aktarımlar `BELOW_NORMAL_PRIORITY_CLASS` önceliğindedir; gizliyken WebView2 `TrySuspend` + `EcoQoS` devreye girer. `WDA_EXCLUDEFROMCAPTURE` ile kayıtlara sızmayan Win32 köşe bildirimi, özel WAV onay sesi ve ses seviyesi, otomatik depolama sınırı (`10 / 25 / 50 GB`), `--minimized` otomatik başlatma ve **`Open Logs`** (`clipper.log`) kısayolu içerir.
+- **22 Yerleşik Dil (RTL ve Yerel Biçimlendirme):** Arayüz, sistem tepsisi ve Win32 köşe bildirimleri yeniden başlatma gerekmeden anında değişir:
   `English (US)`, `Español`, `Português (Brasil)`, `Deutsch`, `한국어`, `العربية` (RTL), `Français`, `Bahasa Indonesia`, `Polski`, `Tagalog`, `ไทย`, `Türkçe`, `简体中文`, `繁體中文`, `Italiano`, `Русский`, `日本語`, `Nederlands`, `Tiếng Việt`, `Română`, `Ελληνικά`, `Български`.
-- **Ayrı Ekran Görüntüleri Sekmesi & Otomatik Pano Kopyalama (`Ctrl+Shift+F11`):** Sol menüde kendi öğe rozetiyle ayrı **Ekran Görüntüleri** sekmesi yalnızca `.png` kayıtlarını, **Kliplerim** sekmesi yalnızca `.mp4` kliplerini listeler. Ekran görüntüsü video kayıt `monitorMode` ayarından bağımsız olarak her zaman bulunduğun monitörden (öncelik fare imleci `GetCursorPos`, ardından shell/görev çubuğu hariç ön plan penceresi, yedek birincil monitör `#0`) FFmpeg başlatmadan Win32 GDI `BitBlt` (`SRCCOPY`, `CAPTUREBLT` olmadan) ile alınır ve varsayılan açık olan `copyScreenshotToClipboard` ayarıyla `CF_DIB` olarak panoya kopyalanır (Discord vb. uygulamalarda doğrudan `Ctrl+V`).
-- **Tam Süreli Kayıt Garantisi ve Güvenlik Paylı Tampon:** FFmpeg segmentleri sabit 1.0 sn anahtar kare zorlamasıyla (`-force_key_frames "expr:gte(t,n_forced*1)"` + NVENC `-forced-idr 1`) kesilir ve tamponda `clipDurationSecs + 6` sn güvenlik payı tutulur. Klip alınırken bozuk/boş/videosuz segmentler elenir; sayısal `seg_XXXXXX.ts` indeksine göre en yeniden en eskiye süre toplanıp en yakın `clipDurationSecs` sınırından kronolojik (`t-30 sn → t`) sırayla doğrudan `-c copy -fflags +genpts -avoid_negative_ts make_zero -movflags +faststart` ile milisaniyeler içinde birleştirilir.
-- **Karışık Çözünürlük ve Ses Düzeni Koruması:** Snapshot içindeki tüm segmentler aynı çözünürlükteyse kayıpsız `-c copy` yolu korunur. Birden fazla çözünürlük tespit edilirse en yeni segmentin çözünürlüğü hedef alınıp aktif GPU kodlayıcısıyla (`scale`/`pad`/`setsar=1`) ve varsayılan `-c:a copy` (gerektiğinde `aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo` + `anullsrc` yedeği) ile sorunsuz birleştirilir.
-- **Anında Galeri Güncellemesi (`isProcessing`) & Asenkron Küçük Resimler:** Snapshot alındığı milisaniyede `clip-saved` olayıyla `isProcessing: true` kartı klasör taranmadan galerinin en üstüne eklenir; birleştirme bitince aynı ID `clip-ready` ile güncellenir, küçük resim (`.thumbs/*.jpg`, `-ss 0.2 -frames:v 1 -q:v 4`) hazır olunca `clip-thumbnail-ready` ile yalnızca o kart yenilenir. Tepsiden WebView2 `Resume` ile uyanıldığında da galeri otomatik senkronize edilir.
-- **Çoklu Monitör (`ddagrab` DXGI) ve Kesintisiz `auto_focus`:** Bağlı tüm monitörleri DXGI `output_idx` sırasıyla (ad, çözünürlük, Hz, birincil ekran) listeler. Fare tıklamasıyla **200 ms** / Alt+Tab ile **350 ms** içinde (**600 ms** soğuma süreli) ön plandaki pencereyi takip eder; geçişlerde `temp_buffer` korunur (`-segment_start_number`).
-- **Zero-Copy Donanım Hızlandırma, Kalite Profilleri ve Otomatik Bitrate Ölçekleme:** `ddagrab` + `h264_nvenc` zero-copy hattında **Dengeli (`CQ 24`), Yüksek (`CQ 20`, varsayılan) ve Ultra (`CQ 17`)** profilleri; `2560×1440` referans bitrate değerleri `[0.45, 2.25]` aralığında yazılım `scale` eklemeden otomatik ölçeklenir.
-- **Yüksek Kaliteli WASAPI Ses ve Ayrı Kazanç Kontrolü:** Sanal sürücü gerekmeden **48 kHz stereo AAC 192 kbps** (Ultra profilde **256 kbps**), kanal başına **%0–%200** kazanç (varsayılan `%100`'de ekstra FFmpeg filtresi yok).
-- **Oyun / Uygulama Adına Göre Dosya Adlandırma & Depolama Sınırı:** Ön plan uygulama adı dosya adına eklenir; **Kapalı / 10 GB / 25 GB / 50 GB** otomatik depolama sınırı vardır.
-- **Saf Win32 Köşe Bildirimi (`WDA_EXCLUDEFROMCAPTURE`) & Ultra Düşük Yük:** FFmpeg `BELOW_NORMAL_PRIORITY_CLASS` önceliğinde çalışır; gizliyken WebView2 `TrySuspend` + Windows `EcoQoS` devreye girer. Köşe bildirimi oyun odağını çalmaz ve kayıtlara sızmaz.
-- **Kayıpsız Kırpma ve Otomatik Başlatma:** `-c copy` kırpma ekranı ve `--minimized` ile Windows başlangıcında tepside sessiz çalışma.
 
 ---
 
@@ -35,19 +40,24 @@
 | --- | --- |
 | **Klip Alma Kısayolu** | `Ctrl+Shift+F10` *(Ayarlar ekranından özelleştirilebilir)* |
 | **Ekran Görüntüsü Kısayolu** | `Ctrl+Shift+F11` *(Ayarlar ekranından özelleştirilebilir)* |
+| **Manuel Kayıt / Yer İmi Kısayolları** | *İsteğe bağlı (Ayarlar ekranından atanabilir)* |
 | **Varsayılan Dil** | `en` (`English (US)`) *(22 dil desteklenir)* |
-| **Kalite Profili** | `Yüksek` (`CQ 20`, `192 kbps` AAC) |
-| **Klip Klasörü** | `%USERPROFILE%\Videos\Clipper` *(değiştirilebilir)* |
-| **Küçük Resimler** | `<Klip Klasörü>\.thumbs\` *(Windows'ta gizli)* |
+| **Kayıt Motoru** | `Native WGC` (`D3D11` + HW H.264 MFT, `ddagrab` / `gdigrab` yedeği) |
+| **Kare Hızı / Tampon** | `30 / 60 / 90 / 120 FPS` · `10–120 sn` *(varsayılan `30 FPS`, `30 sn`)* |
+| **Kalite Profili** | `Yüksek` (`CQ 20`, `192 kbps` AAC; Ultra'da `256 kbps`) |
+| **Ses Modu** | `3-İzli MP4` (`Mix`, `System`, `Microphone`) *(varsayılan açık)* |
+| **Depolama Ana Klasörü** | `%USERPROFILE%\Videos\Clipper` *(`clips/`, `screenshots/`, `recordings/`, `exports/`)* |
+| **Küçük Resimler & Önbellekler** | `<Ana Klasör>\.thumbs\` *(Windows'ta gizli)* |
 | **Kalıcı Ayarlar** | `%APPDATA%\com.clipper.desktop\settings.json` |
-| **Ring Buffer** | `%LOCALAPPDATA%\com.clipper.desktop\temp_buffer\` *(çıkışta silinir)* |
+| **Günlükler & Ring Buffer** | `%LOCALAPPDATA%\com.clipper.desktop\logs\clipper.log` · `temp_buffer\` *(çıkışta silinir)* |
 
 ---
 
-## Kurulum ve Dağıtım (v0.2.7)
+## Kurulum ve Dağıtım (v0.3.0)
 
-1. **Kurulum paketi:** `Clipper_0.2.7_x64-setup.exe` (NSIS, dil seçicisiz doğrudan İngilizce kurulum sihirbazı, `currentUser`, masaüstü ve Başlat Menüsü kısayolu, gömülü `ffmpeg.exe`, kurulum öncesi otomatik `clipper.exe` / `ffmpeg.exe` kapatma; uygulama içi 22 dil desteği aynen korunur).
-2. **Taşınabilir paket:** `Clipper_0.2.7_x64-portable.zip` (kurulumsuz `clipper.exe` + `ffmpeg.exe` aynı klasörde).
+1. **Kurulum paketi:** `Clipper_0.3.0_x64-setup.exe` (NSIS, doğrudan İngilizce kurulum sihirbazı, `currentUser`, masaüstü ve Başlat Menüsü kısayolu, gömülü `ffmpeg.exe`, kurulum öncesi otomatik `clipper.exe` / `ffmpeg.exe` kapatma; uygulama içi 22 dil desteği aynen korunur).
+2. **Taşınabilir paket:** `Clipper_0.3.0_x64-portable.zip` (kurulumsuz `clipper.exe` + `ffmpeg.exe` aynı klasörde).
+3. **Doğrulama özetleri:** Release ekindeki `SHA256SUMS.txt` dosyası ile dosya bütünlüğünü doğrulayabilirsiniz.
 
 ---
 

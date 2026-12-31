@@ -8,12 +8,16 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 pub enum HotkeyAction {
     CaptureClip,
     CaptureScreenshot,
+    ToggleManualRecord,
+    AddBookmark,
 }
 
 #[derive(Default)]
 struct HotkeyState {
     clip_shortcut: Option<String>,
     screenshot_shortcut: Option<String>,
+    manual_record_shortcut: Option<String>,
+    bookmark_shortcut: Option<String>,
 }
 
 pub struct HotkeyManager {
@@ -40,16 +44,16 @@ pub fn parse_hotkey(spec: &str) -> Result<Shortcut, String> {
 fn replace_shortcut(
     app: &AppHandle,
     slot: &mut Option<String>,
-    other_slot: &Option<String>,
+    other_slots: &[Option<String>],
     new_hotkey: &str,
 ) -> Result<String, String> {
     let new_shortcut = parse_hotkey(new_hotkey)?;
 
-    if let Some(other) = other_slot.as_deref() {
+    for other in other_slots.iter().filter_map(|s| s.as_deref()) {
         if let Ok(other_sc) = parse_hotkey(other) {
             if other_sc == new_shortcut {
                 return Err(format!(
-                    "'{new_hotkey}' is already used by the other action."
+                    "'{new_hotkey}' is already used by another action."
                 ));
             }
         }
@@ -85,6 +89,25 @@ fn replace_shortcut(
     }
 }
 
+fn apply_optional_shortcut(
+    app: &AppHandle,
+    slot: &mut Option<String>,
+    other_slots: &[Option<String>],
+    new_hotkey: &str,
+) -> Result<bool, String> {
+    let trimmed = new_hotkey.trim();
+    if trimmed.is_empty() {
+        if let Some(prev_str) = slot.take() {
+            if let Ok(prev_sc) = parse_hotkey(&prev_str) {
+                let _ = app.global_shortcut().unregister(prev_sc);
+            }
+        }
+        return Ok(false);
+    }
+    replace_shortcut(app, slot, other_slots, trimmed)?;
+    Ok(true)
+}
+
 /// Registers the clip capture shortcut and cleanly replaces the previous one.
 pub fn apply_hotkey(app: &AppHandle, new_hotkey: &str) -> Result<String, String> {
     let manager = app.state::<HotkeyManager>();
@@ -92,8 +115,12 @@ pub fn apply_hotkey(app: &AppHandle, new_hotkey: &str) -> Result<String, String>
         .inner
         .lock()
         .map_err(|_| "Failed to lock hotkey state.".to_string())?;
-    let other = guard.screenshot_shortcut.clone();
-    replace_shortcut(app, &mut guard.clip_shortcut, &other, new_hotkey)
+    let others = [
+        guard.screenshot_shortcut.clone(),
+        guard.manual_record_shortcut.clone(),
+        guard.bookmark_shortcut.clone(),
+    ];
+    replace_shortcut(app, &mut guard.clip_shortcut, &others, new_hotkey)
 }
 
 /// Registers the screenshot shortcut and cleanly replaces the previous one.
@@ -103,25 +130,65 @@ pub fn apply_screenshot_hotkey(app: &AppHandle, new_hotkey: &str) -> Result<Stri
         .inner
         .lock()
         .map_err(|_| "Failed to lock hotkey state.".to_string())?;
-    let other = guard.clip_shortcut.clone();
-    replace_shortcut(app, &mut guard.screenshot_shortcut, &other, new_hotkey)
+    let others = [
+        guard.clip_shortcut.clone(),
+        guard.manual_record_shortcut.clone(),
+        guard.bookmark_shortcut.clone(),
+    ];
+    replace_shortcut(app, &mut guard.screenshot_shortcut, &others, new_hotkey)
 }
 
-/// Matches a pressed global shortcut against the registered clip/screenshot actions.
+/// Registers or clears the optional manual recording toggle shortcut.
+pub fn apply_manual_record_hotkey(app: &AppHandle, new_hotkey: &str) -> Result<bool, String> {
+    let manager = app.state::<HotkeyManager>();
+    let mut guard = manager
+        .inner
+        .lock()
+        .map_err(|_| "Failed to lock hotkey state.".to_string())?;
+    let others = [
+        guard.clip_shortcut.clone(),
+        guard.screenshot_shortcut.clone(),
+        guard.bookmark_shortcut.clone(),
+    ];
+    apply_optional_shortcut(app, &mut guard.manual_record_shortcut, &others, new_hotkey)
+}
+
+/// Registers or clears the optional bookmark marker shortcut.
+pub fn apply_bookmark_hotkey(app: &AppHandle, new_hotkey: &str) -> Result<bool, String> {
+    let manager = app.state::<HotkeyManager>();
+    let mut guard = manager
+        .inner
+        .lock()
+        .map_err(|_| "Failed to lock hotkey state.".to_string())?;
+    let others = [
+        guard.clip_shortcut.clone(),
+        guard.screenshot_shortcut.clone(),
+        guard.manual_record_shortcut.clone(),
+    ];
+    apply_optional_shortcut(app, &mut guard.bookmark_shortcut, &others, new_hotkey)
+}
+
+/// Matches a pressed global shortcut against all registered actions.
 pub fn resolve_action(app: &AppHandle, pressed: &Shortcut) -> Option<HotkeyAction> {
     let manager = app.try_state::<HotkeyManager>()?;
     let guard = manager.inner.lock().ok()?;
-    if let Some(clip) = guard.clip_shortcut.as_deref() {
-        if let Ok(sc) = parse_hotkey(clip) {
-            if &sc == pressed {
-                return Some(HotkeyAction::CaptureClip);
-            }
-        }
-    }
-    if let Some(shot) = guard.screenshot_shortcut.as_deref() {
-        if let Ok(sc) = parse_hotkey(shot) {
-            if &sc == pressed {
-                return Some(HotkeyAction::CaptureScreenshot);
+    for (slot, action) in [
+        (guard.clip_shortcut.as_deref(), HotkeyAction::CaptureClip),
+        (
+            guard.screenshot_shortcut.as_deref(),
+            HotkeyAction::CaptureScreenshot,
+        ),
+        (
+            guard.manual_record_shortcut.as_deref(),
+            HotkeyAction::ToggleManualRecord,
+        ),
+        (guard.bookmark_shortcut.as_deref(), HotkeyAction::AddBookmark),
+    ] {
+        if let Some(spec) = slot {
+            if let Ok(sc) = parse_hotkey(spec) {
+                if &sc == pressed {
+                    return Some(action);
+                }
             }
         }
     }
@@ -137,6 +204,8 @@ pub fn suspend_hotkey(app: &AppHandle) {
         for spec in [
             guard.clip_shortcut.as_deref(),
             guard.screenshot_shortcut.as_deref(),
+            guard.manual_record_shortcut.as_deref(),
+            guard.bookmark_shortcut.as_deref(),
         ]
         .into_iter()
         .flatten()
@@ -153,15 +222,20 @@ pub fn resume_hotkey(app: &AppHandle) -> Result<(), String> {
     let Some(manager) = app.try_state::<HotkeyManager>() else {
         return Ok(());
     };
-    let (clip, shot) = {
+    let specs = {
         let guard = manager
             .inner
             .lock()
             .map_err(|_| "Failed to lock hotkey state.".to_string())?;
-        (guard.clip_shortcut.clone(), guard.screenshot_shortcut.clone())
+        [
+            guard.clip_shortcut.clone(),
+            guard.screenshot_shortcut.clone(),
+            guard.manual_record_shortcut.clone(),
+            guard.bookmark_shortcut.clone(),
+        ]
     };
     let mut first_err: Option<String> = None;
-    for spec in [clip, shot].into_iter().flatten() {
+    for spec in specs.into_iter().flatten() {
         let shortcut = parse_hotkey(&spec)?;
         if !app.global_shortcut().is_registered(shortcut) {
             if let Err(err) = app.global_shortcut().register(shortcut) {
@@ -183,6 +257,8 @@ pub fn unregister_all(app: &AppHandle) {
         if let Ok(mut guard) = manager.inner.lock() {
             guard.clip_shortcut = None;
             guard.screenshot_shortcut = None;
+            guard.manual_record_shortcut = None;
+            guard.bookmark_shortcut = None;
         }
     }
 }

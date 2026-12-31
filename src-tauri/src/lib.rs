@@ -6,10 +6,15 @@ mod error;
 mod ffmpeg;
 mod hotkey;
 mod i18n;
+mod input_overlay;
 mod library;
+mod library_meta;
+mod logger;
 mod monitor;
+mod native_capture;
 mod overlay;
 mod power;
+mod privacy_mask;
 mod recorder;
 mod screenshot;
 mod settings;
@@ -47,6 +52,14 @@ fn bootstrap_capture_engine(app: tauri::AppHandle) {
         };
 
         let can_record = report.active.is_some();
+        if let Some(ref enc) = report.active {
+            logger::info(&format!(
+                "Encoder detected: {} ({}, hw={})",
+                enc.display_name, enc.ffmpeg_name, enc.is_hardware
+            ));
+        } else {
+            logger::error("No usable H.264 encoder detected during bootstrap.");
+        }
         state.set_encoder_report(report);
 
         if let Ok(snapshot) = state.snapshot(&app) {
@@ -88,6 +101,20 @@ pub fn run() {
                                     let _ = screenshot::capture_screenshot(&handle).await;
                                 });
                             }
+                            Some(hotkey::HotkeyAction::ToggleManualRecord) => {
+                                tauri::async_runtime::spawn(async move {
+                                    let is_manual =
+                                        handle.state::<RecorderManager>().is_manual_recording();
+                                    if is_manual {
+                                        let _ = recorder::stop_manual_recording(&handle).await;
+                                    } else {
+                                        let _ = recorder::start_manual_recording(&handle).await;
+                                    }
+                                });
+                            }
+                            Some(hotkey::HotkeyAction::AddBookmark) => {
+                                let _ = recorder::add_manual_bookmark(&handle);
+                            }
                             None => {}
                         }
                     }
@@ -96,6 +123,7 @@ pub fn run() {
         )
         .manage(HotkeyManager::default())
         .setup(|app| {
+            logger::init(app.handle());
             let settings_file = settings::settings_file_path(app.handle());
             let fallback_clips = settings::default_clips_dir(app.handle());
             let initial_settings = settings::load_settings(&settings_file, &fallback_clips);
@@ -121,11 +149,18 @@ pub fn run() {
 
             let initial_hotkey = initial_settings.hotkey.clone();
             let initial_screenshot_hotkey = initial_settings.screenshot_hotkey.clone();
+            let initial_manual_hotkey = initial_settings.manual_record_hotkey.clone();
+            let initial_bookmark_hotkey = initial_settings.bookmark_hotkey.clone();
             let app_state = AppState::initialize(settings_file, initial_settings);
             app.manage(app_state);
 
+            let meta_file = library_meta::library_meta_file_path(app.handle());
+            app.manage(library_meta::LibraryMetaManager::load(meta_file));
+
             let buffer_dir = recorder::resolve_temp_buffer_dir(app.handle());
             app.manage(RecorderManager::new(buffer_dir));
+            app.manage(audio::MicLevelMonitor::new());
+            app.manage(input_overlay::InputOverlayManager::default());
 
             tray::setup_tray(app.handle())?;
 
@@ -134,6 +169,14 @@ pub fn run() {
             let shot_registered =
                 hotkey::apply_screenshot_hotkey(app.handle(), &initial_screenshot_hotkey).is_ok();
             app.state::<AppState>().set_screenshot_hotkey_registered(shot_registered);
+            let manual_registered =
+                hotkey::apply_manual_record_hotkey(app.handle(), &initial_manual_hotkey)
+                    .unwrap_or(false);
+            app.state::<AppState>().set_manual_record_hotkey_registered(manual_registered);
+            let bm_registered =
+                hotkey::apply_bookmark_hotkey(app.handle(), &initial_bookmark_hotkey)
+                    .unwrap_or(false);
+            app.state::<AppState>().set_bookmark_hotkey_registered(bm_registered);
 
             // Start silently in the system tray (WebView2 suspended + Efficiency Mode) when launched via autostart.
             let launched_minimized = std::env::args().any(|arg| arg == "--minimized");
@@ -144,6 +187,8 @@ pub fn run() {
             }
 
             monitor::spawn_monitor_watcher(app.handle().clone());
+            recorder::spawn_privacy_watcher(app.handle().clone());
+            input_overlay::sync_from_settings(app.handle());
             bootstrap_capture_engine(app.handle().clone());
             Ok(())
         })
@@ -152,6 +197,9 @@ pub fn run() {
                 let state = window.state::<AppState>();
                 if !state.is_quitting() && state.should_minimize_to_tray() {
                     api.prevent_close();
+                    if let Some(monitor) = window.app_handle().try_state::<audio::MicLevelMonitor>() {
+                        monitor.stop();
+                    }
                     let _ = window.hide();
                     power::enter_tray_efficiency_mode(window.app_handle());
                     let _ = window.emit(WINDOW_HIDDEN_TO_TRAY_EVENT, ());
@@ -164,26 +212,48 @@ pub fn run() {
             commands::get_app_snapshot,
             commands::set_recording_status,
             commands::toggle_recording_status,
+            commands::toggle_manual_recording,
+            commands::add_manual_bookmark,
             commands::update_settings,
             commands::list_monitors,
+            commands::list_mic_devices,
+            commands::start_mic_level_monitor,
+            commands::stop_mic_level_monitor,
             commands::reprobe_encoders,
             commands::save_clip_now,
             commands::take_screenshot_now,
             commands::list_clips,
             commands::delete_clip,
+            commands::get_library_meta,
+            commands::list_albums,
+            commands::create_album,
+            commands::rename_album,
+            commands::delete_album,
+            commands::set_media_albums,
+            commands::bulk_add_to_album,
+            commands::bulk_remove_from_album,
+            commands::set_media_favorite,
+            commands::set_media_tags,
+            commands::bulk_update_library_meta,
+            commands::bulk_delete_clips,
             commands::reveal_clip_in_folder,
             commands::copy_image_to_clipboard,
             commands::crop_screenshot,
             commands::copy_cropped_screenshot_to_clipboard,
             commands::open_clips_folder,
+            commands::open_logs_folder,
             commands::pick_clips_directory,
             commands::pick_sound_file,
             commands::pick_overlay_image,
+            commands::pick_blacklist_exe,
+            commands::list_running_apps,
             commands::preview_sound,
             commands::preview_overlay,
             commands::get_editor_timeline_assets,
+            commands::prepare_mic_effect_preview,
             commands::save_video_frame_png,
             commands::trim_clip,
+            commands::export_gif,
             commands::suspend_hotkey,
             commands::resume_hotkey,
             commands::hide_to_tray,
@@ -194,6 +264,12 @@ pub fn run() {
 
     app.run(|app_handle, event| {
         if let RunEvent::Exit = event {
+            if let Some(input_ov) = app_handle.try_state::<input_overlay::InputOverlayManager>() {
+                input_ov.shutdown();
+            }
+            if let Some(monitor) = app_handle.try_state::<audio::MicLevelMonitor>() {
+                monitor.stop();
+            }
             hotkey::unregister_all(app_handle);
             if let Some(recorder) = app_handle.try_state::<RecorderManager>() {
                 recorder.shutdown_blocking(true);

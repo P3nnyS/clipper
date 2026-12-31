@@ -1,22 +1,30 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Check,
+  CheckSquare,
+  CircleDot,
   Clapperboard,
   Film,
+  FolderHeart,
   FolderOpen,
   Loader2,
   Play,
   RefreshCw,
   Scissors,
   Search,
+  Square,
+  Star,
+  Tag,
   Trash2,
   X,
 } from "lucide-react";
 import { useI18n } from "../i18n";
 import { deleteClip, openClipsFolder, revealClipInFolder, toAssetUrl } from "../lib/ipc";
 import { cn, formatBytes, formatClipDate, formatDuration } from "../lib/utils";
-import type { AppSnapshot, ClipItem, NavPage } from "../types/app";
+import type { Album, AppSnapshot, ClipItem, LibraryMetaMap, NavPage } from "../types/app";
+import { AlbumFilterBar, AlbumMenuButton, AlbumPills } from "../components/ui/AlbumControls";
 import { StatusBadge } from "../components/ui/StatusBadge";
+import { extractAppPrefix } from "../components/ui/TagPillsEditor";
 import { ClipViewerModal } from "../components/viewer/ClipViewerModal";
 
 type SortMode = "newest" | "longest" | "largest";
@@ -24,11 +32,26 @@ type SortMode = "newest" | "longest" | "largest";
 interface ClipsPageProps {
   snapshot: AppSnapshot | null;
   clips: ClipItem[];
+  libraryMeta: LibraryMetaMap;
+  albums: Album[];
+  mediaVersions?: Record<string, number>;
   clipsLoading: boolean;
   isSavingClip: boolean;
+  isBusy?: boolean;
   onCaptureClipNow: () => void;
+  onToggleManualRecord?: () => void;
   onRefreshClips: () => void;
   onClipDeleted: (id: string) => void;
+  onToggleFavorite: (id: string) => void;
+  onUpdateTags: (id: string, tags: string[]) => void;
+  onUpdateAlbums: (id: string, albumIds: string[]) => void;
+  onCreateAlbum: (name: string, color?: string) => Promise<void> | void;
+  onRenameAlbum: (id: string, name: string) => Promise<void> | void;
+  onDeleteAlbum: (id: string) => Promise<void> | void;
+  onBulkAddToAlbum: (ids: string[], albumId: string) => void;
+  onBulkRemoveFromAlbum: (ids: string[], albumId: string) => void;
+  onBulkUpdateMeta: (params: { ids: string[]; favorite?: boolean; addTag?: string }) => void;
+  onBulkDelete: (items: ClipItem[]) => void;
   onOpenInEditor: (clip: ClipItem) => void;
   onNavigate: (page: NavPage) => void;
 }
@@ -36,32 +59,123 @@ interface ClipsPageProps {
 export function ClipsPage({
   snapshot,
   clips,
+  libraryMeta,
+  albums,
+  mediaVersions,
   clipsLoading,
   isSavingClip,
+  isBusy = false,
   onCaptureClipNow,
+  onToggleManualRecord,
   onRefreshClips,
   onClipDeleted,
+  onToggleFavorite,
+  onUpdateTags,
+  onUpdateAlbums,
+  onCreateAlbum,
+  onRenameAlbum,
+  onDeleteAlbum,
+  onBulkAddToAlbum,
+  onBulkRemoveFromAlbum,
+  onBulkUpdateMeta,
+  onBulkDelete,
   onOpenInEditor,
   onNavigate,
 }: ClipsPageProps) {
   const { t, lang } = useI18n();
+  const [activeTab, setActiveTab] = useState<"clips" | "recordings">("clips");
   const [query, setQuery] = useState("");
   const [sortMode, setSortMode] = useState<SortMode>("newest");
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const [appFilter, setAppFilter] = useState<string | null>(null);
+  const [tagFilter, setTagFilter] = useState<string | null>(null);
+  const [albumFilter, setAlbumFilter] = useState<string | null>(null);
+  const [showBulkAlbum, setShowBulkAlbum] = useState(false);
+  const [showBulkRemoveAlbum, setShowBulkRemoveAlbum] = useState(false);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [bulkTagInput, setBulkTagInput] = useState("");
+  const [showBulkTag, setShowBulkTag] = useState(false);
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [viewingClip, setViewingClip] = useState<ClipItem | null>(null);
+  const [brokenThumbs, setBrokenThumbs] = useState<Set<string>>(() => new Set());
+
+  // Auto-close Watch Mode modal if the clip is deleted externally (e.g. storage cap / refresh).
+  useEffect(() => {
+    if (viewingClip && !clips.some((c) => c.id === viewingClip.id)) {
+      setViewingClip(null);
+    }
+  }, [clips, viewingClip]);
 
   const status = snapshot?.recordingStatus ?? "paused";
   const isActive = status === "active";
+  const isStarting = status === "starting";
+  const isManual = Boolean(snapshot?.manualRecording);
+  const hasEncoder = Boolean(snapshot?.encoderReport.active);
+  const manualHotkey = snapshot?.settings.manualRecordHotkey ?? "";
+  const manualStartedAtSecs = snapshot?.manualRecordingStartedAtSecs ?? null;
   const completedCount = snapshot?.recorder.completedSegmentCount ?? 0;
   const hotkey = snapshot?.settings.hotkey ?? "Ctrl+Shift+F10";
+  const [manualElapsedSecs, setManualElapsedSecs] = useState(0);
+
+  useEffect(() => {
+    if (!isManual || manualStartedAtSecs === null) {
+      setManualElapsedSecs(0);
+      return;
+    }
+    const update = () => {
+      setManualElapsedSecs(Math.max(0, Math.floor(Date.now() / 1000 - manualStartedAtSecs)));
+    };
+    update();
+    const timer = window.setInterval(update, 1000);
+    return () => window.clearInterval(timer);
+  }, [isManual, manualStartedAtSecs]);
+
+  const clipItems = useMemo(
+    () => clips.filter((c) => c.mediaKind !== "recording"),
+    [clips],
+  );
+  const recordingItems = useMemo(
+    () => clips.filter((c) => c.mediaKind === "recording"),
+    [clips],
+  );
+  const activeItems = activeTab === "recordings" ? recordingItems : clipItems;
+
+  const appChips = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const c of activeItems) {
+      const prefix = extractAppPrefix(c.fileName);
+      counts.set(prefix, (counts.get(prefix) ?? 0) + 1);
+    }
+    return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 10);
+  }, [activeItems]);
+
+  const allTags = useMemo(() => {
+    const set = new Map<string, number>();
+    for (const c of activeItems) {
+      for (const tg of libraryMeta[c.id]?.tags ?? []) {
+        set.set(tg, (set.get(tg) ?? 0) + 1);
+      }
+    }
+    return [...set.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 12);
+  }, [activeItems, libraryMeta]);
 
   const filteredClips = useMemo(() => {
     const q = query.trim().toLocaleLowerCase(lang);
-    const list = q
-      ? clips.filter((clip) => clip.fileName.toLocaleLowerCase(lang).includes(q))
-      : [...clips];
+    const list = activeItems.filter((clip) => {
+      const meta = libraryMeta[clip.id];
+      if (favoritesOnly && !meta?.favorite) return false;
+      if (albumFilter && !(meta?.albumIds ?? []).includes(albumFilter)) return false;
+      if (appFilter && extractAppPrefix(clip.fileName) !== appFilter) return false;
+      if (tagFilter && !(meta?.tags ?? []).some((tg) => tg === tagFilter)) return false;
+      if (!q) return true;
+      const inName = clip.fileName.toLocaleLowerCase(lang).includes(q);
+      const inTags = (meta?.tags ?? []).some((tg) => tg.toLocaleLowerCase(lang).includes(q));
+      return inName || inTags;
+    });
 
     if (sortMode === "longest") {
       list.sort((a, b) => b.durationSecs - a.durationSecs);
@@ -74,11 +188,27 @@ export function ClipsPage({
       );
     }
     return list;
-  }, [clips, query, sortMode, lang]);
+  }, [activeItems, libraryMeta, favoritesOnly, albumFilter, appFilter, tagFilter, query, sortMode, lang]);
+
+  const toggleSelected = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const selectedItems = useMemo(
+    () => filteredClips.filter((c) => selectedIds.has(c.id)),
+    [filteredClips, selectedIds],
+  );
+  const allFilteredSelected =
+    filteredClips.length > 0 && filteredClips.every((c) => selectedIds.has(c.id));
 
   const totalSizeBytes = useMemo(
-    () => clips.reduce((sum, clip) => sum + clip.sizeBytes, 0),
-    [clips],
+    () => activeItems.reduce((sum, clip) => sum + clip.sizeBytes, 0),
+    [activeItems],
   );
 
   const handleDelete = async (clip: ClipItem) => {
@@ -123,23 +253,32 @@ export function ClipsPage({
             />
           </div>
           <p className="mt-1 text-xs text-ink-muted">
-            {clips.length > 0
-              ? t("clips.summary", {
-                  count: clips.length,
-                  bytes: formatBytes(totalSizeBytes),
-                  hotkey,
-                })
-              : t("clips.emptyHint", {
-                  hotkey,
-                  secs: snapshot?.settings.clipDurationSecs ?? 30,
-                })}
+            {activeTab === "recordings"
+              ? activeItems.length > 0
+                ? t("recordings.summary", {
+                    count: activeItems.length,
+                    bytes: formatBytes(totalSizeBytes),
+                  })
+                : t("recordings.emptyHint")
+              : activeItems.length > 0
+                ? t("clips.summary", {
+                    count: activeItems.length,
+                    bytes: formatBytes(totalSizeBytes),
+                    hotkey,
+                  })
+                : t("clips.emptyHint", {
+                    hotkey,
+                    secs: snapshot?.settings.clipDurationSecs ?? 30,
+                  })}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => void openClipsFolder("clips")}
+            onClick={() =>
+              void openClipsFolder(activeTab === "recordings" ? "recordings" : "clips")
+            }
             title={t("common.revealInFolder")}
             className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line-strong bg-elevated px-3 text-xs font-medium text-ink transition-colors hover:bg-interactive"
           >
@@ -157,58 +296,278 @@ export function ClipsPage({
             <RefreshCw className={cn("h-3.5 w-3.5", clipsLoading && "animate-spin")} />
           </button>
 
-          <button
-            type="button"
-            disabled={isSavingClip || completedCount === 0}
-            onClick={onCaptureClipNow}
-            className="inline-flex h-9 items-center gap-2 rounded-lg bg-accent px-4 text-xs font-semibold text-[#141008] transition-colors hover:bg-accent-bright disabled:cursor-not-allowed disabled:opacity-45"
-          >
-            {isSavingClip ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Clapperboard className="h-3.5 w-3.5" />
-            )}
-            <span>{isSavingClip ? t("sidebar.saving") : t("sidebar.clipNow")}</span>
-            <span className="rounded bg-[#141008]/15 px-1.5 py-0.5 font-mono text-[10px]">
-              {hotkey}
-            </span>
-          </button>
+          {activeTab === "recordings" ? (
+            <button
+              type="button"
+              disabled={isBusy || isStarting || !hasEncoder || !onToggleManualRecord}
+              onClick={onToggleManualRecord}
+              className={cn(
+                "inline-flex h-9 items-center gap-2 rounded-lg px-4 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-45",
+                isManual
+                  ? "bg-rec text-white hover:bg-[#ff5e6e]"
+                  : "bg-accent text-[#141008] hover:bg-accent-bright",
+              )}
+            >
+              {isManual ? (
+                <Square className="h-3.5 w-3.5 fill-current" />
+              ) : (
+                <CircleDot className="h-3.5 w-3.5" />
+              )}
+              <span>
+                {isManual ? t("capture.stopManualRec") : t("capture.startManualRec")}
+              </span>
+              {isManual && (
+                <span className="font-mono text-[11px] tabular-nums opacity-90">
+                  {formatDuration(manualElapsedSecs)}
+                </span>
+              )}
+              {manualHotkey && (
+                <span
+                  className={cn(
+                    "rounded px-1.5 py-0.5 font-mono text-[10px]",
+                    isManual ? "bg-black/25 text-white" : "bg-[#141008]/15",
+                  )}
+                >
+                  {manualHotkey}
+                </span>
+              )}
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={isSavingClip || !isActive || completedCount === 0}
+              title={!isActive ? t("clips.pausedResumeTooltip") : undefined}
+              onClick={onCaptureClipNow}
+              className="inline-flex h-9 items-center gap-2 rounded-lg bg-accent px-4 text-xs font-semibold text-[#141008] transition-colors hover:bg-accent-bright disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              {isSavingClip ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Clapperboard className="h-3.5 w-3.5" />
+              )}
+              <span>{isSavingClip ? t("sidebar.saving") : t("sidebar.clipNow")}</span>
+              <span className="rounded bg-[#141008]/15 px-1.5 py-0.5 font-mono text-[10px]">
+                {hotkey}
+              </span>
+            </button>
+          )}
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="relative min-w-[200px] max-w-sm flex-1">
-          <Search className="pointer-events-none absolute start-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-subtle" />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={t("clips.searchPlaceholder")}
-            className="h-9 w-full rounded-lg border border-line bg-surface ps-9 pe-3 text-xs text-ink placeholder:text-ink-subtle/75 focus:border-accent/60 focus:outline-none"
-          />
-        </div>
-
-        <div className="flex items-center gap-1 rounded-lg border border-line bg-surface p-1">
-          {(
-            [
-              { id: "newest", label: t("common.sortNewest") },
-              { id: "longest", label: t("common.sortLongest") },
-              { id: "largest", label: t("common.sortLargest") },
-            ] as const
-          ).map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              onClick={() => setSortMode(opt.id)}
+      <div className="space-y-2.5">
+        <div className="flex items-center gap-1 self-start rounded-xl border border-line bg-surface p-1 w-fit">
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab("clips");
+              setAppFilter(null);
+              setTagFilter(null);
+              setSelectedIds(new Set());
+              setConfirmBulkDelete(false);
+            }}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors",
+              activeTab === "clips"
+                ? "bg-accent text-[#141008]"
+                : "text-ink-muted hover:bg-elevated hover:text-ink",
+            )}
+          >
+            <span>{t("clips.tabClips")}</span>
+            <span
               className={cn(
-                "rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors",
-                sortMode === opt.id ? "bg-interactive text-ink" : "text-ink-muted hover:text-ink",
+                "rounded px-1.5 py-0.5 font-mono text-[10px]",
+                activeTab === "clips" ? "bg-[#141008]/15" : "bg-canvas text-ink-subtle",
               )}
             >
-              {opt.label}
-            </button>
-          ))}
+              {clipItems.length}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab("recordings");
+              setAppFilter(null);
+              setTagFilter(null);
+              setSelectedIds(new Set());
+              setConfirmBulkDelete(false);
+            }}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors",
+              activeTab === "recordings"
+                ? "bg-accent text-[#141008]"
+                : "text-ink-muted hover:bg-elevated hover:text-ink",
+            )}
+          >
+            <span>{t("clips.tabRecordings")}</span>
+            <span
+              className={cn(
+                "rounded px-1.5 py-0.5 font-mono text-[10px]",
+                activeTab === "recordings" ? "bg-[#141008]/15" : "bg-canvas text-ink-subtle",
+              )}
+            >
+              {recordingItems.length}
+            </span>
+          </button>
         </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="relative min-w-[200px] max-w-sm flex-1">
+            <Search className="pointer-events-none absolute start-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-subtle" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={
+                activeTab === "recordings"
+                  ? t("recordings.searchPlaceholder")
+                  : t("clips.searchPlaceholder")
+              }
+              className="h-9 w-full rounded-lg border border-line bg-surface ps-9 pe-8 text-xs text-ink placeholder:text-ink-subtle/75 focus:border-accent/60 focus:outline-none"
+            />
+            {query && (
+              <button
+                type="button"
+                aria-label={t("common.close")}
+                onClick={() => setQuery("")}
+                className="absolute end-2.5 top-1/2 -translate-y-1/2 text-ink-subtle hover:text-ink"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1 rounded-lg border border-line bg-surface p-1">
+              <button
+                type="button"
+                onClick={() => setFavoritesOnly(false)}
+                className={cn(
+                  "rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors",
+                  !favoritesOnly ? "bg-interactive text-ink" : "text-ink-muted hover:text-ink",
+                )}
+              >
+                {t("library.filterAll")}
+              </button>
+              <button
+                type="button"
+                onClick={() => setFavoritesOnly(true)}
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors",
+                  favoritesOnly
+                    ? "bg-accent-soft text-accent-bright"
+                    : "text-ink-muted hover:text-ink",
+                )}
+              >
+                <Star className={cn("h-3 w-3", favoritesOnly && "fill-current")} />
+                {t("library.filterFavorites")}
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setSelectMode((prev) => !prev);
+                setSelectedIds(new Set());
+                setShowBulkTag(false);
+                setConfirmBulkDelete(false);
+              }}
+              className={cn(
+                "inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium transition-colors",
+                selectMode
+                  ? "border-accent/60 bg-accent-soft text-accent-bright"
+                  : "border-line bg-surface text-ink-muted hover:text-ink",
+              )}
+            >
+              <CheckSquare className="h-3.5 w-3.5" />
+              {selectMode ? t("library.doneSelect") : t("library.selectMode")}
+            </button>
+
+            <div className="flex items-center gap-1 rounded-lg border border-line bg-surface p-1">
+              {(
+                [
+                  { id: "newest", label: t("common.sortNewest") },
+                  { id: "longest", label: t("common.sortLongest") },
+                  { id: "largest", label: t("common.sortLargest") },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setSortMode(opt.id)}
+                  className={cn(
+                    "rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors",
+                    sortMode === opt.id ? "bg-interactive text-ink" : "text-ink-muted hover:text-ink",
+                  )}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {(appChips.length > 1 || allTags.length > 0) && (
+          <div className="flex flex-wrap items-center gap-2">
+            {appChips.length > 1 && (
+              <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+                <button
+                  type="button"
+                  onClick={() => setAppFilter(null)}
+                  className={cn(
+                    "shrink-0 rounded-full border px-2.5 py-0.5 text-[10px] font-medium transition-colors",
+                    appFilter === null
+                      ? "border-accent/55 bg-accent-soft text-accent-bright"
+                      : "border-line bg-surface text-ink-muted hover:text-ink",
+                  )}
+                >
+                  {t("library.filterAll")}
+                </button>
+                {appChips.map(([prefix, cnt]) => (
+                  <button
+                    key={prefix}
+                    type="button"
+                    onClick={() => setAppFilter((prev) => (prev === prefix ? null : prefix))}
+                    className={cn(
+                      "shrink-0 rounded-full border px-2.5 py-0.5 text-[10px] font-medium transition-colors",
+                      appFilter === prefix
+                        ? "border-accent/55 bg-accent-soft text-accent-bright"
+                        : "border-line bg-surface text-ink-muted hover:text-ink",
+                    )}
+                  >
+                    {prefix} <span className="opacity-65">({cnt})</span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {allTags.map(([tg]) => (
+              <button
+                key={tg}
+                type="button"
+                onClick={() => setTagFilter((prev) => (prev === tg ? null : tg))}
+                className={cn(
+                  "shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-medium transition-colors",
+                  tagFilter === tg
+                    ? "border-sky-400/60 bg-sky-400/15 text-sky-300"
+                    : "border-line bg-surface text-ink-muted hover:text-ink",
+                )}
+              >
+                #{tg}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <AlbumFilterBar
+          albums={albums}
+          items={activeItems}
+          libraryMeta={libraryMeta}
+          activeAlbumId={albumFilter}
+          onSelectAlbum={setAlbumFilter}
+          onCreateAlbum={onCreateAlbum}
+          onRenameAlbum={onRenameAlbum}
+          onDeleteAlbum={onDeleteAlbum}
+        />
       </div>
 
       {actionError && (
@@ -217,18 +576,30 @@ export function ClipsPage({
         </div>
       )}
 
-      {filteredClips.length === 0 ? (
+      {clipsLoading && activeItems.length === 0 ? (
+        <div className="flex flex-1 items-center justify-center py-20 text-ink-subtle">
+          <Loader2 className="h-6 w-6 animate-spin text-accent-bright" />
+        </div>
+      ) : filteredClips.length === 0 ? (
         <section className="relative flex min-h-[300px] flex-1 flex-col items-center justify-center overflow-hidden rounded-2xl border border-line bg-[radial-gradient(ellipse_at_top,rgba(245,166,35,0.08),transparent_58%),#101319] px-6 py-12 text-center">
           <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl border border-accent/25 bg-accent-soft text-accent-bright">
             <Film className="h-7 w-7" />
           </div>
           <h2 className="text-lg font-semibold tracking-tight text-ink">
-            {query ? t("clips.noMatch") : t("clips.emptyTitle")}
+            {query
+              ? t("clips.noMatch")
+              : activeTab === "recordings"
+                ? t("recordings.emptyTitle")
+                : t("clips.emptyTitle")}
           </h2>
           <p className="mt-2 max-w-md text-xs leading-relaxed text-ink-muted">
-            {query ? t("clips.noMatchDesc") : t("clips.emptyDesc", { hotkey })}
+            {query
+              ? t("clips.noMatchDesc")
+              : activeTab === "recordings"
+                ? t("recordings.emptyDesc")
+                : t("clips.emptyDesc", { hotkey })}
           </p>
-          {!query && (
+          {!query && activeTab === "clips" && (
             <div className="mt-5 flex items-center gap-2.5">
               <button
                 type="button"
@@ -251,27 +622,56 @@ export function ClipsPage({
               </button>
             </div>
           )}
+          {!query && activeTab === "recordings" && (
+            <div className="mt-5 flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => onNavigate("capture")}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line-strong bg-elevated px-4 text-xs font-medium text-ink transition-colors hover:bg-interactive"
+              >
+                {t("nav.capture")}
+              </button>
+            </div>
+          )}
         </section>
       ) : (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
           {filteredClips.map((clip) => {
             const isProcessing = Boolean(clip.isProcessing);
-            const thumbUrl = clip.thumbnailPath ? toAssetUrl(clip.thumbnailPath) : "";
+            const ver = mediaVersions?.[clip.path];
+            const thumbUrl = clip.thumbnailPath
+              ? `${toAssetUrl(clip.thumbnailPath)}${ver ? `?v=${ver}` : ""}`
+              : "";
             const isConfirming = confirmDeleteId === clip.id;
             const isDeleting = deletingId === clip.id;
             const resolutionBadge = clip.height ? `${clip.height}p` : null;
+            const meta = libraryMeta[clip.id];
+            const isFav = Boolean(meta?.favorite);
+            const isSelected = selectedIds.has(clip.id);
 
             return (
               <article
                 key={clip.id}
-                className="group flex flex-col overflow-hidden rounded-xl border border-line bg-surface transition-all hover:border-accent/45 hover:bg-elevated/80"
+                className={cn(
+                  "group relative flex flex-col overflow-hidden rounded-xl border bg-surface transition-all hover:bg-elevated/80",
+                  isSelected
+                    ? "border-accent ring-1 ring-accent/50"
+                    : "border-line hover:border-accent/45",
+                )}
               >
-                <button
-                  type="button"
-                  disabled={isProcessing}
-                  onClick={() => setViewingClip(clip)}
-                  className="relative aspect-video w-full overflow-hidden bg-[#0a0c10] text-start disabled:cursor-wait"
-                >
+                <div className="relative aspect-video w-full overflow-hidden bg-[#0a0c10]">
+                  <button
+                    type="button"
+                    disabled={isProcessing}
+                    onClick={() => {
+                      if (selectMode) {
+                        toggleSelected(clip.id);
+                      } else {
+                        setViewingClip(clip);
+                      }
+                    }}
+                    className="h-full w-full text-start disabled:cursor-wait"
+                  >
                   {isProcessing ? (
                     <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-accent-bright">
                       <Loader2 className="h-7 w-7 animate-spin" />
@@ -279,11 +679,18 @@ export function ClipsPage({
                         {t("clips.preparingClip")}
                       </span>
                     </div>
-                  ) : thumbUrl ? (
+                  ) : thumbUrl && !brokenThumbs.has(clip.id) ? (
                     <img
                       src={thumbUrl}
                       alt={clip.fileName}
                       loading="lazy"
+                      onError={() =>
+                        setBrokenThumbs((prev) => {
+                          const next = new Set(prev);
+                          next.add(clip.id);
+                          return next;
+                        })
+                      }
                       className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
                     />
                   ) : (
@@ -321,7 +728,47 @@ export function ClipsPage({
                   <span className="absolute bottom-2.5 end-2.5 rounded bg-black/80 px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-white">
                     {formatDuration(clip.durationSecs)}
                   </span>
-                </button>
+                  </button>
+
+                  {!isProcessing && (
+                    <div className="absolute end-2.5 top-2.5 flex items-center gap-1.5">
+                      {selectMode ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleSelected(clip.id);
+                          }}
+                          className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/25 bg-black/75 text-accent-bright"
+                        >
+                          {isSelected ? (
+                            <CheckSquare className="h-4 w-4" />
+                          ) : (
+                            <Square className="h-4 w-4 text-white/75" />
+                          )}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onToggleFavorite(clip.id);
+                          }}
+                          title={t("library.toggleFavorite")}
+                          aria-label={t("library.toggleFavorite")}
+                          className={cn(
+                            "flex h-7 w-7 items-center justify-center rounded-lg border transition-colors",
+                            isFav
+                              ? "border-accent/60 bg-black/80 text-accent-bright"
+                              : "border-white/20 bg-black/65 text-white/75 opacity-0 hover:text-accent-bright group-hover:opacity-100",
+                          )}
+                        >
+                          <Star className={cn("h-3.5 w-3.5", isFav && "fill-current")} />
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
 
                 <div className="flex flex-1 flex-col gap-2.5 p-3">
                   <div className="min-w-0">
@@ -335,6 +782,30 @@ export function ClipsPage({
                         {isProcessing ? t("clips.savingEllipsis") : formatBytes(clip.sizeBytes)}
                       </span>
                     </p>
+                    {((meta?.tags ?? []).length > 0 || (meta?.albumIds ?? []).length > 0) && (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                        <AlbumPills
+                          albums={albums}
+                          assignedIds={meta?.albumIds ?? []}
+                          onRemove={(albumId) =>
+                            onUpdateAlbums(
+                              clip.id,
+                              (meta?.albumIds ?? []).filter((x) => x !== albumId),
+                            )
+                          }
+                          compact
+                          maxVisible={3}
+                        />
+                        {(meta?.tags ?? []).slice(0, 3).map((tg) => (
+                          <span
+                            key={tg}
+                            className="rounded border border-accent/30 bg-accent-soft px-1.5 py-px text-[9px] font-medium text-accent-bright"
+                          >
+                            #{tg}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
                   <div className="mt-auto flex items-center gap-1.5 border-t border-line pt-2.5">
@@ -356,6 +827,14 @@ export function ClipsPage({
                         </>
                       )}
                     </button>
+
+                    <AlbumMenuButton
+                      albums={albums}
+                      assignedIds={meta?.albumIds ?? []}
+                      onChange={(next) => onUpdateAlbums(clip.id, next)}
+                      onCreateAlbum={onCreateAlbum}
+                      compact
+                    />
 
                     <button
                       type="button"
@@ -412,10 +891,244 @@ export function ClipsPage({
         </div>
       )}
 
+      {selectMode && (
+        <div className="sticky bottom-0 z-30 mt-auto flex flex-wrap items-center justify-between gap-2 rounded-xl border border-accent/40 bg-[#151a23]/95 px-4 py-2.5 shadow-2xl">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                if (allFilteredSelected) {
+                  setSelectedIds(new Set());
+                } else {
+                  setSelectedIds(new Set(filteredClips.map((c) => c.id)));
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-md border border-line-strong bg-elevated px-2.5 py-1 text-[11px] font-medium text-ink hover:bg-interactive"
+            >
+              {allFilteredSelected ? (
+                <CheckSquare className="h-3.5 w-3.5 text-accent-bright" />
+              ) : (
+                <Square className="h-3.5 w-3.5" />
+              )}
+              {t("library.selectAllFiltered")}
+            </button>
+            <span className="font-mono text-xs text-ink-muted">
+              {t("library.selectedCount", { count: selectedItems.length })}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              disabled={selectedItems.length === 0}
+              onClick={() =>
+                onBulkUpdateMeta({
+                  ids: selectedItems.map((c) => c.id),
+                  favorite: true,
+                })
+              }
+              className="inline-flex h-8 items-center gap-1 rounded-lg border border-line-strong bg-elevated px-2.5 text-[11px] font-medium text-ink hover:border-accent/45 disabled:opacity-40"
+            >
+              <Star className="h-3 w-3 text-accent-bright" />
+              {t("library.bulkFavorite")}
+            </button>
+            <button
+              type="button"
+              disabled={selectedItems.length === 0}
+              onClick={() =>
+                onBulkUpdateMeta({
+                  ids: selectedItems.map((c) => c.id),
+                  favorite: false,
+                })
+              }
+              className="inline-flex h-8 items-center gap-1 rounded-lg border border-line-strong bg-elevated px-2.5 text-[11px] font-medium text-ink-muted hover:text-ink disabled:opacity-40"
+            >
+              {t("library.bulkUnfavorite")}
+            </button>
+            {showBulkTag ? (
+              <div className="flex items-center gap-1">
+                <input
+                  type="text"
+                  autoFocus
+                  maxLength={24}
+                  value={bulkTagInput}
+                  onChange={(e) => setBulkTagInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && bulkTagInput.trim()) {
+                      onBulkUpdateMeta({
+                        ids: selectedItems.map((c) => c.id),
+                        addTag: bulkTagInput.trim(),
+                      });
+                      setBulkTagInput("");
+                      setShowBulkTag(false);
+                    }
+                  }}
+                  placeholder={t("library.tagPlaceholder")}
+                  className="h-8 w-28 rounded-lg border border-accent/50 bg-canvas px-2 text-xs text-ink focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (bulkTagInput.trim()) {
+                      onBulkUpdateMeta({
+                        ids: selectedItems.map((c) => c.id),
+                        addTag: bulkTagInput.trim(),
+                      });
+                    }
+                    setBulkTagInput("");
+                    setShowBulkTag(false);
+                  }}
+                  className="inline-flex h-8 items-center rounded-lg bg-accent px-2 text-xs font-semibold text-[#141008]"
+                >
+                  <Check className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={selectedItems.length === 0}
+                onClick={() => setShowBulkTag(true)}
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-line-strong bg-elevated px-2.5 text-[11px] font-medium text-ink hover:bg-interactive disabled:opacity-40"
+              >
+                <Tag className="h-3 w-3" />
+                {t("library.bulkAddTag")}
+              </button>
+            )}
+            <div className="relative">
+              <button
+                type="button"
+                disabled={selectedItems.length === 0 || albums.length === 0}
+                onClick={() => {
+                  setShowBulkRemoveAlbum(false);
+                  setShowBulkAlbum((prev) => !prev);
+                }}
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-line-strong bg-elevated px-2.5 text-[11px] font-medium text-ink hover:bg-interactive disabled:opacity-40"
+              >
+                <FolderHeart className="h-3 w-3 text-accent-bright" />
+                {t("albums.bulkAdd")}
+              </button>
+              {showBulkAlbum && albums.length > 0 && (
+                <div className="absolute bottom-full end-0 mb-1.5 w-48 rounded-xl border border-line-strong bg-[#151a23] p-1.5 shadow-2xl">
+                  {albums.map((alb) => (
+                    <button
+                      key={alb.id}
+                      type="button"
+                      onClick={() => {
+                        onBulkAddToAlbum(
+                          selectedItems.map((c) => c.id),
+                          alb.id,
+                        );
+                        setShowBulkAlbum(false);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-ink hover:bg-elevated"
+                    >
+                      <span
+                        className="h-2.5 w-2.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: alb.color }}
+                      />
+                      <span className="truncate">{alb.name}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="relative">
+              <button
+                type="button"
+                disabled={selectedItems.length === 0 || albums.length === 0}
+                onClick={() => {
+                  if (albumFilter) {
+                    onBulkRemoveFromAlbum(
+                      selectedItems.map((c) => c.id),
+                      albumFilter,
+                    );
+                    setShowBulkRemoveAlbum(false);
+                  } else {
+                    setShowBulkAlbum(false);
+                    setShowBulkRemoveAlbum((prev) => !prev);
+                  }
+                }}
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-line-strong bg-elevated px-2.5 text-[11px] font-medium text-ink-muted hover:border-[#ff4557]/40 hover:text-[#ff9aa4] disabled:opacity-40"
+              >
+                <X className="h-3 w-3" />
+                {t("albums.bulkRemove")}
+              </button>
+              {showBulkRemoveAlbum && !albumFilter && albums.length > 0 && (
+                <div className="absolute bottom-full end-0 mb-1.5 w-48 rounded-xl border border-line-strong bg-[#151a23] p-1.5 shadow-2xl">
+                  {albums.map((alb) => (
+                    <button
+                      key={alb.id}
+                      type="button"
+                      onClick={() => {
+                        onBulkRemoveFromAlbum(
+                          selectedItems.map((c) => c.id),
+                          alb.id,
+                        );
+                        setShowBulkRemoveAlbum(false);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-ink hover:bg-elevated"
+                    >
+                      <span
+                        className="h-2.5 w-2.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: alb.color }}
+                      />
+                      <span className="truncate">{alb.name}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            {confirmBulkDelete ? (
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onBulkDelete(selectedItems);
+                    setSelectedIds(new Set());
+                    setConfirmBulkDelete(false);
+                    setSelectMode(false);
+                  }}
+                  className="inline-flex h-8 items-center gap-1 rounded-lg bg-rec px-2.5 text-[11px] font-semibold text-white"
+                >
+                  <Check className="h-3.5 w-3.5" />
+                  {t("common.confirmDelete")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmBulkDelete(false)}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-canvas text-ink-muted"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={selectedItems.length === 0}
+                onClick={() => setConfirmBulkDelete(true)}
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#ff4557]/35 bg-rec-soft px-2.5 text-[11px] font-semibold text-[#ff9aa4] disabled:opacity-40"
+              >
+                <Trash2 className="h-3 w-3" />
+                {t("library.bulkDelete")}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {viewingClip && (
         <ClipViewerModal
           clip={viewingClip}
           clips={filteredClips.filter((c) => !c.isProcessing)}
+          mediaVersion={mediaVersions?.[viewingClip.path]}
+          isFavorite={Boolean(libraryMeta[viewingClip.id]?.favorite)}
+          tags={libraryMeta[viewingClip.id]?.tags ?? []}
+          albums={albums}
+          assignedAlbumIds={libraryMeta[viewingClip.id]?.albumIds ?? []}
+          onToggleFavorite={() => onToggleFavorite(viewingClip.id)}
+          onUpdateTags={(next) => onUpdateTags(viewingClip.id, next)}
+          onUpdateAlbums={(next) => onUpdateAlbums(viewingClip.id, next)}
+          onCreateAlbum={onCreateAlbum}
           onClose={() => setViewingClip(null)}
           onSelectClip={(next) => setViewingClip(next)}
           onOpenInEditor={(target) => {

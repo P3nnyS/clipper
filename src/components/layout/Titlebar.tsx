@@ -28,9 +28,14 @@ export function Titlebar({ activePage, recordingStatus, minimizeToTray }: Titleb
     (async () => {
       const state = await isWindowMaximized();
       if (active) setMaximized(state);
-      unlisten = await subscribeWindowResized((next) => {
+      const fn = await subscribeWindowResized((next) => {
         if (active) setMaximized(next);
       });
+      if (!active) {
+        fn();
+        return;
+      }
+      unlisten = fn;
     })();
 
     return () => {

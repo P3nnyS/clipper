@@ -57,6 +57,27 @@ export interface PlaybackRangeConstraint {
   skippedRanges?: Array<{ start: number; end: number }>;
 }
 
+export function findFirstKeptTime(
+  start: number,
+  end: number,
+  skippedRanges?: Array<{ start: number; end: number }>,
+): number {
+  if (!skippedRanges || skippedRanges.length === 0 || end <= start) {
+    return start;
+  }
+  const sorted = [...skippedRanges].sort((a, b) => a.start - b.start);
+  let cursor = start;
+  for (const r of sorted) {
+    if (r.end <= cursor + 0.01) continue;
+    if (cursor >= r.start - 0.01 && cursor < r.end - 0.01) {
+      cursor = Math.min(end, r.end + 0.01);
+    } else if (r.start > cursor) {
+      break;
+    }
+  }
+  return Math.min(end, cursor);
+}
+
 /**
  * High-smoothness video playback controller using `requestVideoFrameCallback`
  * (with `requestAnimationFrame` fallback) and `seeking`/`seeked` coalescing so
@@ -66,6 +87,7 @@ export function useVideoPlayback(
   videoRef: React.RefObject<HTMLVideoElement | null>,
   duration: number,
   constraintRef?: React.RefObject<PlaybackRangeConstraint | null>,
+  syncedAudioRefs?: React.RefObject<Array<HTMLAudioElement | null>>,
 ) {
   const [currentTime, setCurrentTime] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -103,11 +125,19 @@ export function useVideoPlayback(
       isSeekingRef.current = true;
       try {
         el.currentTime = clamped;
+        const audios = syncedAudioRefs?.current;
+        if (audios) {
+          for (const a of audios) {
+            if (a && Number.isFinite(a.duration) && Math.abs(a.currentTime - clamped) > 0.02) {
+              a.currentTime = Math.min(clamped, a.duration);
+            }
+          }
+        }
       } catch {
         isSeekingRef.current = false;
       }
     },
-    [duration, videoRef],
+    [duration, syncedAudioRefs, videoRef],
   );
 
   // Wire `seeking` and `seeked` listeners once per element change.
@@ -158,25 +188,30 @@ export function useVideoPlayback(
           if (hit) {
             const target = Math.min(c.end, hit.end + 0.01);
             if (target >= c.end - 0.02) {
-              if (c.loopRange) {
-                el.currentTime = c.start;
-              } else {
-                el.pause();
-                c.onStopPreview?.();
+              if (c.loopRange && c.end > c.start) {
+                const firstKept = findFirstKeptTime(c.start, c.end, c.skippedRanges);
+                el.currentTime = firstKept;
+                void el.play().catch(() => {});
+                setCurrentTime(firstKept);
+                schedule();
+                return;
               }
-            } else {
-              el.currentTime = target;
-              setCurrentTime(target);
-              schedule();
+              el.pause();
+              c.onStopPreview?.();
               return;
             }
+            el.currentTime = target;
+            setCurrentTime(target);
+            schedule();
+            return;
           }
         }
 
-        if (c.loopRange && now >= c.end - 0.02) {
-          el.currentTime = c.start;
-          void el.play();
-          setCurrentTime(c.start);
+        if (c.loopRange && c.end > c.start && now >= c.end - 0.02) {
+          const firstKept = findFirstKeptTime(c.start, c.end, c.skippedRanges);
+          el.currentTime = firstKept;
+          void el.play().catch(() => {});
+          setCurrentTime(firstKept);
           schedule();
           return;
         }
@@ -190,6 +225,14 @@ export function useVideoPlayback(
 
       if (!isSeekingRef.current) {
         setCurrentTime(now);
+        const audios = syncedAudioRefs?.current;
+        if (audios && !el.paused && !el.seeking) {
+          for (const a of audios) {
+            if (a && Number.isFinite(a.duration) && Math.abs(a.currentTime - now) > 0.08) {
+              a.currentTime = Math.min(now, a.duration);
+            }
+          }
+        }
       }
       schedule();
     };
@@ -214,7 +257,7 @@ export function useVideoPlayback(
         window.cancelAnimationFrame(rafId);
       }
     };
-  }, [constraintRef, isPlaying, videoRef]);
+  }, [constraintRef, isPlaying, syncedAudioRefs, videoRef]);
 
   return {
     currentTime,

@@ -1,12 +1,25 @@
 import { useCallback, useEffect, useState } from "react";
 import {
+  addManualBookmark,
+  bulkAddToAlbum,
+  bulkDeleteClips,
+  bulkRemoveFromAlbum,
+  bulkUpdateLibraryMeta,
+  createAlbum,
+  deleteAlbum,
   getAppSnapshot,
+  getLibraryMeta,
   hideToTray,
   isTauriRuntime,
+  listAlbums,
   listClips,
   quitApp,
+  renameAlbum,
   reprobeEncoders,
   saveClipNow,
+  setMediaAlbums,
+  setMediaFavorite,
+  setMediaTags,
   takeScreenshotNow,
   subscribeAppStateChanged,
   subscribeClipsChanged,
@@ -14,32 +27,61 @@ import {
   subscribeClipReady,
   subscribeClipSaved,
   subscribeClipThumbnailReady,
+  subscribeLibraryMetaChanged,
   subscribeRecorderMetrics,
+  subscribeRecorderNotice,
+  toggleManualRecording,
   toggleRecordingStatus,
   updateSettings,
 } from "../lib/ipc";
-import { formatUptime } from "../lib/utils";
-import type { AppSnapshot, ClipItem, ClipSavePayload, SettingsPatch } from "../types/app";
+import type {
+  Album,
+  AppSnapshot,
+  ClipItem,
+  ClipSavePayload,
+  LibraryMetaMap,
+  RecorderNoticeEvent,
+  SettingsPatch,
+} from "../types/app";
 
 interface UseAppStateResult {
   snapshot: AppSnapshot | null;
   clips: ClipItem[];
+  libraryMeta: LibraryMetaMap;
+  albums: Album[];
   clipsLoading: boolean;
   isSavingClip: boolean;
   isTakingScreenshot: boolean;
   lastSavedToast: ClipSavePayload | null;
+  noticeToast: RecorderNoticeEvent | null;
   error: string | null;
   isBusy: boolean;
   isDesktop: boolean;
-  uptimeLabel: string;
   toggleRecording: () => Promise<void>;
+  toggleManualRecord: () => Promise<void>;
+  addBookmark: () => Promise<void>;
   patchSettings: (patch: SettingsPatch) => Promise<boolean>;
   refreshEncoders: () => Promise<void>;
   refreshClips: () => Promise<void>;
+  toggleFavorite: (id: string) => Promise<void>;
+  updateMediaTags: (id: string, tags: string[]) => Promise<void>;
+  updateMediaAlbums: (id: string, albumIds: string[]) => Promise<void>;
+  createNewAlbum: (name: string, color?: string) => Promise<void>;
+  renameExistingAlbum: (id: string, name: string) => Promise<void>;
+  deleteExistingAlbum: (id: string) => Promise<void>;
+  bulkAddMediaToAlbum: (ids: string[], albumId: string) => Promise<void>;
+  bulkRemoveMediaFromAlbum: (ids: string[], albumId: string) => Promise<void>;
+  bulkUpdateMeta: (params: {
+    ids: string[];
+    favorite?: boolean;
+    addTag?: string;
+  }) => Promise<void>;
+  bulkRemoveClips: (items: ClipItem[]) => Promise<void>;
   captureClipNow: () => Promise<ClipSavePayload | null>;
   captureScreenshotNow: () => Promise<ClipSavePayload | null>;
   removeClipLocal: (id: string) => void;
   dismissToast: () => void;
+  dismissNoticeToast: () => void;
   clearError: () => void;
   minimizeToTrayNow: () => Promise<void>;
   exitApp: () => Promise<void>;
@@ -48,24 +90,51 @@ interface UseAppStateResult {
 export function useAppState(): UseAppStateResult {
   const [snapshot, setSnapshot] = useState<AppSnapshot | null>(null);
   const [clips, setClips] = useState<ClipItem[]>([]);
+  const [libraryMeta, setLibraryMeta] = useState<LibraryMetaMap>({});
+  const [albums, setAlbums] = useState<Album[]>([]);
   const [clipsLoading, setClipsLoading] = useState(false);
   const [isSavingClip, setIsSavingClip] = useState(false);
   const [isTakingScreenshot, setIsTakingScreenshot] = useState(false);
   const [lastSavedToast, setLastSavedToast] = useState<ClipSavePayload | null>(null);
+  const [noticeToast, setNoticeToast] = useState<RecorderNoticeEvent | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isBusy, setIsBusy] = useState(false);
-  const [nowUnixSecs, setNowUnixSecs] = useState(() => Math.floor(Date.now() / 1000));
+
+  const refreshLibraryMeta = useCallback(async () => {
+    try {
+      const [next, nextAlbums] = await Promise.all([
+        getLibraryMeta(),
+        listAlbums().catch(() => null),
+      ]);
+      setLibraryMeta(next);
+      if (nextAlbums) {
+        setAlbums(nextAlbums);
+      }
+    } catch {
+      // Ignore transient meta load failures.
+    }
+  }, []);
 
   const refreshClips = useCallback(async () => {
     setClipsLoading(true);
     try {
-      const items = await listClips();
+      const [items, meta, nextAlbums] = await Promise.all([
+        listClips(),
+        getLibraryMeta().catch(() => null),
+        listAlbums().catch(() => null),
+      ]);
       // Preserve in-flight placeholder cards not yet finalized on disk.
       setClips((prev) => {
         const incomingIds = new Set(items.map((item) => item.id));
         const pending = prev.filter((item) => item.isProcessing && !incomingIds.has(item.id));
         return [...pending, ...items];
       });
+      if (meta) {
+        setLibraryMeta(meta);
+      }
+      if (nextAlbums) {
+        setAlbums(nextAlbums);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -82,31 +151,22 @@ export function useAppState(): UseAppStateResult {
     let unlistenReady: (() => void) | undefined;
     let unlistenFailed: (() => void) | undefined;
     let unlistenThumb: (() => void) | undefined;
+    let unlistenMeta: (() => void) | undefined;
+    let unlistenNotice: (() => void) | undefined;
 
     (async () => {
-      try {
-        const initial = await getAppSnapshot();
-        if (active) {
-          setSnapshot(initial);
-          setError(null);
-        }
-      } catch (err) {
-        if (active) {
-          setError(err instanceof Error ? err.message : String(err));
-        }
-      }
-
-      if (active) {
-        await refreshClips();
-      }
-
-      unlistenState = await subscribeAppStateChanged((nextSnapshot) => {
+      const stateFn = await subscribeAppStateChanged((nextSnapshot) => {
         if (active) {
           setSnapshot(nextSnapshot);
         }
       });
+      if (!active) {
+        stateFn();
+        return;
+      }
+      unlistenState = stateFn;
 
-      unlistenMetrics = await subscribeRecorderMetrics((metrics) => {
+      const metricsFn = await subscribeRecorderMetrics((metrics) => {
         if (active) {
           setSnapshot((prev) =>
             prev
@@ -123,14 +183,35 @@ export function useAppState(): UseAppStateResult {
           );
         }
       });
+      if (!active) {
+        metricsFn();
+        return;
+      }
+      unlistenMetrics = metricsFn;
 
-      unlistenClips = await subscribeClipsChanged(() => {
+      const clipsFn = await subscribeClipsChanged(() => {
         if (active) {
           void refreshClips();
         }
       });
+      if (!active) {
+        clipsFn();
+        return;
+      }
+      unlistenClips = clipsFn;
 
-      unlistenSaved = await subscribeClipSaved((payload) => {
+      const metaFn = await subscribeLibraryMetaChanged(() => {
+        if (active) {
+          void refreshLibraryMeta();
+        }
+      });
+      if (!active) {
+        metaFn();
+        return;
+      }
+      unlistenMeta = metaFn;
+
+      const savedFn = await subscribeClipSaved((payload) => {
         if (active) {
           // Instantly prepend the new placeholder or screenshot card without rescanning clips_dir.
           setClips((prev) => [
@@ -143,8 +224,13 @@ export function useAppState(): UseAppStateResult {
           setError(null);
         }
       });
+      if (!active) {
+        savedFn();
+        return;
+      }
+      unlistenSaved = savedFn;
 
-      unlistenReady = await subscribeClipReady((payload) => {
+      const readyFn = await subscribeClipReady((payload) => {
         if (active) {
           setClips((prev) => {
             const exists = prev.some((item) => item.id === payload.clip.id);
@@ -161,15 +247,25 @@ export function useAppState(): UseAppStateResult {
           setError(null);
         }
       });
+      if (!active) {
+        readyFn();
+        return;
+      }
+      unlistenReady = readyFn;
 
-      unlistenFailed = await subscribeClipFailed((failed) => {
+      const failedFn = await subscribeClipFailed((failed) => {
         if (active) {
           setClips((prev) => prev.filter((item) => item.id !== failed.id));
           setError(failed.error);
         }
       });
+      if (!active) {
+        failedFn();
+        return;
+      }
+      unlistenFailed = failedFn;
 
-      unlistenThumb = await subscribeClipThumbnailReady((ready) => {
+      const thumbFn = await subscribeClipThumbnailReady((ready) => {
         if (active) {
           setClips((prev) =>
             prev.map((item) =>
@@ -178,6 +274,38 @@ export function useAppState(): UseAppStateResult {
           );
         }
       });
+      if (!active) {
+        thumbFn();
+        return;
+      }
+      unlistenThumb = thumbFn;
+
+      const noticeFn = await subscribeRecorderNotice((notice) => {
+        if (active) {
+          setNoticeToast(notice);
+        }
+      });
+      if (!active) {
+        noticeFn();
+        return;
+      }
+      unlistenNotice = noticeFn;
+
+      try {
+        const initial = await getAppSnapshot();
+        if (active) {
+          setSnapshot(initial);
+          setError(null);
+        }
+      } catch (err) {
+        if (active) {
+          setError(err instanceof Error ? err.message : String(err));
+        }
+      }
+
+      if (active) {
+        await refreshClips();
+      }
     })();
 
     const onVisibilityChange = () => {
@@ -197,8 +325,10 @@ export function useAppState(): UseAppStateResult {
       unlistenReady?.();
       unlistenFailed?.();
       unlistenThumb?.();
+      unlistenMeta?.();
+      unlistenNotice?.();
     };
-  }, [refreshClips]);
+  }, [refreshClips, refreshLibraryMeta]);
 
   useEffect(() => {
     if (!lastSavedToast) {
@@ -211,11 +341,14 @@ export function useAppState(): UseAppStateResult {
   }, [lastSavedToast]);
 
   useEffect(() => {
-    const timer = window.setInterval(() => {
-      setNowUnixSecs(Math.floor(Date.now() / 1000));
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, []);
+    if (!noticeToast) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setNoticeToast(null);
+    }, 3500);
+    return () => window.clearTimeout(timer);
+  }, [noticeToast]);
 
   const toggleRecording = useCallback(async () => {
     setIsBusy(true);
@@ -227,6 +360,28 @@ export function useAppState(): UseAppStateResult {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setIsBusy(false);
+    }
+  }, []);
+
+  const toggleManualRecord = useCallback(async () => {
+    setIsBusy(true);
+    try {
+      const next = await toggleManualRecording();
+      setSnapshot(next);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsBusy(false);
+    }
+  }, []);
+
+  const addBookmark = useCallback(async () => {
+    try {
+      await addManualBookmark();
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
     }
   }, []);
 
@@ -303,6 +458,121 @@ export function useAppState(): UseAppStateResult {
 
   const removeClipLocal = useCallback((id: string) => {
     setClips((prev) => prev.filter((item) => item.id !== id));
+    setLibraryMeta((prev) => {
+      if (!(id in prev)) return prev;
+      const copy = { ...prev };
+      delete copy[id];
+      return copy;
+    });
+  }, []);
+
+  const toggleFavorite = useCallback(
+    async (id: string) => {
+      const current = Boolean(libraryMeta[id]?.favorite);
+      try {
+        const next = await setMediaFavorite(id, !current);
+        setLibraryMeta(next);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [libraryMeta],
+  );
+
+  const updateMediaTags = useCallback(async (id: string, tags: string[]) => {
+    try {
+      const next = await setMediaTags(id, tags);
+      setLibraryMeta(next);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
+  const updateMediaAlbums = useCallback(async (id: string, albumIds: string[]) => {
+    try {
+      const next = await setMediaAlbums(id, albumIds);
+      setLibraryMeta(next);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
+  const createNewAlbum = useCallback(async (name: string, color?: string) => {
+    try {
+      const next = await createAlbum(name, color);
+      setAlbums(next);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
+  const renameExistingAlbum = useCallback(async (id: string, name: string) => {
+    try {
+      const next = await renameAlbum(id, name);
+      setAlbums(next);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
+  const deleteExistingAlbum = useCallback(async (id: string) => {
+    try {
+      const nextAlbums = await deleteAlbum(id);
+      setAlbums(nextAlbums);
+      const nextMeta = await getLibraryMeta().catch(() => null);
+      if (nextMeta) setLibraryMeta(nextMeta);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
+  const bulkAddMediaToAlbum = useCallback(async (ids: string[], albumId: string) => {
+    if (ids.length === 0) return;
+    try {
+      const next = await bulkAddToAlbum(ids, albumId);
+      setLibraryMeta(next);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
+  const bulkRemoveMediaFromAlbum = useCallback(async (ids: string[], albumId: string) => {
+    if (ids.length === 0) return;
+    try {
+      const next = await bulkRemoveFromAlbum(ids, albumId);
+      setLibraryMeta(next);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
+  const bulkUpdateMeta = useCallback(
+    async (params: { ids: string[]; favorite?: boolean; addTag?: string }) => {
+      if (params.ids.length === 0) return;
+      try {
+        const next = await bulkUpdateLibraryMeta(params);
+        setLibraryMeta(next);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [],
+  );
+
+  const bulkRemoveClips = useCallback(async (items: ClipItem[]) => {
+    if (items.length === 0) return;
+    try {
+      await bulkDeleteClips(items.map((item) => item.path));
+      const deletedIds = new Set(items.map((item) => item.id));
+      setClips((prev) => prev.filter((c) => !deletedIds.has(c.id)));
+      setLibraryMeta((prev) => {
+        const copy = { ...prev };
+        for (const id of deletedIds) delete copy[id];
+        return copy;
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
   }, []);
 
   const minimizeToTrayNow = useCallback(async () => {
@@ -321,29 +591,40 @@ export function useAppState(): UseAppStateResult {
     }
   }, []);
 
-  const uptimeLabel = snapshot
-    ? formatUptime(snapshot.startedAtUnixSecs, nowUnixSecs)
-    : "00:00:00";
-
   return {
     snapshot,
     clips,
+    libraryMeta,
+    albums,
     clipsLoading,
     isSavingClip,
     isTakingScreenshot,
     lastSavedToast,
+    noticeToast,
     error,
     isBusy,
     isDesktop: isTauriRuntime(),
-    uptimeLabel,
     toggleRecording,
+    toggleManualRecord,
+    addBookmark,
     patchSettings,
     refreshEncoders,
     refreshClips,
+    toggleFavorite,
+    updateMediaTags,
+    updateMediaAlbums,
+    createNewAlbum,
+    renameExistingAlbum,
+    deleteExistingAlbum,
+    bulkAddMediaToAlbum,
+    bulkRemoveMediaFromAlbum,
+    bulkUpdateMeta,
+    bulkRemoveClips,
     captureClipNow,
     captureScreenshotNow,
     removeClipLocal,
     dismissToast: () => setLastSavedToast(null),
+    dismissNoticeToast: () => setNoticeToast(null),
     clearError: () => setError(null),
     minimizeToTrayNow,
     exitApp,

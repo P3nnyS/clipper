@@ -30,6 +30,10 @@ pub struct LocaleStrings {
     pub pick_clips_folder_title: &'static str,
     pub pick_sound_title: &'static str,
     pub wav_filter_label: &'static str,
+    pub recording_started_title: &'static str,
+    pub recording_saved_title: &'static str,
+    pub bookmark_added_title: &'static str,
+    pub clip_failed_title: &'static str,
 }
 
 pub fn normalize_language(code: &str) -> &'static str {
@@ -63,10 +67,14 @@ pub fn strings(code: &str) -> LocaleStrings {
             audio_muted: "Silenciado",
             audio_preparing: "Preparando…",
             backend_fallback: "gdigrab (Alternativo)",
-            monitor_disconnected_fmt: "El monitor seleccionado (output_idx={output}) se desconectó; cambio automático al monitor principal (output_idx={fallback}).",
+            monitor_disconnected_fmt: "El monitor seleccionado (Pantalla {output}) se desconectó; cambio automático al monitor principal (Pantalla {fallback}).",
             pick_clips_folder_title: "Elegir carpeta de clips",
             pick_sound_title: "Elegir sonido de confirmación (.wav)",
             wav_filter_label: "Archivo de audio WAV",
+            recording_started_title: "Grabación iniciada",
+            recording_saved_title: "Grabación guardada",
+            bookmark_added_title: "Marcador añadido",
+            clip_failed_title: "No se pudo guardar el clip",
         },
         "pt-BR" => LocaleStrings {
             open_ui: "Abrir Clipper",
@@ -88,10 +96,14 @@ pub fn strings(code: &str) -> LocaleStrings {
             audio_muted: "Silenciado",
             audio_preparing: "Preparando…",
             backend_fallback: "gdigrab (Alternativo)",
-            monitor_disconnected_fmt: "O monitor selecionado (output_idx={output}) foi desconectado; alternado automaticamente para o monitor principal (output_idx={fallback}).",
+            monitor_disconnected_fmt: "O monitor selecionado (Tela {output}) foi desconectado; alternado automaticamente para o monitor principal (Tela {fallback}).",
             pick_clips_folder_title: "Escolher pasta de clipes",
             pick_sound_title: "Escolher som de confirmação (.wav)",
             wav_filter_label: "Arquivo de áudio WAV",
+            recording_started_title: "Gravação iniciada",
+            recording_saved_title: "Gravação salva",
+            bookmark_added_title: "Marcador adicionado",
+            clip_failed_title: "Falha ao salvar clipe",
         },
         "de" => LocaleStrings {
             open_ui: "Clipper öffnen",
@@ -113,10 +125,14 @@ pub fn strings(code: &str) -> LocaleStrings {
             audio_muted: "Stummgeschaltet",
             audio_preparing: "Wird vorbereitet…",
             backend_fallback: "gdigrab (Ausweichmodus)",
-            monitor_disconnected_fmt: "Ausgewählter Monitor (output_idx={output}) getrennt; automatisch zum Hauptmonitor (output_idx={fallback}) gewechselt.",
+            monitor_disconnected_fmt: "Ausgewählter Monitor (Bildschirm {output}) getrennt; automatisch zum Hauptmonitor (Bildschirm {fallback}) gewechselt.",
             pick_clips_folder_title: "Clip-Ordner auswählen",
             pick_sound_title: "Bestätigungston auswählen (.wav)",
             wav_filter_label: "WAV-Audiodatei",
+            recording_started_title: "Aufnahme gestartet",
+            recording_saved_title: "Aufnahme gespeichert",
+            bookmark_added_title: "Lesezeichen gesetzt",
+            clip_failed_title: "Clip konnte nicht gespeichert werden",
         },
         "ko" => LocaleStrings {
             open_ui: "Clipper 열기",
@@ -138,10 +154,14 @@ pub fn strings(code: &str) -> LocaleStrings {
             audio_muted: "음소거됨",
             audio_preparing: "준비 중…",
             backend_fallback: "gdigrab (대체)",
-            monitor_disconnected_fmt: "선택한 모니터(output_idx={output}) 연결이 해제되어 기본 모니터(output_idx={fallback})(으)로 자동 전환되었습니다.",
+            monitor_disconnected_fmt: "선택한 모니터(디스플레이 {output}) 연결이 해제되어 기본 모니터(디스플레이 {fallback})(으)로 자동 전환되었습니다.",
             pick_clips_folder_title: "클립 폴더 선택",
             pick_sound_title: "확인 소리 선택 (.wav)",
             wav_filter_label: "WAV 오디오 파일",
+            recording_started_title: "녹화 시작됨",
+            recording_saved_title: "녹화 저장됨",
+            bookmark_added_title: "북마크 추가됨",
+            clip_failed_title: "클립 저장 실패",
         },
         "ar" => LocaleStrings {
             open_ui: "فتح Clipper",
@@ -163,10 +183,14 @@ pub fn strings(code: &str) -> LocaleStrings {
             audio_muted: "مكتوم",
             audio_preparing: "جارٍ التحضير…",
             backend_fallback: "gdigrab (احتياطي)",
-            monitor_disconnected_fmt: "تم فصل الشاشة المحددة (output_idx={output})؛ تم التبديل تلقائيًا إلى الشاشة الأساسية (output_idx={fallback}).",
+            monitor_disconnected_fmt: "تم فصل الشاشة المحددة (الشاشة {output})؛ تم التبديل تلقائيًا إلى الشاشة الأساسية (الشاشة {fallback}).",
             pick_clips_folder_title: "اختر مجلد المقاطع",
             pick_sound_title: "اختر صوت التأكيد (.wav)",
             wav_filter_label: "ملف صوت WAV",
+            recording_started_title: "بدأ التسجيل",
+            recording_saved_title: "تم حفظ التسجيل",
+            bookmark_added_title: "تمت إضافة إشارة",
+            clip_failed_title: "فشل حفظ المقطع",
         },
         "fr" => LocaleStrings {
             open_ui: "Ouvrir Clipper",
@@ -188,10 +212,14 @@ pub fn strings(code: &str) -> LocaleStrings {
             audio_muted: "Muet",
             audio_preparing: "Préparation…",
             backend_fallback: "gdigrab (Secours)",
-            monitor_disconnected_fmt: "L’écran sélectionné (output_idx={output}) a été déconnecté ; bascule automatique vers l’écran principal (output_idx={fallback}).",
+            monitor_disconnected_fmt: "L’écran sélectionné (Écran {output}) a été déconnecté ; bascule automatique vers l’écran principal (Écran {fallback}).",
             pick_clips_folder_title: "Choisir le dossier des clips",
             pick_sound_title: "Choisir le son de confirmation (.wav)",
             wav_filter_label: "Fichier audio WAV",
+            recording_started_title: "Enregistrement démarré",
+            recording_saved_title: "Enregistrement sauvegardé",
+            bookmark_added_title: "Marqueur ajouté",
+            clip_failed_title: "Échec de l’enregistrement du clip",
         },
         "id" => LocaleStrings {
             open_ui: "Buka Clipper",
@@ -213,10 +241,14 @@ pub fn strings(code: &str) -> LocaleStrings {
             audio_muted: "Dibisukan",
             audio_preparing: "Menyiapkan…",
             backend_fallback: "gdigrab (Cadangan)",
-            monitor_disconnected_fmt: "Monitor terpilih (output_idx={output}) terputus; beralih otomatis ke monitor utama (output_idx={fallback}).",
+            monitor_disconnected_fmt: "Monitor terpilih (Layar {output}) terputus; beralih otomatis ke monitor utama (Layar {fallback}).",
             pick_clips_folder_title: "Pilih folder klip",
             pick_sound_title: "Pilih suara konfirmasi (.wav)",
             wav_filter_label: "Berkas audio WAV",
+            recording_started_title: "Perekaman dimulai",
+            recording_saved_title: "Perekaman disimpan",
+            bookmark_added_title: "Penanda ditambahkan",
+            clip_failed_title: "Gagal menyimpan klip",
         },
         "pl" => LocaleStrings {
             open_ui: "Otwórz Clipper",
@@ -238,10 +270,14 @@ pub fn strings(code: &str) -> LocaleStrings {
             audio_muted: "Wyciszono",
             audio_preparing: "Przygotowywanie…",
             backend_fallback: "gdigrab (Zapasowy)",
-            monitor_disconnected_fmt: "Wybrany monitor (output_idx={output}) został odłączony; automatycznie przełączono na monitor główny (output_idx={fallback}).",
+            monitor_disconnected_fmt: "Wybrany monitor (Ekran {output}) został odłączony; automatycznie przełączono na monitor główny (Ekran {fallback}).",
             pick_clips_folder_title: "Wybierz folder klipów",
             pick_sound_title: "Wybierz dźwięk potwierdzenia (.wav)",
             wav_filter_label: "Plik audio WAV",
+            recording_started_title: "Nagrywanie rozpoczęte",
+            recording_saved_title: "Nagranie zapisane",
+            bookmark_added_title: "Dodano znacznik",
+            clip_failed_title: "Nie udało się zapisać klipu",
         },
         "tl" => LocaleStrings {
             open_ui: "Buksan ang Clipper",
@@ -263,10 +299,14 @@ pub fn strings(code: &str) -> LocaleStrings {
             audio_muted: "Naka-mute",
             audio_preparing: "Inihahanda…",
             backend_fallback: "gdigrab (Fallback)",
-            monitor_disconnected_fmt: "Nadiskonekta ang napiling monitor (output_idx={output}); awtomatikong lumipat sa pangunahing monitor (output_idx={fallback}).",
+            monitor_disconnected_fmt: "Nadiskonekta ang napiling monitor (Display {output}); awtomatikong lumipat sa pangunahing monitor (Display {fallback}).",
             pick_clips_folder_title: "Piliin ang folder ng clips",
             pick_sound_title: "Piliin ang tunog ng kumpirmasyon (.wav)",
             wav_filter_label: "WAV audio file",
+            recording_started_title: "Nagsimula ang pag-record",
+            recording_saved_title: "Na-save ang recording",
+            bookmark_added_title: "Naidagdag ang bookmark",
+            clip_failed_title: "Hindi na-save ang clip",
         },
         "th" => LocaleStrings {
             open_ui: "เปิด Clipper",
@@ -288,10 +328,14 @@ pub fn strings(code: &str) -> LocaleStrings {
             audio_muted: "ปิดเสียง",
             audio_preparing: "กำลังเตรียม…",
             backend_fallback: "gdigrab (สำรอง)",
-            monitor_disconnected_fmt: "จอภาพที่เลือก (output_idx={output}) ถูกตัดการเชื่อมต่อ ระบบสลับไปยังจอภาพหลัก (output_idx={fallback}) โดยอัตโนมัติ",
+            monitor_disconnected_fmt: "จอภาพที่เลือก (จอแสดงผล {output}) ถูกตัดการเชื่อมต่อ ระบบสลับไปยังจอภาพหลัก (จอแสดงผล {fallback}) โดยอัตโนมัติ",
             pick_clips_folder_title: "เลือกโฟลเดอร์คลิป",
             pick_sound_title: "เลือกเสียงยืนยัน (.wav)",
             wav_filter_label: "ไฟล์เสียง WAV",
+            recording_started_title: "เริ่มการบันทึกแล้ว",
+            recording_saved_title: "บันทึกวิดีโอแล้ว",
+            bookmark_added_title: "เพิ่มบุ๊กมาร์กแล้ว",
+            clip_failed_title: "บันทึกคลิปไม่สำเร็จ",
         },
         "tr" => LocaleStrings {
             open_ui: "Arayüzü Aç",
@@ -313,10 +357,14 @@ pub fn strings(code: &str) -> LocaleStrings {
             audio_muted: "Sessiz",
             audio_preparing: "Hazırlanıyor…",
             backend_fallback: "gdigrab (Yedek)",
-            monitor_disconnected_fmt: "Seçili monitör (output_idx={output}) bağlantısı kesildi; otomatik olarak birincil monitöre (output_idx={fallback}) geçildi.",
+            monitor_disconnected_fmt: "Seçili monitör (Ekran {output}) bağlantısı kesildi; otomatik olarak birincil monitöre (Ekran {fallback}) geçildi.",
             pick_clips_folder_title: "Klip Kayıt Klasörünü Seç",
             pick_sound_title: "Klip Onay Sesini Seç (.wav)",
             wav_filter_label: "WAV Ses Dosyası",
+            recording_started_title: "Kayıt Başlatıldı",
+            recording_saved_title: "Kayıt Kaydedildi",
+            bookmark_added_title: "İşaret Eklendi",
+            clip_failed_title: "Klip kaydedilemedi",
         },
         "zh-CN" => LocaleStrings {
             open_ui: "打开 Clipper",
@@ -338,10 +386,14 @@ pub fn strings(code: &str) -> LocaleStrings {
             audio_muted: "已静音",
             audio_preparing: "准备中…",
             backend_fallback: "gdigrab (备用)",
-            monitor_disconnected_fmt: "所选显示器 (output_idx={output}) 已断开；已自动切换至主显示器 (output_idx={fallback})。",
+            monitor_disconnected_fmt: "所选显示器 (显示器 {output}) 已断开；已自动切换至主显示器 (显示器 {fallback})。",
             pick_clips_folder_title: "选择剪辑文件夹",
             pick_sound_title: "选择确认音效 (.wav)",
             wav_filter_label: "WAV 音频文件",
+            recording_started_title: "已开始录制",
+            recording_saved_title: "录制已保存",
+            bookmark_added_title: "已添加书签",
+            clip_failed_title: "保存剪辑失败",
         },
         "zh-TW" => LocaleStrings {
             open_ui: "開啟 Clipper",
@@ -363,10 +415,14 @@ pub fn strings(code: &str) -> LocaleStrings {
             audio_muted: "已靜音",
             audio_preparing: "準備中…",
             backend_fallback: "gdigrab (備用)",
-            monitor_disconnected_fmt: "所選顯示器 (output_idx={output}) 已中斷連線；已自動切換至主顯示器 (output_idx={fallback})。",
+            monitor_disconnected_fmt: "所選顯示器 (顯示器 {output}) 已中斷連線；已自動切換至主顯示器 (顯示器 {fallback})。",
             pick_clips_folder_title: "選擇剪輯資料夾",
             pick_sound_title: "選擇確認音效 (.wav)",
             wav_filter_label: "WAV 音訊檔案",
+            recording_started_title: "已開始錄製",
+            recording_saved_title: "錄製已儲存",
+            bookmark_added_title: "已新增書籤",
+            clip_failed_title: "儲存剪輯失敗",
         },
         "it" => LocaleStrings {
             open_ui: "Apri Clipper",
@@ -388,10 +444,14 @@ pub fn strings(code: &str) -> LocaleStrings {
             audio_muted: "Disattivato",
             audio_preparing: "Preparazione…",
             backend_fallback: "gdigrab (Alternativo)",
-            monitor_disconnected_fmt: "Monitor selezionato (output_idx={output}) disconnesso; passaggio automatico al monitor principale (output_idx={fallback}).",
+            monitor_disconnected_fmt: "Monitor selezionato (Schermo {output}) disconnesso; passaggio automatico al monitor principale (Schermo {fallback}).",
             pick_clips_folder_title: "Scegli cartella delle clip",
             pick_sound_title: "Scegli suono di conferma (.wav)",
             wav_filter_label: "File audio WAV",
+            recording_started_title: "Registrazione avviata",
+            recording_saved_title: "Registrazione salvata",
+            bookmark_added_title: "Segnalibro aggiunto",
+            clip_failed_title: "Salvataggio clip non riuscito",
         },
         "ru" => LocaleStrings {
             open_ui: "Открыть Clipper",
@@ -413,10 +473,14 @@ pub fn strings(code: &str) -> LocaleStrings {
             audio_muted: "Без звука",
             audio_preparing: "Подготовка…",
             backend_fallback: "gdigrab (Резервный)",
-            monitor_disconnected_fmt: "Выбранный монитор (output_idx={output}) отключён; выполнено автоматическое переключение на основной монитор (output_idx={fallback}).",
+            monitor_disconnected_fmt: "Выбранный монитор (Экран {output}) отключён; выполнено автоматическое переключение на основной монитор (Экран {fallback}).",
             pick_clips_folder_title: "Выберите папку для клипов",
             pick_sound_title: "Выберите звук подтверждения (.wav)",
             wav_filter_label: "Аудиофайл WAV",
+            recording_started_title: "Запись начата",
+            recording_saved_title: "Запись сохранена",
+            bookmark_added_title: "Закладка добавлена",
+            clip_failed_title: "Не удалось сохранить клип",
         },
         "ja" => LocaleStrings {
             open_ui: "Clipper を開く",
@@ -438,10 +502,14 @@ pub fn strings(code: &str) -> LocaleStrings {
             audio_muted: "ミュート",
             audio_preparing: "準備中…",
             backend_fallback: "gdigrab (代替)",
-            monitor_disconnected_fmt: "選択したモニター (output_idx={output}) が切断されたため、プライマリモニター (output_idx={fallback}) に自動切り替えしました。",
+            monitor_disconnected_fmt: "選択したモニター (ディスプレイ {output}) が切断されたため、プライマリモニター (ディスプレイ {fallback}) に自動切り替えしました。",
             pick_clips_folder_title: "クリップ保存フォルダーを選択",
             pick_sound_title: "確認サウンドを選択 (.wav)",
             wav_filter_label: "WAV オーディオファイル",
+            recording_started_title: "録画を開始しました",
+            recording_saved_title: "録画を保存しました",
+            bookmark_added_title: "ブックマークを追加しました",
+            clip_failed_title: "クリップの保存に失敗しました",
         },
         "nl" => LocaleStrings {
             open_ui: "Clipper openen",
@@ -463,10 +531,14 @@ pub fn strings(code: &str) -> LocaleStrings {
             audio_muted: "Gedempt",
             audio_preparing: "Voorbereiden…",
             backend_fallback: "gdigrab (Terugval)",
-            monitor_disconnected_fmt: "Geselecteerde monitor (output_idx={output}) losgekoppeld; automatisch overgeschakeld naar hoofdmonitor (output_idx={fallback}).",
+            monitor_disconnected_fmt: "Geselecteerde monitor (Scherm {output}) losgekoppeld; automatisch overgeschakeld naar hoofdmonitor (Scherm {fallback}).",
             pick_clips_folder_title: "Kies map voor clips",
             pick_sound_title: "Kies bevestigingsgeluid (.wav)",
             wav_filter_label: "WAV-audiobestand",
+            recording_started_title: "Opname gestart",
+            recording_saved_title: "Opname opgeslagen",
+            bookmark_added_title: "Bladwijzer toegevoegd",
+            clip_failed_title: "Clip opslaan mislukt",
         },
         "vi" => LocaleStrings {
             open_ui: "Mở Clipper",
@@ -488,10 +560,14 @@ pub fn strings(code: &str) -> LocaleStrings {
             audio_muted: "Tắt tiếng",
             audio_preparing: "Đang chuẩn bị…",
             backend_fallback: "gdigrab (Dự phòng)",
-            monitor_disconnected_fmt: "Màn hình đã chọn (output_idx={output}) đã ngắt kết nối; tự động chuyển sang màn hình chính (output_idx={fallback}).",
+            monitor_disconnected_fmt: "Màn hình đã chọn (Màn hình {output}) đã ngắt kết nối; tự động chuyển sang màn hình chính (Màn hình {fallback}).",
             pick_clips_folder_title: "Chọn thư mục clip",
             pick_sound_title: "Chọn âm thanh xác nhận (.wav)",
             wav_filter_label: "Tệp âm thanh WAV",
+            recording_started_title: "Đã bắt đầu quay",
+            recording_saved_title: "Đã lưu bản quay",
+            bookmark_added_title: "Đã thêm dấu trang",
+            clip_failed_title: "Lưu clip thất bại",
         },
         "ro" => LocaleStrings {
             open_ui: "Deschide Clipper",
@@ -513,10 +589,14 @@ pub fn strings(code: &str) -> LocaleStrings {
             audio_muted: "Fără sunet",
             audio_preparing: "Se pregătește…",
             backend_fallback: "gdigrab (Rezervă)",
-            monitor_disconnected_fmt: "Monitorul selectat (output_idx={output}) s-a deconectat; s-a trecut automat la monitorul principal (output_idx={fallback}).",
+            monitor_disconnected_fmt: "Monitorul selectat (Ecran {output}) s-a deconectat; s-a trecut automat la monitorul principal (Ecran {fallback}).",
             pick_clips_folder_title: "Alege folderul pentru clipuri",
             pick_sound_title: "Alege sunetul de confirmare (.wav)",
             wav_filter_label: "Fișier audio WAV",
+            recording_started_title: "Înregistrare pornită",
+            recording_saved_title: "Înregistrare salvată",
+            bookmark_added_title: "Marcaj adăugat",
+            clip_failed_title: "Nu s-a putut salva clipul",
         },
         "el" => LocaleStrings {
             open_ui: "Άνοιγμα Clipper",
@@ -538,10 +618,14 @@ pub fn strings(code: &str) -> LocaleStrings {
             audio_muted: "Σε σίγαση",
             audio_preparing: "Προετοιμασία…",
             backend_fallback: "gdigrab (Εναλλακτική)",
-            monitor_disconnected_fmt: "Η επιλεγμένη οθόνη (output_idx={output}) αποσυνδέθηκε· έγινε αυτόματη εναλλαγή στην κύρια οθόνη (output_idx={fallback}).",
+            monitor_disconnected_fmt: "Η επιλεγμένη οθόνη (Οθόνη {output}) αποσυνδέθηκε· έγινε αυτόματη εναλλαγή στην κύρια οθόνη (Οθόνη {fallback}).",
             pick_clips_folder_title: "Επιλογή φακέλου κλιπ",
             pick_sound_title: "Επιλογή ήχου επιβεβαίωσης (.wav)",
             wav_filter_label: "Αρχείο ήχου WAV",
+            recording_started_title: "Η εγγραφή ξεκίνησε",
+            recording_saved_title: "Η εγγραφή αποθηκεύτηκε",
+            bookmark_added_title: "Προστέθηκε σελιδοδείκτης",
+            clip_failed_title: "Αποτυχία αποθήκευσης κλιπ",
         },
         "bg" => LocaleStrings {
             open_ui: "Отвори Clipper",
@@ -563,10 +647,14 @@ pub fn strings(code: &str) -> LocaleStrings {
             audio_muted: "Заглушено",
             audio_preparing: "Подготовка…",
             backend_fallback: "gdigrab (Резервен)",
-            monitor_disconnected_fmt: "Избраният монитор (output_idx={output}) е изключен; автоматично превключване към основния монитор (output_idx={fallback}).",
+            monitor_disconnected_fmt: "Избраният монитор (Екран {output}) е изключен; автоматично превключване към основния монитор (Екран {fallback}).",
             pick_clips_folder_title: "Изберете папка за клипове",
             pick_sound_title: "Изберете звук за потвърждение (.wav)",
             wav_filter_label: "WAV аудио файл",
+            recording_started_title: "Записът започна",
+            recording_saved_title: "Записът е запазен",
+            bookmark_added_title: "Добавен е отметка",
+            clip_failed_title: "Неуспешно запазване на клипа",
         },
         _ => LocaleStrings {
             open_ui: "Open Clipper",
@@ -588,10 +676,14 @@ pub fn strings(code: &str) -> LocaleStrings {
             audio_muted: "Muted",
             audio_preparing: "Preparing…",
             backend_fallback: "gdigrab (Fallback)",
-            monitor_disconnected_fmt: "Selected monitor (output_idx={output}) disconnected; switched automatically to primary monitor (output_idx={fallback}).",
+            monitor_disconnected_fmt: "Selected monitor (Display {output}) disconnected; switched automatically to primary monitor (Display {fallback}).",
             pick_clips_folder_title: "Choose Clips Folder",
             pick_sound_title: "Choose Confirmation Sound (.wav)",
             wav_filter_label: "WAV Audio File",
+            recording_started_title: "Recording Started",
+            recording_saved_title: "Recording Saved",
+            bookmark_added_title: "Bookmark Added",
+            clip_failed_title: "Failed to save clip",
         },
     }
 }
@@ -608,17 +700,18 @@ pub fn format_capture_backend(
     output_idx: u32,
 ) -> String {
     let label = match backend {
+        crate::recorder::CaptureBackend::NativeWgc => "WGC (DX11 · HW)",
         crate::recorder::CaptureBackend::Ddagrab => "ddagrab (DXGI)",
         crate::recorder::CaptureBackend::Gdigrab => strings(code).backend_fallback,
     };
-    format!("{label} · {}", format_display(code, output_idx))
+    format!("{label} · {}", format_display(code, output_idx.saturating_add(1)))
 }
 
 pub fn format_monitor_disconnected(code: &str, output_idx: u32, fallback_idx: u32) -> String {
     strings(code)
         .monitor_disconnected_fmt
-        .replace("{output}", &output_idx.to_string())
-        .replace("{fallback}", &fallback_idx.to_string())
+        .replace("{output}", &output_idx.saturating_add(1).to_string())
+        .replace("{fallback}", &fallback_idx.saturating_add(1).to_string())
 }
 
 #[cfg(test)]
@@ -668,6 +761,10 @@ mod tests {
             assert!(!s.audio_muted.trim().is_empty());
             assert!(!s.audio_preparing.trim().is_empty());
             assert!(!s.backend_fallback.trim().is_empty());
+            assert!(!s.recording_started_title.trim().is_empty());
+            assert!(!s.recording_saved_title.trim().is_empty());
+            assert!(!s.bookmark_added_title.trim().is_empty());
+            assert!(!s.clip_failed_title.trim().is_empty());
             assert!(s.display_fmt.contains("{index}"), "locale {code} missing {{index}}");
             assert!(
                 s.monitor_disconnected_fmt.contains("{output}")
@@ -682,11 +779,19 @@ mod tests {
         assert_eq!(format_display("tr", 1), "Ekran 1");
         assert_eq!(
             format_capture_backend("en", crate::recorder::CaptureBackend::Gdigrab, 0),
-            "gdigrab (Fallback) · Display 0"
+            "gdigrab (Fallback) · Display 1"
         );
         assert_eq!(
             format_capture_backend("tr", crate::recorder::CaptureBackend::Gdigrab, 0),
-            "gdigrab (Yedek) · Ekran 0"
+            "gdigrab (Yedek) · Ekran 1"
+        );
+        assert_eq!(
+            format_capture_backend("en", crate::recorder::CaptureBackend::NativeWgc, 1),
+            "WGC (DX11 · HW) · Display 2"
+        );
+        assert_eq!(
+            format_monitor_disconnected("en", 1, 0),
+            "Selected monitor (Display 2) disconnected; switched automatically to primary monitor (Display 1)."
         );
     }
 

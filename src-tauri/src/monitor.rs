@@ -158,6 +158,15 @@ impl MonitorDebounceState {
     }
 }
 
+/// Picks the highest-resolution monitor (breaking ties by refresh rate, primary flag,
+/// then lowest `output_idx`) as the fixed session canvas and FPS ceiling for `AutoFocus`.
+pub fn select_auto_focus_canvas_monitor(monitors: &[MonitorInfo]) -> Option<&MonitorInfo> {
+    monitors.iter().max_by_key(|m| {
+        let pixels = u64::from(m.width) * u64::from(m.height);
+        (pixels, m.refresh_hz, m.is_primary, std::cmp::Reverse(m.output_idx))
+    })
+}
+
 /// Resolves the desired DXGI `output_idx` against connected monitors.
 /// If a fixed monitor was disconnected, safely falls back to primary (`output_idx = 0`)
 /// and returns a localized notice string for the UI.
@@ -305,42 +314,46 @@ mod imp {
 
     pub fn list_monitors() -> Vec<MonitorInfo> {
         let mut monitors = Vec::new();
+        let mut seen_devices = std::collections::HashSet::new();
         let Ok(factory) = (unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }) else {
             return monitors;
         };
 
+        let mut global_output_idx = 0u32;
         let mut adapter_idx = 0u32;
         while let Ok(adapter) = unsafe { factory.EnumAdapters1(adapter_idx) } {
-            let mut output_idx = 0u32;
-            while let Ok(output) = unsafe { adapter.EnumOutputs(output_idx) } {
+            let mut local_idx = 0u32;
+            while let Ok(output) = unsafe { adapter.EnumOutputs(local_idx) } {
+                let current_global = global_output_idx;
+                global_output_idx += 1;
                 if let Ok(desc) = unsafe { output.GetDesc() } {
                     if desc.AttachedToDesktop.as_bool() {
                         let device_name = utf16_null_to_string(&desc.DeviceName);
-                        let coords = desc.DesktopCoordinates;
-                        let width = (coords.right - coords.left).unsigned_abs();
-                        let height = (coords.bottom - coords.top).unsigned_abs();
-                        let (display_name, refresh_hz, is_primary) =
-                            query_display_details(&device_name, output_idx);
+                        let key = device_name.to_ascii_lowercase();
+                        if seen_devices.insert(key) {
+                            let coords = desc.DesktopCoordinates;
+                            let width = (coords.right - coords.left).unsigned_abs();
+                            let height = (coords.bottom - coords.top).unsigned_abs();
+                            let (display_name, refresh_hz, is_primary) =
+                                query_display_details(&device_name, current_global);
 
-                        monitors.push(MonitorInfo {
-                            output_idx,
-                            device_name,
-                            display_name,
-                            width,
-                            height,
-                            refresh_hz,
-                            is_primary,
-                            left: coords.left,
-                            top: coords.top,
-                            right: coords.right,
-                            bottom: coords.bottom,
-                        });
+                            monitors.push(MonitorInfo {
+                                output_idx: current_global,
+                                device_name,
+                                display_name,
+                                width,
+                                height,
+                                refresh_hz,
+                                is_primary,
+                                left: coords.left,
+                                top: coords.top,
+                                right: coords.right,
+                                bottom: coords.bottom,
+                            });
+                        }
                     }
                 }
-                output_idx += 1;
-            }
-            if !monitors.is_empty() {
-                break;
+                local_idx += 1;
             }
             adapter_idx += 1;
         }
@@ -485,7 +498,9 @@ pub fn spawn_monitor_watcher(app: AppHandle) {
             }
 
             let recorder = app.state::<RecorderManager>();
-            if !recorder.is_running() {
+            let is_buf_running = recorder.is_running();
+            let is_manual_running = recorder.is_manual_recording();
+            if !is_buf_running && !is_manual_running {
                 was_auto_focus = false;
                 continue;
             }
@@ -500,6 +515,10 @@ pub fn spawn_monitor_watcher(app: AppHandle) {
 
             match settings.monitor_mode {
                 MonitorMode::AutoFocus => {
+                    // On ddagrab/gdigrab fallback, manual recording stays locked to its initial monitor.
+                    if is_manual_running && !recorder.can_hot_swap_native_monitor() {
+                        continue;
+                    }
                     if !was_auto_focus {
                         was_auto_focus = true;
                         last_click_at = None;
@@ -533,13 +552,16 @@ pub fn spawn_monitor_watcher(app: AppHandle) {
                     if let Some(switch_to) =
                         debounce.observe_with_trigger(observed, triggered_by_click, now)
                     {
-                        let _ = recorder::restart_for_monitor(&app, switch_to, None).await;
+                        let _ = recorder::switch_monitor_live_or_restart(&app, switch_to, None).await;
                         debounce.mark_switched(Instant::now());
                     }
                 }
                 MonitorMode::Fixed { output_idx } => {
                     was_auto_focus = false;
                     last_click_at = None;
+                    if is_manual_running && !is_buf_running {
+                        continue;
+                    }
                     if output_idx == 0 && current_active == 0 {
                         continue;
                     }
@@ -559,7 +581,7 @@ pub fn spawn_monitor_watcher(app: AppHandle) {
                     );
                     if target != current_active {
                         debounce.sync_active(target);
-                        let _ = recorder::restart_for_monitor(&app, target, notice).await;
+                        let _ = recorder::switch_monitor_live_or_restart(&app, target, notice).await;
                         debounce.mark_switched(Instant::now());
                     }
                 }
@@ -605,6 +627,10 @@ mod tests {
 
     #[test]
     fn switches_in_200ms_on_click_350ms_on_keyboard_with_600ms_cooldown() {
+        let monitors = sample_monitors();
+        let canvas = select_auto_focus_canvas_monitor(&monitors).unwrap();
+        assert_eq!(canvas.output_idx, 0);
+        assert_eq!(canvas.refresh_hz, 180);
         let t0 = Instant::now();
         let mut sm = MonitorDebounceState::new(
             0,
@@ -658,7 +684,9 @@ mod tests {
         let (target, notice) = resolve_target_output_idx(&MonitorMode::Fixed { output_idx: 1 }, &monitors, None);
         assert_eq!(target, 0);
         assert!(notice.is_some());
-        assert!(notice.unwrap().contains("output_idx=1"));
+        let text = notice.unwrap();
+        assert!(text.contains("Display 2"), "expected 1-based Display 2, got: {text}");
+        assert!(text.contains("Display 1"), "expected 1-based Display 1, got: {text}");
     }
 
     #[test]
@@ -669,6 +697,7 @@ mod tests {
         assert!(notice.is_none());
     }
 
+    #[cfg(windows)]
     #[test]
     fn lists_real_dxgi_monitors_on_windows() {
         let monitors = list_monitors();

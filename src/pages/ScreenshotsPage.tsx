@@ -3,10 +3,12 @@ import {
   Camera,
   Check,
   CheckCircle2,
+  CheckSquare,
   ChevronLeft,
   ChevronRight,
   Copy,
   Crop,
+  FolderHeart,
   FolderOpen,
   Image as ImageIcon,
   Loader2,
@@ -14,6 +16,9 @@ import {
   Minimize2,
   RefreshCw,
   Search,
+  Square,
+  Star,
+  Tag,
   Trash2,
   X,
   ZoomIn,
@@ -27,13 +32,17 @@ import {
   toAssetUrl,
 } from "../lib/ipc";
 import { cn, formatBytes, formatClipDate } from "../lib/utils";
-import type { AppSnapshot, ClipItem } from "../types/app";
+import type { Album, AppSnapshot, ClipItem, LibraryMetaMap } from "../types/app";
+import { AlbumFilterBar, AlbumMenuButton, AlbumPills } from "../components/ui/AlbumControls";
+import { extractAppPrefix, TagPillsEditor } from "../components/ui/TagPillsEditor";
 
 type SortMode = "newest" | "largest";
 
 interface ScreenshotsPageProps {
   snapshot: AppSnapshot | null;
   screenshots: ClipItem[];
+  libraryMeta: LibraryMetaMap;
+  albums: Album[];
   mediaVersions: Record<string, number>;
   loading: boolean;
   isTakingScreenshot: boolean;
@@ -43,11 +52,23 @@ interface ScreenshotsPageProps {
   onTakeScreenshotNow: () => void;
   onRefresh: () => void;
   onDeleted: (id: string) => void;
+  onToggleFavorite: (id: string) => void;
+  onUpdateTags: (id: string, tags: string[]) => void;
+  onUpdateAlbums: (id: string, albumIds: string[]) => void;
+  onCreateAlbum: (name: string, color?: string) => Promise<void> | void;
+  onRenameAlbum: (id: string, name: string) => Promise<void> | void;
+  onDeleteAlbum: (id: string) => Promise<void> | void;
+  onBulkAddToAlbum: (ids: string[], albumId: string) => void;
+  onBulkRemoveFromAlbum: (ids: string[], albumId: string) => void;
+  onBulkUpdateMeta: (params: { ids: string[]; favorite?: boolean; addTag?: string }) => void;
+  onBulkDelete: (items: ClipItem[]) => void;
 }
 
 export function ScreenshotsPage({
   snapshot,
   screenshots,
+  libraryMeta,
+  albums,
   mediaVersions,
   loading,
   isTakingScreenshot,
@@ -57,10 +78,32 @@ export function ScreenshotsPage({
   onTakeScreenshotNow,
   onRefresh,
   onDeleted,
+  onToggleFavorite,
+  onUpdateTags,
+  onUpdateAlbums,
+  onCreateAlbum,
+  onRenameAlbum,
+  onDeleteAlbum,
+  onBulkAddToAlbum,
+  onBulkRemoveFromAlbum,
+  onBulkUpdateMeta,
+  onBulkDelete,
 }: ScreenshotsPageProps) {
   const { t, lang } = useI18n();
+  const [activeTab, setActiveTab] = useState<"screenshots" | "gifs">("screenshots");
   const [query, setQuery] = useState("");
   const [sortMode, setSortMode] = useState<SortMode>("newest");
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const [appFilter, setAppFilter] = useState<string | null>(null);
+  const [tagFilter, setTagFilter] = useState<string | null>(null);
+  const [albumFilter, setAlbumFilter] = useState<string | null>(null);
+  const [showBulkAlbum, setShowBulkAlbum] = useState(false);
+  const [showBulkRemoveAlbum, setShowBulkRemoveAlbum] = useState(false);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [bulkTagInput, setBulkTagInput] = useState("");
+  const [showBulkTag, setShowBulkTag] = useState(false);
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -71,17 +114,63 @@ export function ScreenshotsPage({
   const [confirmModalDelete, setConfirmModalDelete] = useState(false);
   const [copyToast, setCopyToast] = useState<{ ok: boolean; text: string } | null>(null);
   const [copying, setCopying] = useState(false);
+  const [brokenThumbs, setBrokenThumbs] = useState<Set<string>>(() => new Set());
   const panDragRef = useRef<{ startX: number; startY: number; ox: number; oy: number } | null>(
     null,
   );
 
+  // Auto-close lightbox if the item was deleted externally.
+  useEffect(() => {
+    if (previewScreenshot && !screenshots.some((s) => s.id === previewScreenshot.id)) {
+      onSetPreviewScreenshot(null);
+    }
+  }, [onSetPreviewScreenshot, previewScreenshot, screenshots]);
+
   const screenshotHotkey = snapshot?.settings.screenshotHotkey ?? "Ctrl+Shift+F11";
+
+  const pngItems = useMemo(
+    () => screenshots.filter((s) => s.mediaKind !== "gif"),
+    [screenshots],
+  );
+  const gifItems = useMemo(
+    () => screenshots.filter((s) => s.mediaKind === "gif"),
+    [screenshots],
+  );
+  const activeItems = activeTab === "gifs" ? gifItems : pngItems;
+
+  const appChips = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const s of activeItems) {
+      const p = extractAppPrefix(s.fileName);
+      counts.set(p, (counts.get(p) ?? 0) + 1);
+    }
+    return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 10);
+  }, [activeItems]);
+
+  const allTags = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const s of activeItems) {
+      for (const tg of libraryMeta[s.id]?.tags ?? []) {
+        counts.set(tg, (counts.get(tg) ?? 0) + 1);
+      }
+    }
+    return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 12);
+  }, [activeItems, libraryMeta]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLocaleLowerCase(lang);
-    const list = q
-      ? screenshots.filter((item) => item.fileName.toLocaleLowerCase(lang).includes(q))
-      : [...screenshots];
+    const list = activeItems.filter((item) => {
+      const meta = libraryMeta[item.id];
+      if (favoritesOnly && !meta?.favorite) return false;
+      if (albumFilter && !(meta?.albumIds ?? []).includes(albumFilter)) return false;
+      if (appFilter && extractAppPrefix(item.fileName) !== appFilter) return false;
+      if (tagFilter && !(meta?.tags ?? []).includes(tagFilter)) return false;
+      if (!q) return true;
+      return (
+        item.fileName.toLocaleLowerCase(lang).includes(q) ||
+        (meta?.tags ?? []).some((tg) => tg.toLocaleLowerCase(lang).includes(q))
+      );
+    });
 
     if (sortMode === "largest") {
       list.sort((a, b) => b.sizeBytes - a.sizeBytes);
@@ -92,7 +181,22 @@ export function ScreenshotsPage({
       );
     }
     return list;
-  }, [screenshots, query, sortMode, lang]);
+  }, [activeItems, libraryMeta, favoritesOnly, albumFilter, appFilter, tagFilter, query, sortMode, lang]);
+
+  const toggleSelected = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+  const selectedItems = useMemo(
+    () => filtered.filter((s) => selectedIds.has(s.id)),
+    [filtered, selectedIds],
+  );
+  const allFilteredSelected =
+    filtered.length > 0 && filtered.every((s) => selectedIds.has(s.id));
 
   const currentIdx = previewScreenshot
     ? filtered.findIndex((item) => item.id === previewScreenshot.id)
@@ -153,8 +257,8 @@ export function ScreenshotsPage({
   }, [handleClosePreview, nextShot, onSetPreviewScreenshot, prevShot, previewScreenshot, zoom]);
 
   const totalSizeBytes = useMemo(
-    () => screenshots.reduce((sum, item) => sum + item.sizeBytes, 0),
-    [screenshots],
+    () => activeItems.reduce((sum, item) => sum + item.sizeBytes, 0),
+    [activeItems],
   );
 
   const handleDelete = async (item: ClipItem) => {
@@ -232,20 +336,27 @@ export function ScreenshotsPage({
         <div>
           <h1 className="text-xl font-bold tracking-tight text-ink">{t("title.screenshots")}</h1>
           <p className="mt-1 text-xs text-ink-muted">
-            {screenshots.length > 0
-              ? t("screenshots.summary", {
-                  count: screenshots.length,
-                  bytes: formatBytes(totalSizeBytes),
-                  hotkey: screenshotHotkey,
-                })
-              : t("screenshots.emptyHint", { hotkey: screenshotHotkey })}
+            {activeTab === "gifs"
+              ? activeItems.length > 0
+                ? t("gifs.summary", {
+                    count: activeItems.length,
+                    bytes: formatBytes(totalSizeBytes),
+                  })
+                : t("gifs.emptyHint")
+              : activeItems.length > 0
+                ? t("screenshots.summary", {
+                    count: activeItems.length,
+                    bytes: formatBytes(totalSizeBytes),
+                    hotkey: screenshotHotkey,
+                  })
+                : t("screenshots.emptyHint", { hotkey: screenshotHotkey })}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => void openClipsFolder("screenshots")}
+            onClick={() => void openClipsFolder(activeTab === "gifs" ? "exports" : "screenshots")}
             title={t("common.revealInFolder")}
             className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line-strong bg-elevated px-3 text-xs font-medium text-ink transition-colors hover:bg-interactive"
           >
@@ -284,38 +395,214 @@ export function ScreenshotsPage({
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="relative min-w-[200px] max-w-sm flex-1">
-          <Search className="pointer-events-none absolute start-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-subtle" />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={t("screenshots.searchPlaceholder")}
-            className="h-9 w-full rounded-lg border border-line bg-surface ps-9 pe-3 text-xs text-ink placeholder:text-ink-subtle/75 focus:border-accent/60 focus:outline-none"
-          />
-        </div>
-
-        <div className="flex items-center gap-1 rounded-lg border border-line bg-surface p-1">
-          {(
-            [
-              { id: "newest", label: t("common.sortNewest") },
-              { id: "largest", label: t("common.sortLargest") },
-            ] as const
-          ).map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              onClick={() => setSortMode(opt.id)}
+      <div className="space-y-2.5">
+        <div className="flex w-fit items-center gap-1 self-start rounded-xl border border-line bg-surface p-1">
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab("screenshots");
+              setAppFilter(null);
+              setTagFilter(null);
+              setSelectedIds(new Set());
+              setConfirmBulkDelete(false);
+            }}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors",
+              activeTab === "screenshots"
+                ? "bg-accent text-[#141008]"
+                : "text-ink-muted hover:bg-elevated hover:text-ink",
+            )}
+          >
+            <span>{t("screenshots.tabScreenshots")}</span>
+            <span
               className={cn(
-                "rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors",
-                sortMode === opt.id ? "bg-interactive text-ink" : "text-ink-muted hover:text-ink",
+                "rounded px-1.5 py-0.5 font-mono text-[10px]",
+                activeTab === "screenshots" ? "bg-[#141008]/15" : "bg-canvas text-ink-subtle",
               )}
             >
-              {opt.label}
-            </button>
-          ))}
+              {pngItems.length}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab("gifs");
+              setAppFilter(null);
+              setTagFilter(null);
+              setSelectedIds(new Set());
+              setConfirmBulkDelete(false);
+            }}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors",
+              activeTab === "gifs"
+                ? "bg-accent text-[#141008]"
+                : "text-ink-muted hover:bg-elevated hover:text-ink",
+            )}
+          >
+            <span>{t("screenshots.tabGifs")}</span>
+            <span
+              className={cn(
+                "rounded px-1.5 py-0.5 font-mono text-[10px]",
+                activeTab === "gifs" ? "bg-[#141008]/15" : "bg-canvas text-ink-subtle",
+              )}
+            >
+              {gifItems.length}
+            </span>
+          </button>
         </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="relative min-w-[200px] max-w-sm flex-1">
+            <Search className="pointer-events-none absolute start-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-subtle" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={t("screenshots.searchPlaceholder")}
+              className="h-9 w-full rounded-lg border border-line bg-surface ps-9 pe-8 text-xs text-ink placeholder:text-ink-subtle/75 focus:border-accent/60 focus:outline-none"
+            />
+            {query && (
+              <button
+                type="button"
+                aria-label={t("common.close")}
+                onClick={() => setQuery("")}
+                className="absolute end-2.5 top-1/2 -translate-y-1/2 text-ink-subtle hover:text-ink"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1 rounded-lg border border-line bg-surface p-1">
+              <button
+                type="button"
+                onClick={() => setFavoritesOnly(false)}
+                className={cn(
+                  "rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors",
+                  !favoritesOnly ? "bg-interactive text-ink" : "text-ink-muted hover:text-ink",
+                )}
+              >
+                {t("library.filterAll")}
+              </button>
+              <button
+                type="button"
+                onClick={() => setFavoritesOnly(true)}
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors",
+                  favoritesOnly
+                    ? "bg-accent-soft text-accent-bright"
+                    : "text-ink-muted hover:text-ink",
+                )}
+              >
+                <Star className={cn("h-3 w-3", favoritesOnly && "fill-current")} />
+                {t("library.filterFavorites")}
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setSelectMode((prev) => !prev);
+                setSelectedIds(new Set());
+                setShowBulkTag(false);
+                setConfirmBulkDelete(false);
+              }}
+              className={cn(
+                "inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium transition-colors",
+                selectMode
+                  ? "border-accent/60 bg-accent-soft text-accent-bright"
+                  : "border-line bg-surface text-ink-muted hover:text-ink",
+              )}
+            >
+              <CheckSquare className="h-3.5 w-3.5" />
+              {selectMode ? t("library.doneSelect") : t("library.selectMode")}
+            </button>
+
+            <div className="flex items-center gap-1 rounded-lg border border-line bg-surface p-1">
+              {(
+                [
+                  { id: "newest", label: t("common.sortNewest") },
+                  { id: "largest", label: t("common.sortLargest") },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setSortMode(opt.id)}
+                  className={cn(
+                    "rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors",
+                    sortMode === opt.id ? "bg-interactive text-ink" : "text-ink-muted hover:text-ink",
+                  )}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {(appChips.length > 1 || allTags.length > 0) && (
+          <div className="flex flex-wrap items-center gap-2">
+            {appChips.length > 1 && (
+              <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+                <button
+                  type="button"
+                  onClick={() => setAppFilter(null)}
+                  className={cn(
+                    "shrink-0 rounded-full border px-2.5 py-0.5 text-[10px] font-medium transition-colors",
+                    appFilter === null
+                      ? "border-accent/55 bg-accent-soft text-accent-bright"
+                      : "border-line bg-surface text-ink-muted hover:text-ink",
+                  )}
+                >
+                  {t("library.filterAll")}
+                </button>
+                {appChips.map(([prefix, cnt]) => (
+                  <button
+                    key={prefix}
+                    type="button"
+                    onClick={() => setAppFilter((prev) => (prev === prefix ? null : prefix))}
+                    className={cn(
+                      "shrink-0 rounded-full border px-2.5 py-0.5 text-[10px] font-medium transition-colors",
+                      appFilter === prefix
+                        ? "border-accent/55 bg-accent-soft text-accent-bright"
+                        : "border-line bg-surface text-ink-muted hover:text-ink",
+                    )}
+                  >
+                    {prefix} <span className="opacity-65">({cnt})</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {allTags.map(([tg]) => (
+              <button
+                key={tg}
+                type="button"
+                onClick={() => setTagFilter((prev) => (prev === tg ? null : tg))}
+                className={cn(
+                  "shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-medium transition-colors",
+                  tagFilter === tg
+                    ? "border-sky-400/60 bg-sky-400/15 text-sky-300"
+                    : "border-line bg-surface text-ink-muted hover:text-ink",
+                )}
+              >
+                #{tg}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <AlbumFilterBar
+          albums={albums}
+          items={activeItems}
+          libraryMeta={libraryMeta}
+          activeAlbumId={albumFilter}
+          onSelectAlbum={setAlbumFilter}
+          onCreateAlbum={onCreateAlbum}
+          onRenameAlbum={onRenameAlbum}
+          onDeleteAlbum={onDeleteAlbum}
+        />
       </div>
 
       {actionError && (
@@ -324,20 +611,30 @@ export function ScreenshotsPage({
         </div>
       )}
 
-      {filtered.length === 0 ? (
+      {loading && activeItems.length === 0 ? (
+        <div className="flex flex-1 items-center justify-center py-20 text-ink-subtle">
+          <Loader2 className="h-6 w-6 animate-spin text-accent-bright" />
+        </div>
+      ) : filtered.length === 0 ? (
         <section className="relative flex min-h-[300px] flex-1 flex-col items-center justify-center overflow-hidden rounded-2xl border border-line bg-[radial-gradient(ellipse_at_top,rgba(245,166,35,0.08),transparent_58%),#101319] px-6 py-12 text-center">
           <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl border border-accent/25 bg-accent-soft text-accent-bright">
             <ImageIcon className="h-7 w-7" />
           </div>
           <h2 className="text-lg font-semibold tracking-tight text-ink">
-            {query ? t("screenshots.noMatch") : t("screenshots.emptyTitle")}
+            {query
+              ? t("screenshots.noMatch")
+              : activeTab === "gifs"
+                ? t("gifs.emptyTitle")
+                : t("screenshots.emptyTitle")}
           </h2>
           <p className="mt-2 max-w-md text-xs leading-relaxed text-ink-muted">
             {query
               ? t("screenshots.noMatchDesc")
-              : t("screenshots.emptyDesc", { hotkey: screenshotHotkey })}
+              : activeTab === "gifs"
+                ? t("gifs.emptyDesc")
+                : t("screenshots.emptyDesc", { hotkey: screenshotHotkey })}
           </p>
-          {!query && (
+          {!query && activeTab === "screenshots" && (
             <button
               type="button"
               disabled={isTakingScreenshot}
@@ -356,25 +653,58 @@ export function ScreenshotsPage({
             const imgUrl = ver ? `${toAssetUrl(item.path)}?v=${ver}` : toAssetUrl(item.path);
             const isConfirming = confirmDeleteId === item.id;
             const isDeleting = deletingId === item.id;
+            const isGif = item.mediaKind === "gif";
             const resolutionBadge =
-              item.width && item.height ? `${item.width}×${item.height}` : "PNG";
+              item.width && item.height
+                ? `${item.width}×${item.height}`
+                : isGif
+                  ? "GIF"
+                  : "PNG";
+            const meta = libraryMeta[item.id];
+            const isFav = Boolean(meta?.favorite);
+            const isSelected = selectedIds.has(item.id);
 
             return (
               <article
                 key={item.id}
-                className="group flex flex-col overflow-hidden rounded-xl border border-line bg-surface transition-all hover:border-accent/45 hover:bg-elevated/80"
+                className={cn(
+                  "group relative flex flex-col overflow-hidden rounded-xl border bg-surface transition-all hover:bg-elevated/80",
+                  isSelected
+                    ? "border-accent ring-1 ring-accent/50"
+                    : "border-line hover:border-accent/45",
+                )}
               >
-                <button
-                  type="button"
-                  onClick={() => onSetPreviewScreenshot(item)}
-                  className="relative aspect-video w-full overflow-hidden bg-[#0a0c10] text-start"
-                >
-                  <img
-                    src={imgUrl}
-                    alt={item.fileName}
-                    loading="lazy"
-                    className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-                  />
+                <div className="relative aspect-video w-full overflow-hidden bg-[#0a0c10]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (selectMode) {
+                        toggleSelected(item.id);
+                      } else {
+                        onSetPreviewScreenshot(item);
+                      }
+                    }}
+                    className="h-full w-full text-start"
+                  >
+                  {brokenThumbs.has(item.id) ? (
+                    <div className="flex h-full w-full items-center justify-center text-ink-subtle">
+                      <ImageIcon className="h-7 w-7 opacity-40" />
+                    </div>
+                  ) : (
+                    <img
+                      src={imgUrl}
+                      alt={item.fileName}
+                      loading="lazy"
+                      onError={() =>
+                        setBrokenThumbs((prev) => {
+                          const next = new Set(prev);
+                          next.add(item.id);
+                          return next;
+                        })
+                      }
+                      className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                    />
+                  )}
 
                   <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-black/20" />
 
@@ -386,24 +716,85 @@ export function ScreenshotsPage({
 
                   <span className="absolute start-2.5 top-2.5 inline-flex items-center gap-1 rounded bg-accent/90 px-1.5 py-0.5 text-[10px] font-semibold text-[#141008]">
                     <ImageIcon className="h-2.5 w-2.5" />
-                    {t("screenshots.badge")}
+                    {isGif ? "GIF" : t("screenshots.badge")}
                   </span>
 
                   <span className="absolute bottom-2.5 end-2.5 rounded bg-black/80 px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-white">
                     {resolutionBadge}
                   </span>
-                </button>
+                  </button>
+                  <div className="absolute end-2.5 top-2.5">
+                    {selectMode ? (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleSelected(item.id);
+                        }}
+                        className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/25 bg-black/75 text-accent-bright"
+                      >
+                        {isSelected ? (
+                          <CheckSquare className="h-4 w-4" />
+                        ) : (
+                          <Square className="h-4 w-4 text-white/75" />
+                        )}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleFavorite(item.id);
+                        }}
+                        title={t("library.toggleFavorite")}
+                        aria-label={t("library.toggleFavorite")}
+                        className={cn(
+                          "flex h-7 w-7 items-center justify-center rounded-lg border transition-colors",
+                          isFav
+                            ? "border-accent/60 bg-black/80 text-accent-bright"
+                            : "border-white/20 bg-black/65 text-white/75 opacity-0 hover:text-accent-bright group-hover:opacity-100",
+                        )}
+                      >
+                        <Star className={cn("h-3.5 w-3.5", isFav && "fill-current")} />
+                      </button>
+                    )}
+                  </div>
+                </div>
 
                 <div className="flex flex-1 flex-col gap-2.5 p-3">
                   <div className="min-w-0">
                     <p className="truncate text-xs font-semibold text-ink" title={item.fileName}>
-                      {item.fileName.replace(/\.png$/i, "")}
+                      {item.fileName.replace(/\.(png|gif)$/i, "")}
                     </p>
                     <p className="mt-0.5 flex items-center gap-2 text-[11px] tabular-nums text-ink-subtle">
                       <span>{formatClipDate(item.createdAtUnixSecs, lang)}</span>
                       <span>·</span>
                       <span className="font-mono">{formatBytes(item.sizeBytes)}</span>
                     </p>
+                    {((meta?.tags ?? []).length > 0 || (meta?.albumIds ?? []).length > 0) && (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                        <AlbumPills
+                          albums={albums}
+                          assignedIds={meta?.albumIds ?? []}
+                          onRemove={(albumId) =>
+                            onUpdateAlbums(
+                              item.id,
+                              (meta?.albumIds ?? []).filter((x) => x !== albumId),
+                            )
+                          }
+                          compact
+                          maxVisible={3}
+                        />
+                        {(meta?.tags ?? []).slice(0, 3).map((tg) => (
+                          <span
+                            key={tg}
+                            className="rounded border border-accent/30 bg-accent-soft px-1.5 py-px text-[9px] font-medium text-accent-bright"
+                          >
+                            #{tg}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
                   <div className="mt-auto flex items-center gap-1.5 border-t border-line pt-2.5">
@@ -416,16 +807,26 @@ export function ScreenshotsPage({
                       {t("common.preview")}
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={() => onEditScreenshot(item)}
-                      title={t("screenshots.crop")}
-                      aria-label={t("screenshots.crop")}
-                      className="inline-flex items-center justify-center gap-1 rounded-lg border border-line bg-canvas px-2 py-1.5 text-[11px] font-medium text-ink-muted transition-colors hover:border-accent/45 hover:bg-interactive hover:text-accent-bright"
-                    >
-                      <Crop className="h-3 w-3" />
-                      {t("screenshots.crop")}
-                    </button>
+                    {!isGif && (
+                      <button
+                        type="button"
+                        onClick={() => onEditScreenshot(item)}
+                        title={t("screenshots.crop")}
+                        aria-label={t("screenshots.crop")}
+                        className="inline-flex items-center justify-center gap-1 rounded-lg border border-line bg-canvas px-2 py-1.5 text-[11px] font-medium text-ink-muted transition-colors hover:border-accent/45 hover:bg-interactive hover:text-accent-bright"
+                      >
+                        <Crop className="h-3 w-3" />
+                        {t("screenshots.crop")}
+                      </button>
+                    )}
+
+                    <AlbumMenuButton
+                      albums={albums}
+                      assignedIds={meta?.albumIds ?? []}
+                      onChange={(next) => onUpdateAlbums(item.id, next)}
+                      onCreateAlbum={onCreateAlbum}
+                      compact
+                    />
 
                     <button
                       type="button"
@@ -480,6 +881,230 @@ export function ScreenshotsPage({
         </div>
       )}
 
+      {selectMode && (
+        <div className="sticky bottom-0 z-30 mt-auto flex flex-wrap items-center justify-between gap-2 rounded-xl border border-accent/40 bg-[#151a23]/95 px-4 py-2.5 shadow-2xl">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                if (allFilteredSelected) {
+                  setSelectedIds(new Set());
+                } else {
+                  setSelectedIds(new Set(filtered.map((s) => s.id)));
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-md border border-line-strong bg-elevated px-2.5 py-1 text-[11px] font-medium text-ink hover:bg-interactive"
+            >
+              {allFilteredSelected ? (
+                <CheckSquare className="h-3.5 w-3.5 text-accent-bright" />
+              ) : (
+                <Square className="h-3.5 w-3.5" />
+              )}
+              {t("library.selectAllFiltered")}
+            </button>
+            <span className="font-mono text-xs text-ink-muted">
+              {t("library.selectedCount", { count: selectedItems.length })}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              disabled={selectedItems.length === 0}
+              onClick={() =>
+                onBulkUpdateMeta({
+                  ids: selectedItems.map((s) => s.id),
+                  favorite: true,
+                })
+              }
+              className="inline-flex h-8 items-center gap-1 rounded-lg border border-line-strong bg-elevated px-2.5 text-[11px] font-medium text-ink hover:border-accent/45 disabled:opacity-40"
+            >
+              <Star className="h-3 w-3 text-accent-bright" />
+              {t("library.bulkFavorite")}
+            </button>
+            <button
+              type="button"
+              disabled={selectedItems.length === 0}
+              onClick={() =>
+                onBulkUpdateMeta({
+                  ids: selectedItems.map((s) => s.id),
+                  favorite: false,
+                })
+              }
+              className="inline-flex h-8 items-center gap-1 rounded-lg border border-line-strong bg-elevated px-2.5 text-[11px] font-medium text-ink-muted hover:text-ink disabled:opacity-40"
+            >
+              {t("library.bulkUnfavorite")}
+            </button>
+            {showBulkTag ? (
+              <div className="flex items-center gap-1">
+                <input
+                  type="text"
+                  autoFocus
+                  maxLength={24}
+                  value={bulkTagInput}
+                  onChange={(e) => setBulkTagInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && bulkTagInput.trim()) {
+                      onBulkUpdateMeta({
+                        ids: selectedItems.map((s) => s.id),
+                        addTag: bulkTagInput.trim(),
+                      });
+                      setBulkTagInput("");
+                      setShowBulkTag(false);
+                    }
+                  }}
+                  placeholder={t("library.tagPlaceholder")}
+                  className="h-8 w-28 rounded-lg border border-accent/50 bg-canvas px-2 text-xs text-ink focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (bulkTagInput.trim()) {
+                      onBulkUpdateMeta({
+                        ids: selectedItems.map((s) => s.id),
+                        addTag: bulkTagInput.trim(),
+                      });
+                    }
+                    setBulkTagInput("");
+                    setShowBulkTag(false);
+                  }}
+                  className="inline-flex h-8 items-center rounded-lg bg-accent px-2 text-xs font-semibold text-[#141008]"
+                >
+                  <Check className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={selectedItems.length === 0}
+                onClick={() => setShowBulkTag(true)}
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-line-strong bg-elevated px-2.5 text-[11px] font-medium text-ink hover:bg-interactive disabled:opacity-40"
+              >
+                <Tag className="h-3 w-3" />
+                {t("library.bulkAddTag")}
+              </button>
+            )}
+            <div className="relative">
+              <button
+                type="button"
+                disabled={selectedItems.length === 0 || albums.length === 0}
+                onClick={() => {
+                  setShowBulkRemoveAlbum(false);
+                  setShowBulkAlbum((prev) => !prev);
+                }}
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-line-strong bg-elevated px-2.5 text-[11px] font-medium text-ink hover:bg-interactive disabled:opacity-40"
+              >
+                <FolderHeart className="h-3 w-3 text-accent-bright" />
+                {t("albums.bulkAdd")}
+              </button>
+              {showBulkAlbum && albums.length > 0 && (
+                <div className="absolute bottom-full end-0 mb-1.5 w-48 rounded-xl border border-line-strong bg-[#151a23] p-1.5 shadow-2xl">
+                  {albums.map((alb) => (
+                    <button
+                      key={alb.id}
+                      type="button"
+                      onClick={() => {
+                        onBulkAddToAlbum(
+                          selectedItems.map((s) => s.id),
+                          alb.id,
+                        );
+                        setShowBulkAlbum(false);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-ink hover:bg-elevated"
+                    >
+                      <span
+                        className="h-2.5 w-2.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: alb.color }}
+                      />
+                      <span className="truncate">{alb.name}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="relative">
+              <button
+                type="button"
+                disabled={selectedItems.length === 0 || albums.length === 0}
+                onClick={() => {
+                  if (albumFilter) {
+                    onBulkRemoveFromAlbum(
+                      selectedItems.map((s) => s.id),
+                      albumFilter,
+                    );
+                    setShowBulkRemoveAlbum(false);
+                  } else {
+                    setShowBulkAlbum(false);
+                    setShowBulkRemoveAlbum((prev) => !prev);
+                  }
+                }}
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-line-strong bg-elevated px-2.5 text-[11px] font-medium text-ink-muted hover:border-[#ff4557]/40 hover:text-[#ff9aa4] disabled:opacity-40"
+              >
+                <X className="h-3 w-3" />
+                {t("albums.bulkRemove")}
+              </button>
+              {showBulkRemoveAlbum && !albumFilter && albums.length > 0 && (
+                <div className="absolute bottom-full end-0 mb-1.5 w-48 rounded-xl border border-line-strong bg-[#151a23] p-1.5 shadow-2xl">
+                  {albums.map((alb) => (
+                    <button
+                      key={alb.id}
+                      type="button"
+                      onClick={() => {
+                        onBulkRemoveFromAlbum(
+                          selectedItems.map((s) => s.id),
+                          alb.id,
+                        );
+                        setShowBulkRemoveAlbum(false);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-ink hover:bg-elevated"
+                    >
+                      <span
+                        className="h-2.5 w-2.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: alb.color }}
+                      />
+                      <span className="truncate">{alb.name}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            {confirmBulkDelete ? (
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onBulkDelete(selectedItems);
+                    setSelectedIds(new Set());
+                    setConfirmBulkDelete(false);
+                    setSelectMode(false);
+                  }}
+                  className="inline-flex h-8 items-center gap-1 rounded-lg bg-rec px-2.5 text-[11px] font-semibold text-white"
+                >
+                  <Check className="h-3.5 w-3.5" />
+                  {t("common.confirmDelete")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmBulkDelete(false)}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-canvas text-ink-muted"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={selectedItems.length === 0}
+                onClick={() => setConfirmBulkDelete(true)}
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#ff4557]/35 bg-rec-soft px-2.5 text-[11px] font-semibold text-[#ff9aa4] disabled:opacity-40"
+              >
+                <Trash2 className="h-3 w-3" />
+                {t("library.bulkDelete")}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {previewScreenshot && (
         <div
           role="dialog"
@@ -513,6 +1138,54 @@ export function ScreenshotsPage({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <TagPillsEditor
+                tags={libraryMeta[previewScreenshot.id]?.tags ?? []}
+                onChange={(next) => onUpdateTags(previewScreenshot.id, next)}
+                compact
+                darkSurface
+              />
+              <AlbumPills
+                albums={albums}
+                assignedIds={libraryMeta[previewScreenshot.id]?.albumIds ?? []}
+                onRemove={(albumId) =>
+                  onUpdateAlbums(
+                    previewScreenshot.id,
+                    (libraryMeta[previewScreenshot.id]?.albumIds ?? []).filter(
+                      (x) => x !== albumId,
+                    ),
+                  )
+                }
+                compact
+                darkSurface
+                maxVisible={3}
+              />
+              <AlbumMenuButton
+                albums={albums}
+                assignedIds={libraryMeta[previewScreenshot.id]?.albumIds ?? []}
+                onChange={(next) => onUpdateAlbums(previewScreenshot.id, next)}
+                onCreateAlbum={onCreateAlbum}
+                compact
+                darkSurface
+              />
+              <button
+                type="button"
+                onClick={() => onToggleFavorite(previewScreenshot.id)}
+                title={t("library.toggleFavorite")}
+                aria-label={t("library.toggleFavorite")}
+                className={cn(
+                  "inline-flex h-8 w-8 items-center justify-center rounded-lg border transition-colors",
+                  libraryMeta[previewScreenshot.id]?.favorite
+                    ? "border-accent/60 bg-accent-soft text-accent-bright"
+                    : "border-white/15 bg-black/45 text-white/80 hover:text-accent-bright",
+                )}
+              >
+                <Star
+                  className={cn(
+                    "h-3.5 w-3.5",
+                    libraryMeta[previewScreenshot.id]?.favorite && "fill-current",
+                  )}
+                />
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -538,28 +1211,32 @@ export function ScreenshotsPage({
                 )}
               </button>
 
-              <button
-                type="button"
-                onClick={() => onEditScreenshot(previewScreenshot)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 text-xs font-semibold text-[#141008] hover:bg-accent-bright"
-              >
-                <Crop className="h-3.5 w-3.5" />
-                {t("screenshots.crop")}
-              </button>
+              {previewScreenshot.mediaKind !== "gif" && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onEditScreenshot(previewScreenshot)}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 text-xs font-semibold text-[#141008] hover:bg-accent-bright"
+                  >
+                    <Crop className="h-3.5 w-3.5" />
+                    {t("screenshots.crop")}
+                  </button>
 
-              <button
-                type="button"
-                disabled={copying}
-                onClick={() => void handleCopyImage(previewScreenshot)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-accent/40 bg-accent-soft px-3 text-xs font-semibold text-accent-bright hover:bg-accent/25 disabled:opacity-50"
-              >
-                {copying ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Copy className="h-3.5 w-3.5" />
-                )}
-                {t("screenshots.copyImage")}
-              </button>
+                  <button
+                    type="button"
+                    disabled={copying}
+                    onClick={() => void handleCopyImage(previewScreenshot)}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-accent/40 bg-accent-soft px-3 text-xs font-semibold text-accent-bright hover:bg-accent/25 disabled:opacity-50"
+                  >
+                    {copying ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                    {t("screenshots.copyImage")}
+                  </button>
+                </>
+              )}
 
               <button
                 type="button"
@@ -663,7 +1340,7 @@ export function ScreenshotsPage({
                   aria-label={t("viewer.prevClip")}
                   className="absolute start-4 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-white/15 bg-black/65 text-white transition-colors hover:bg-black/90 disabled:cursor-not-allowed disabled:opacity-25"
                 >
-                  <ChevronLeft className="h-5 w-5" />
+                  <ChevronLeft className="h-5 w-5 rtl:rotate-180" />
                 </button>
                 <button
                   type="button"
@@ -673,15 +1350,17 @@ export function ScreenshotsPage({
                   aria-label={t("viewer.nextClip")}
                   className="absolute end-4 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-white/15 bg-black/65 text-white transition-colors hover:bg-black/90 disabled:cursor-not-allowed disabled:opacity-25"
                 >
-                  <ChevronRight className="h-5 w-5" />
+                  <ChevronRight className="h-5 w-5 rtl:rotate-180" />
                 </button>
               </>
             )}
 
             {copyToast && (
               <div
+                role="status"
+                aria-live="polite"
                 className={cn(
-                  "absolute bottom-5 start-1/2 flex -translate-x-1/2 items-center gap-2 rounded-lg border px-3 py-1.5 text-xs shadow-xl",
+                  "absolute bottom-5 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-lg border px-3 py-1.5 text-xs shadow-xl",
                   copyToast.ok
                     ? "border-ok/40 bg-[#102418] text-[#6ee7a0]"
                     : "border-[#ff4557]/45 bg-[#2a1216] text-[#ff9aa4]",

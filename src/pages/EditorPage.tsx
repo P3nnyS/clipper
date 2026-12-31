@@ -6,8 +6,10 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Crop,
   Film,
+  FolderOpen,
   HelpCircle,
   Loader2,
   Maximize2,
@@ -17,32 +19,46 @@ import {
   Repeat,
   RotateCcw,
   Scissors,
+  Share2,
+  SlidersHorizontal,
+  Star,
   Trash2,
   Undo2,
   Volume2,
   VolumeX,
+  X,
 } from "lucide-react";
 import { CropOverlay } from "../components/editor/CropOverlay";
 import { ScreenshotCropView } from "../components/editor/ScreenshotCropView";
+import { AlbumMenuButton, AlbumPills } from "../components/ui/AlbumControls";
+import { TagPillsEditor } from "../components/ui/TagPillsEditor";
 import {
   type PlaybackRangeConstraint,
   releaseVideoElement,
   useVideoPlayback,
 } from "../hooks/useVideoPlayback";
+import { useHorizontalStripScroll } from "../hooks/useHorizontalStripScroll";
 import { useI18n } from "../i18n";
 import {
+  exportGif,
   getEditorTimelineAssets,
+  openClipsFolder,
+  prepareMicEffectPreview,
+  revealClipInFolder,
   saveVideoFramePng,
   toAssetUrl,
   trimClip,
 } from "../lib/ipc";
 import { cn, formatBytes, formatDuration, formatTimePrecise } from "../lib/utils";
 import type {
+  Album,
+  AudioMixOptions,
   ClipItem,
   CropEffect,
   CropRegion,
   CropScope,
   EditorTimelineAssets,
+  LibraryMetaMap,
   NavPage,
   SpotlightStrength,
   TimeRange,
@@ -56,11 +72,18 @@ interface EditorPageProps {
   screenshots: ClipItem[];
   selectedClip: ClipItem | null;
   selectedScreenshot: ClipItem | null;
+  libraryMeta: LibraryMetaMap;
+  albums: Album[];
   mediaVersions: Record<string, number>;
+  clipsDir?: string;
   activeEncoderName?: string;
+  onToggleFavorite: (id: string) => void;
+  onUpdateTags: (id: string, tags: string[]) => void;
+  onUpdateAlbums: (id: string, albumIds: string[]) => void;
+  onCreateAlbum: (name: string, color?: string) => Promise<void> | void;
   onSelectClip: (clip: ClipItem) => void;
   onSelectScreenshot: (item: ClipItem) => void;
-  onClipUpdated: (clip: ClipItem) => void;
+  onClipUpdated: (clip: ClipItem, overwritten?: boolean) => void;
   onScreenshotUpdated: (item: ClipItem, overwritten: boolean) => void;
   onNavigate: (page: NavPage) => void;
 }
@@ -75,6 +98,22 @@ interface EditorSegment {
 const MIN_TRIM_GAP_SECS = 0.3;
 const MIN_SPLIT_PIECE_SECS = 0.25;
 const SPEED_OPTIONS = [0.25, 0.5, 1, 1.5, 2] as const;
+const EXPORT_SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
+const TARGET_SIZE_PRESETS = [0, 10, 25, 50] as const;
+const GIF_WIDTH_OPTIONS = [480, 640, 720] as const;
+const GIF_FPS_OPTIONS = [15, 20, 24] as const;
+const FADE_OPTIONS = [0, 0.5, 1, 2, 3] as const;
+const DEFAULT_AUDIO_MIX: AudioMixOptions = {
+  systemVolumePct: 100,
+  micVolumePct: 100,
+  muteSystem: false,
+  muteMic: false,
+  volumePct: 100,
+  fadeInSecs: 0,
+  fadeOutSecs: 0,
+  normalizeAudio: false,
+  micEffect: "off",
+};
 const DEFAULT_CROP_REGION: CropRegion = {
   x: 0.15,
   y: 0.15,
@@ -109,8 +148,15 @@ export function EditorPage({
   screenshots,
   selectedClip,
   selectedScreenshot,
+  libraryMeta,
+  albums,
   mediaVersions,
+  clipsDir = "",
   activeEncoderName,
+  onToggleFavorite,
+  onUpdateTags,
+  onUpdateAlbums,
+  onCreateAlbum,
   onSelectClip,
   onSelectScreenshot,
   onClipUpdated,
@@ -120,14 +166,34 @@ export function EditorPage({
   const { t } = useI18n();
   const playerContainerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const sysAudioRef = useRef<HTMLAudioElement | null>(null);
+  const micAudioRef = useRef<HTMLAudioElement | null>(null);
+  const singleAudioRef = useRef<HTMLAudioElement | null>(null);
+  const syncedAudioRefs = useRef<Array<HTMLAudioElement | null>>([]);
+  const audioPanelRef = useRef<HTMLDivElement | null>(null);
   const timelineRef = useRef<HTMLDivElement | null>(null);
-  const stripScrollRef = useRef<HTMLDivElement | null>(null);
   const shortcutsRef = useRef<HTMLDivElement | null>(null);
   const activeDragRef = useRef<
     "start" | "end" | "playhead" | "effect-start" | "effect-end" | "effect-band" | null
   >(null);
   const effectBandOriginRef = useRef<{ start: number; end: number; anchor: number } | null>(null);
   const nextSegIdRef = useRef(2);
+  const isMountedRef = useRef(true);
+  const loadedClipKeyRef = useRef<string>("");
+  const overwriteTimerRef = useRef<number | null>(null);
+  const segmentsRef = useRef<EditorSegment[]>([]);
+  const undoStackRef = useRef<EditorSegment[][]>([]);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (overwriteTimerRef.current !== null) {
+        window.clearTimeout(overwriteTimerRef.current);
+        overwriteTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const [duration, setDuration] = useState(0);
   const [muted, setMuted] = useState(false);
@@ -136,6 +202,22 @@ export function EditorPage({
   const [loopRange, setLoopRange] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [audioPanelOpen, setAudioPanelOpen] = useState(false);
+  const [audioMix, setAudioMix] = useState<AudioMixOptions>(DEFAULT_AUDIO_MIX);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [exportSpeed, setExportSpeed] = useState<number>(1);
+  const [targetSizePreset, setTargetSizePreset] = useState<number>(0);
+  const [customTargetMb, setCustomTargetMb] = useState<string>("15");
+  const [useCustomTarget, setUseCustomTarget] = useState(false);
+  const [downscale720p, setDownscale720p] = useState(false);
+  const [gifWidth, setGifWidth] = useState<number>(640);
+  const [gifFps, setGifFps] = useState<number>(20);
+  const [isExportingGif, setIsExportingGif] = useState(false);
+  const [lastExportInfo, setLastExportInfo] = useState<{
+    path: string;
+    label: string;
+    isGif: boolean;
+  } | null>(null);
   const [trimStart, setTrimStart] = useState(0);
   const [trimEnd, setTrimEnd] = useState(0);
   const [effectStart, setEffectStart] = useState(0);
@@ -162,21 +244,32 @@ export function EditorPage({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [releaseVideoForOverwrite, setReleaseVideoForOverwrite] = useState(false);
-  const [canScrollLeft, setCanScrollLeft] = useState(false);
-  const [canScrollRight, setCanScrollRight] = useState(false);
 
   const [segments, setSegments] = useState<EditorSegment[]>([]);
+  segmentsRef.current = segments;
   const [selectedSegmentId, setSelectedSegmentId] = useState<number | null>(null);
   const [undoStack, setUndoStack] = useState<EditorSegment[][]>([]);
+  undoStackRef.current = undoStack;
 
   const [timelineAssets, setTimelineAssets] = useState<EditorTimelineAssets | null>(null);
   const [assetsLoading, setAssetsLoading] = useState(false);
   const [stripBroken, setStripBroken] = useState(false);
+  const [effectAudioPath, setEffectAudioPath] = useState<string>("");
+  const [isPreparingMicFx, setIsPreparingMicFx] = useState(false);
 
   const videoClips = useMemo(
     () => clips.filter((item) => item.mediaKind !== "screenshot" && !item.isProcessing),
     [clips],
   );
+  const {
+    stripRef: stripScrollRef,
+    isDragging: isStripDragging,
+    canScrollLeft,
+    canScrollRight,
+    canScroll,
+    scrollByStep: scrollStrip,
+    stripEventProps,
+  } = useHorizontalStripScroll(videoClips.length);
   const clip =
     (selectedClip && selectedClip.mediaKind !== "screenshot" && !selectedClip.isProcessing
       ? selectedClip
@@ -216,10 +309,70 @@ export function EditorPage({
     return { keptRanges: kept, skippedRanges: skipped, netKeptDuration: total };
   }, [duration, segments, trimEnd, trimStart]);
 
-  const isMultiSegmentCut = keptRanges.length > 1;
-  const requiresFrameAccurate = isMultiSegmentCut || cropEnabled;
+  const isMultiTrack = Boolean(
+    timelineAssets &&
+      timelineAssets.audioTrackCount >= 3 &&
+      timelineAssets.systemAudioPath &&
+      timelineAssets.micAudioPath,
+  );
+  const hasCustomAudioMix = useMemo(() => {
+    if (
+      audioMix.fadeInSecs > 0.01 ||
+      audioMix.fadeOutSecs > 0.01 ||
+      audioMix.normalizeAudio ||
+      audioMix.micEffect !== "off"
+    ) {
+      return true;
+    }
+    if (isMultiTrack) {
+      return (
+        audioMix.systemVolumePct !== 100 ||
+        audioMix.micVolumePct !== 100 ||
+        audioMix.muteSystem ||
+        audioMix.muteMic
+      );
+    }
+    return audioMix.volumePct !== 100;
+  }, [audioMix, isMultiTrack]);
 
-  // Auto-switch to Frame-Accurate when cutting out middle segments or enabling Crop/Spotlight.
+  const isCustomExportSpeed = Math.abs(exportSpeed - 1) > 0.01;
+  const isMultiSegmentCut = keptRanges.length > 1;
+  const requiresFrameAccurate =
+    isMultiSegmentCut || cropEnabled || hasCustomAudioMix || isCustomExportSpeed;
+
+  const effectiveTargetMb = useMemo(() => {
+    if (useCustomTarget) {
+      const parsed = Number(customTargetMb);
+      return Number.isFinite(parsed) && parsed >= 0.5 ? parsed : null;
+    }
+    return targetSizePreset > 0 ? targetSizePreset : null;
+  }, [customTargetMb, targetSizePreset, useCustomTarget]);
+
+  const outputDurationSecs = Math.max(0.1, netKeptDuration / Math.max(0.25, exportSpeed));
+
+  const targetBitrateEstimate = useMemo(() => {
+    if (!effectiveTargetMb) return null;
+    const safeTotalKbps =
+      ((effectiveTargetMb * 1024 * 1024 * 8) / 1000 / outputDurationSecs) * 0.91;
+    const hasAud =
+      !muteExportAudio &&
+      (timelineAssets ? timelineAssets.audioTrackCount > 0 : true);
+    const audioKbps = !hasAud
+      ? 0
+      : safeTotalKbps < 1000
+        ? 64
+        : safeTotalKbps < 1800
+          ? 96
+          : 128;
+    const videoKbps = Math.max(120, Math.floor(safeTotalKbps - audioKbps));
+    return {
+      videoKbps,
+      audioKbps,
+      low: videoKbps < 900,
+    };
+  }, [effectiveTargetMb, muteExportAudio, outputDurationSecs, timelineAssets]);
+
+  // Auto-switch to Frame-Accurate when cutting out middle segments, enabling Crop/Spotlight, or customizing audio mix.
   useEffect(() => {
     if (requiresFrameAccurate && trimMode === "lossless_copy") {
       setTrimMode("frame_accurate");
@@ -228,6 +381,19 @@ export function EditorPage({
       setAutoModeWarning(false);
     }
   }, [requiresFrameAccurate, trimMode]);
+
+  const singleFxActive =
+    !isMultiTrack && audioMix.micEffect !== "off" && effectAudioPath.length > 0;
+
+  useEffect(() => {
+    if (isMultiTrack) {
+      syncedAudioRefs.current = [sysAudioRef.current, micAudioRef.current];
+    } else if (singleFxActive) {
+      syncedAudioRefs.current = [singleAudioRef.current];
+    } else {
+      syncedAudioRefs.current = [];
+    }
+  });
 
   const constraintRef = useRef<PlaybackRangeConstraint | null>(null);
   constraintRef.current = {
@@ -247,7 +413,7 @@ export function EditorPage({
     seekTo,
     bindSeekListeners,
     resetSeekState,
-  } = useVideoPlayback(videoRef, duration, constraintRef);
+  } = useVideoPlayback(videoRef, duration, constraintRef, syncedAudioRefs);
 
   const activeVideoPath = clip?.path ?? "";
   const activeVideoKey = `${activeVideoPath}:${cacheBust}:${reloadNonce}`;
@@ -259,6 +425,12 @@ export function EditorPage({
     setCurrentTime(0);
     setTrimStart(0);
     setTrimEnd(initDur);
+    setEffectStart(0);
+    setEffectEnd(initDur);
+    setMuteExportAudio(false);
+    setOverwrite(false);
+    setVideoError(null);
+    loadedClipKeyRef.current = "";
     setSegments(initDur > 0 ? [{ id: 1, start: 0, end: initDur, removed: false }] : []);
     nextSegIdRef.current = 2;
     setSelectedSegmentId(null);
@@ -267,6 +439,14 @@ export function EditorPage({
     setCropEnabled(false);
     setCropRegion(DEFAULT_CROP_REGION);
     setCropAspect(null);
+    setAudioMix(DEFAULT_AUDIO_MIX);
+    setAudioPanelOpen(false);
+    setShareOpen(false);
+    setExportSpeed(1);
+    setTargetSizePreset(0);
+    setUseCustomTarget(false);
+    setDownscale720p(false);
+    setLastExportInfo(null);
     setVideoNaturalSize({ w: clip?.width ?? 0, h: clip?.height ?? 0 });
     setIsPlaying(false);
     setPreviewingRange(false);
@@ -280,7 +460,7 @@ export function EditorPage({
   // Because `<video>` is keyed by `activeVideoKey`, React always swaps in a fresh DOM node
   // before this cleanup runs, so `releaseVideoElement(el)` can never wipe the new clip's `src`.
   useEffect(() => {
-    if (releaseVideoForOverwrite || !activeVideoPath) {
+    if (releaseVideoForOverwrite || !activeVideoPath || editorMode === "screenshot") {
       setVideoReady(false);
       return;
     }
@@ -299,6 +479,7 @@ export function EditorPage({
     activeVideoKey,
     activeVideoPath,
     bindSeekListeners,
+    editorMode,
     releaseVideoForOverwrite,
     resetSeekState,
     setIsPlaying,
@@ -323,7 +504,16 @@ export function EditorPage({
       })
       .catch(() => {
         if (!cancelled) {
-          setTimelineAssets({ filmstripPath: null, waveformPeaks: [] });
+          setTimelineAssets({
+            filmstripPath: null,
+            waveformPeaks: [],
+            audioTrackCount: 0,
+            audioTrackTitles: [],
+            systemWaveformPeaks: [],
+            micWaveformPeaks: [],
+            systemAudioPath: null,
+            micAudioPath: null,
+          });
         }
       })
       .finally(() => {
@@ -335,21 +525,91 @@ export function EditorPage({
     return () => {
       cancelled = true;
     };
-  }, [clip?.path, cacheBust]);
+  }, [clip?.path, cacheBust, editorMode]);
 
-  // Sync volume, mute, and playback rate to the <video> element
+  // Render/fetch cached FFmpeg-processed preview audio (`_mic_hs2009.m4a` / `_mic_dogshit.m4a`).
+  // Zero Web Audio / AudioContext nodes are attached so WebView2 never stutters or corrupts audio.
+  useEffect(() => {
+    if (editorMode === "screenshot" || !clip?.path || audioMix.micEffect === "off") {
+      setEffectAudioPath("");
+      setIsPreparingMicFx(false);
+      return;
+    }
+    let cancelled = false;
+    setEffectAudioPath("");
+    setIsPreparingMicFx(true);
+    void prepareMicEffectPreview(clip.path, audioMix.micEffect)
+      .then((outPath) => {
+        if (!cancelled) {
+          setEffectAudioPath(outPath);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setEffectAudioPath("");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsPreparingMicFx(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [editorMode, clip?.path, cacheBust, audioMix.micEffect]);
+
+  // Reset cached effect preview path whenever clip/overwrite changes.
+  useEffect(() => {
+    setEffectAudioPath("");
+  }, [clip?.path, cacheBust, editorMode]);
+
+  // Sync native HTML5 volume, mute, and playback rate without Web Audio API distortion.
   useEffect(() => {
     const el = videoRef.current;
     if (!el) return;
-    el.volume = volume;
-    el.muted = muted || volume === 0;
-  }, [volume, muted, clip?.path]);
+    if (isMultiTrack) {
+      el.muted = true;
+      const sysEl = sysAudioRef.current;
+      const micEl = micAudioRef.current;
+      if (sysEl) {
+        sysEl.muted = muted || volume === 0 || audioMix.muteSystem || audioMix.systemVolumePct === 0 || muteExportAudio;
+        sysEl.volume = Math.max(0, Math.min(1, volume * (audioMix.systemVolumePct / 100)));
+      }
+      if (micEl) {
+        micEl.muted = muted || volume === 0 || audioMix.muteMic || audioMix.micVolumePct === 0 || muteExportAudio;
+        micEl.volume = Math.max(0, Math.min(1, volume * (audioMix.micVolumePct / 100)));
+      }
+    } else if (singleFxActive) {
+      el.muted = true;
+      const singleEl = singleAudioRef.current;
+      if (singleEl) {
+        singleEl.muted = muted || volume === 0 || audioMix.volumePct === 0 || muteExportAudio;
+        singleEl.volume = Math.max(0, Math.min(1, volume * (audioMix.volumePct / 100)));
+        if (!el.paused && singleEl.paused) {
+          singleEl.currentTime = el.currentTime;
+          singleEl.playbackRate = playbackRate;
+          void singleEl.play().catch(() => {});
+        }
+      }
+    } else {
+      const singleEl = singleAudioRef.current;
+      if (singleEl) {
+        singleEl.pause();
+      }
+      el.volume = Math.max(0, Math.min(1, volume * (audioMix.volumePct / 100)));
+      el.muted = muted || volume === 0 || audioMix.volumePct === 0 || muteExportAudio;
+    }
+  }, [volume, muted, audioMix, isMultiTrack, singleFxActive, effectAudioPath, playbackRate, muteExportAudio, clip?.path, editorMode, cacheBust]);
 
   useEffect(() => {
     const el = videoRef.current;
-    if (!el) return;
-    el.playbackRate = playbackRate;
-  }, [playbackRate, clip?.path]);
+    if (el) el.playbackRate = playbackRate;
+    if (sysAudioRef.current) sysAudioRef.current.playbackRate = playbackRate;
+    if (micAudioRef.current) micAudioRef.current.playbackRate = playbackRate;
+    if (singleAudioRef.current) singleAudioRef.current.playbackRate = playbackRate;
+  }, [playbackRate, clip?.path, isMultiTrack, singleFxActive, editorMode]);
 
   // Track fullscreen transitions (e.g. pressing Esc)
   useEffect(() => {
@@ -360,17 +620,22 @@ export function EditorPage({
     return () => document.removeEventListener("fullscreenchange", onFullscreenChange);
   }, []);
 
-  // Close shortcuts popover on outside click / Esc
+  // Close shortcuts / audio popovers on outside click / Esc
   useEffect(() => {
-    if (!shortcutsOpen) return;
+    if (!shortcutsOpen && !audioPanelOpen) return;
     const onOutside = (event: MouseEvent) => {
-      if (shortcutsRef.current && !shortcutsRef.current.contains(event.target as Node)) {
+      const target = event.target as Node;
+      if (shortcutsOpen && shortcutsRef.current && !shortcutsRef.current.contains(target)) {
         setShortcutsOpen(false);
+      }
+      if (audioPanelOpen && audioPanelRef.current && !audioPanelRef.current.contains(target)) {
+        setAudioPanelOpen(false);
       }
     };
     const onEsc = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setShortcutsOpen(false);
+        setAudioPanelOpen(false);
       }
     };
     document.addEventListener("mousedown", onOutside);
@@ -379,77 +644,53 @@ export function EditorPage({
       document.removeEventListener("mousedown", onOutside);
       window.removeEventListener("keydown", onEsc);
     };
-  }, [shortcutsOpen]);
-
-  // Track horizontal overflow state on the OTHER CLIPS strip
-  const updateStripScrollState = useCallback(() => {
-    const el = stripScrollRef.current;
-    if (!el) {
-      setCanScrollLeft(false);
-      setCanScrollRight(false);
-      return;
-    }
-    setCanScrollLeft(el.scrollLeft > 4);
-    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
-  }, []);
-
-  useEffect(() => {
-    updateStripScrollState();
-    window.addEventListener("resize", updateStripScrollState);
-    return () => window.removeEventListener("resize", updateStripScrollState);
-  }, [videoClips.length, updateStripScrollState]);
-
-  const scrollStrip = (direction: -1 | 1) => {
-    const el = stripScrollRef.current;
-    if (!el) return;
-    el.scrollBy({ left: direction * 240, behavior: "smooth" });
-  };
+  }, [shortcutsOpen, audioPanelOpen]);
 
   const handleSplitAtPlayhead = useCallback(() => {
     if (duration <= 0) return;
-    setSegments((prev) => {
-      const idx = prev.findIndex(
-        (s) =>
-          currentTime > s.start + MIN_SPLIT_PIECE_SECS &&
-          currentTime < s.end - MIN_SPLIT_PIECE_SECS,
-      );
-      if (idx === -1) return prev;
-      setUndoStack((stack) => [...stack.slice(-24), prev]);
-      const target = prev[idx];
-      const leftId = target.id;
-      const rightId = nextSegIdRef.current++;
-      const next = [
-        ...prev.slice(0, idx),
-        { id: leftId, start: target.start, end: currentTime, removed: target.removed },
-        { id: rightId, start: currentTime, end: target.end, removed: target.removed },
-        ...prev.slice(idx + 1),
-      ];
-      setSelectedSegmentId(rightId);
-      return next;
-    });
+    const prev = segmentsRef.current;
+    const idx = prev.findIndex(
+      (s) =>
+        currentTime > s.start + MIN_SPLIT_PIECE_SECS &&
+        currentTime < s.end - MIN_SPLIT_PIECE_SECS,
+    );
+    if (idx === -1) return;
+    const target = prev[idx];
+    const leftId = target.id;
+    const rightId = nextSegIdRef.current++;
+    const next = [
+      ...prev.slice(0, idx),
+      { id: leftId, start: target.start, end: currentTime, removed: target.removed },
+      { id: rightId, start: currentTime, end: target.end, removed: target.removed },
+      ...prev.slice(idx + 1),
+    ];
+    setUndoStack((stack) => [...stack.slice(-24), prev]);
+    setSegments(next);
+    setSelectedSegmentId(rightId);
   }, [currentTime, duration]);
 
   const handleToggleSelectedSegmentRemoved = useCallback(() => {
     if (selectedSegmentId === null) return;
-    setSegments((prev) => {
-      const target = prev.find((s) => s.id === selectedSegmentId);
-      if (!target) return prev;
-      const keptCount = prev.filter((s) => !s.removed).length;
-      if (!target.removed && keptCount <= 1) {
-        return prev;
-      }
-      setUndoStack((stack) => [...stack.slice(-24), prev]);
-      return prev.map((s) => (s.id === selectedSegmentId ? { ...s, removed: !s.removed } : s));
-    });
+    const prev = segmentsRef.current;
+    const target = prev.find((s) => s.id === selectedSegmentId);
+    if (!target) return;
+    const keptCount = prev.filter((s) => !s.removed).length;
+    if (!target.removed && keptCount <= 1) {
+      return;
+    }
+    const next = prev.map((s) =>
+      s.id === selectedSegmentId ? { ...s, removed: !s.removed } : s,
+    );
+    setUndoStack((stack) => [...stack.slice(-24), prev]);
+    setSegments(next);
   }, [selectedSegmentId]);
 
   const handleUndo = useCallback(() => {
-    setUndoStack((stack) => {
-      if (stack.length === 0) return stack;
-      const previous = stack[stack.length - 1];
-      setSegments(previous);
-      return stack.slice(0, -1);
-    });
+    const stack = undoStackRef.current;
+    if (stack.length === 0) return;
+    const previous = stack[stack.length - 1];
+    setUndoStack(stack.slice(0, -1));
+    setSegments(previous);
   }, []);
 
   const togglePlay = useCallback(() => {
@@ -461,7 +702,7 @@ export function EditorPage({
       } else if (el.currentTime >= duration - 0.05) {
         el.currentTime = trimStart;
       }
-      void el.play();
+      void el.play().catch(() => {});
     } else {
       el.pause();
       setPreviewingRange(false);
@@ -559,7 +800,7 @@ export function EditorPage({
     if (!el) return;
     el.currentTime = keptRanges[0]?.startSecs ?? trimStart;
     setPreviewingRange(true);
-    void el.play();
+    void el.play().catch(() => {});
   };
 
   const handleSaveCurrentFrame = async () => {
@@ -699,21 +940,31 @@ export function EditorPage({
     setIsDraggingEffect(false);
   };
 
-  const handleTrimSave = async () => {
+  const handleTrimSave = async (overrideTargetMb?: number | null) => {
     if (!clip || duration <= 0 || keptRanges.length === 0) return;
     setIsTrimming(true);
     setErrorMessage(null);
     setStatusMessage(null);
+    setLastExportInfo(null);
 
     try {
+      const targetMb = overrideTargetMb === undefined ? undefined : (overrideTargetMb ?? undefined);
+      const isTargetExport = targetMb !== undefined && targetMb > 0;
       const el = videoRef.current;
       el?.pause();
-      if (overwrite && el) {
+      if (overwrite && !isTargetExport && el) {
         setReleaseVideoForOverwrite(true);
         releaseVideoElement(el);
-        await new Promise((resolve) => window.setTimeout(resolve, 120));
+        await new Promise<void>((resolve) => {
+          overwriteTimerRef.current = window.setTimeout(() => {
+            overwriteTimerRef.current = null;
+            resolve();
+          }, 120);
+        });
+        if (!isMountedRef.current) return;
       }
-      const effectiveMode: TrimMode = requiresFrameAccurate ? "frame_accurate" : trimMode;
+      const effectiveMode: TrimMode =
+        requiresFrameAccurate || isTargetExport ? "frame_accurate" : trimMode;
       const exportStart = keptRanges[0]?.startSecs ?? trimStart;
       const exportEnd = keptRanges[keptRanges.length - 1]?.endSecs ?? trimEnd;
       const exportCrop: CropRegion | undefined = cropEnabled
@@ -727,19 +978,37 @@ export function EditorPage({
           }
         : undefined;
 
+      const didOverwrite = Boolean(overwrite && !isTargetExport);
       const result = await trimClip({
         sourcePath: clip.path,
         startSecs: exportStart,
         endSecs: exportEnd,
-        overwrite,
+        overwrite: didOverwrite,
         trimMode: effectiveMode,
         segments: segments.length > 1 || skippedRanges.length > 0 ? keptRanges : undefined,
         muteAudio: muteExportAudio,
         cropRegion: exportCrop,
+        audioMix: hasCustomAudioMix ? audioMix : undefined,
+        exportSpeed: isCustomExportSpeed ? exportSpeed : undefined,
+        targetSizeMb: targetMb,
+        downscale720p30fps: isTargetExport ? downscale720p : false,
       });
+      if (!isMountedRef.current) return;
       setCacheBust(Date.now());
-      onClipUpdated(result);
-      if (overwrite) {
+      onClipUpdated(result, didOverwrite);
+      if (isTargetExport) {
+        setShareOpen(false);
+        setLastExportInfo({
+          path: result.path,
+          label: `${result.fileName} (${formatBytes(result.sizeBytes)})`,
+          isGif: false,
+        });
+        setStatusMessage(
+          t("editor.savedNew", {
+            name: `${result.fileName} (${formatBytes(result.sizeBytes)})`,
+          }),
+        );
+      } else if (didOverwrite) {
         setStatusMessage(t("editor.savedOverwrite", { name: result.fileName }));
       } else if (effectiveMode === "frame_accurate") {
         setStatusMessage(t("editor.savedAccurate", { name: result.fileName }));
@@ -747,16 +1016,83 @@ export function EditorPage({
         setStatusMessage(t("editor.savedNew", { name: result.fileName }));
       }
     } catch (err) {
+      if (isMountedRef.current) {
+        setErrorMessage(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setReleaseVideoForOverwrite(false);
+        setIsTrimming(false);
+      }
+    }
+  };
+
+  const handleExportGif = async () => {
+    if (!clip || duration <= 0 || keptRanges.length === 0) return;
+    setIsExportingGif(true);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    setLastExportInfo(null);
+    try {
+      const exportStart = keptRanges[0]?.startSecs ?? trimStart;
+      const exportEnd = keptRanges[keptRanges.length - 1]?.endSecs ?? trimEnd;
+      const exportCrop: CropRegion | undefined = cropEnabled
+        ? {
+            ...cropRegion,
+            strength: cropRegion.strength ?? "balanced",
+            scope: cropRegion.scope ?? "whole_clip",
+            ...(cropRegion.scope === "selected_range"
+              ? { rangeStartSecs: effectStart, rangeEndSecs: effectEnd }
+              : {}),
+          }
+        : undefined;
+      const res = await exportGif({
+        sourcePath: clip.path,
+        startSecs: exportStart,
+        endSecs: exportEnd,
+        segments: segments.length > 1 || skippedRanges.length > 0 ? keptRanges : undefined,
+        cropRegion: exportCrop,
+        exportSpeed: isCustomExportSpeed ? exportSpeed : undefined,
+        widthPx: gifWidth,
+        fps: gifFps,
+      });
+      setShareOpen(false);
+      setLastExportInfo({
+        path: res.path,
+        label: `${res.fileName} (${formatBytes(res.sizeBytes)})`,
+        isGif: true,
+      });
+      setStatusMessage(
+        t("editor.gifSaved", {
+          name: `${res.fileName} (${formatBytes(res.sizeBytes)})`,
+        }),
+      );
+    } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : String(err));
     } finally {
-      setReleaseVideoForOverwrite(false);
-      setIsTrimming(false);
+      setIsExportingGif(false);
+    }
+  };
+
+  const handleCopyPath = async (targetPath: string) => {
+    try {
+      await navigator.clipboard.writeText(targetPath);
+      setStatusMessage(t("editor.pathCopied"));
+    } catch {
+      // Ignore clipboard failures.
     }
   };
 
   const hasAudioWaveform = useMemo(
     () => (timelineAssets?.waveformPeaks ?? []).some((p) => p > 0.005),
     [timelineAssets?.waveformPeaks],
+  );
+  const hasSplitWaveforms = useMemo(
+    () =>
+      isMultiTrack &&
+      ((timelineAssets?.systemWaveformPeaks ?? []).length > 0 ||
+        (timelineAssets?.micWaveformPeaks ?? []).length > 0),
+    [isMultiTrack, timelineAssets?.micWaveformPeaks, timelineAssets?.systemWaveformPeaks],
   );
 
   const selectedSegment = useMemo(
@@ -841,6 +1177,29 @@ export function EditorPage({
       : toAssetUrl(timelineAssets.filmstripPath)
     : "";
 
+  const sysAudioUrl =
+    isMultiTrack && timelineAssets?.systemAudioPath
+      ? cacheBust > 0
+        ? `${toAssetUrl(timelineAssets.systemAudioPath)}?v=${cacheBust}`
+        : toAssetUrl(timelineAssets.systemAudioPath)
+      : "";
+  const activeMicAudioPath =
+    audioMix.micEffect !== "off" && effectAudioPath
+      ? effectAudioPath
+      : timelineAssets?.micAudioPath ?? "";
+  const micAudioUrl =
+    isMultiTrack && activeMicAudioPath
+      ? cacheBust > 0
+        ? `${toAssetUrl(activeMicAudioPath)}?v=${cacheBust}`
+        : toAssetUrl(activeMicAudioPath)
+      : "";
+  const singleEffectAudioUrl =
+    singleFxActive && effectAudioPath
+      ? cacheBust > 0
+        ? `${toAssetUrl(effectAudioPath)}?v=${cacheBust}`
+        : toAssetUrl(effectAudioPath)
+      : "";
+
   const startPct = duration > 0 ? (trimStart / duration) * 100 : 0;
   const endPct = duration > 0 ? (trimEnd / duration) * 100 : 100;
   const playheadPct = duration > 0 ? (currentTime / duration) * 100 : 0;
@@ -865,7 +1224,7 @@ export function EditorPage({
           <h1 className="truncate text-base font-bold tracking-tight text-ink">
             {clip.fileName.replace(/\.mp4$/i, "")}
           </h1>
-          <p className="text-[11px] tabular-nums text-ink-muted">
+          <p dir="ltr" className="text-[11px] tabular-nums text-ink-muted">
             {clip.width && clip.height ? `${clip.width}×${clip.height} · ` : ""}
             {clip.fps ? `${Math.round(clip.fps)} FPS · ` : ""}
             {formatBytes(clip.sizeBytes)} ·{" "}
@@ -875,7 +1234,49 @@ export function EditorPage({
           </p>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <TagPillsEditor
+            tags={libraryMeta[clip.id]?.tags ?? []}
+            onChange={(next) => onUpdateTags(clip.id, next)}
+            compact
+          />
+          <AlbumPills
+            albums={albums}
+            assignedIds={libraryMeta[clip.id]?.albumIds ?? []}
+            onRemove={(albumId) =>
+              onUpdateAlbums(
+                clip.id,
+                (libraryMeta[clip.id]?.albumIds ?? []).filter((x) => x !== albumId),
+              )
+            }
+            compact
+            maxVisible={3}
+          />
+          <AlbumMenuButton
+            albums={albums}
+            assignedIds={libraryMeta[clip.id]?.albumIds ?? []}
+            onChange={(next) => onUpdateAlbums(clip.id, next)}
+            onCreateAlbum={onCreateAlbum}
+          />
+          <button
+            type="button"
+            onClick={() => onToggleFavorite(clip.id)}
+            title={t("library.toggleFavorite")}
+            aria-label={t("library.toggleFavorite")}
+            className={cn(
+              "inline-flex h-8 w-8 items-center justify-center rounded-lg border transition-colors",
+              libraryMeta[clip.id]?.favorite
+                ? "border-accent/60 bg-accent-soft text-accent-bright"
+                : "border-line-strong bg-elevated text-ink-muted hover:text-accent-bright",
+            )}
+          >
+            <Star
+              className={cn(
+                "h-3.5 w-3.5",
+                libraryMeta[clip.id]?.favorite && "fill-current",
+              )}
+            />
+          </button>
           {modeToggle}
           <button
             type="button"
@@ -908,17 +1309,25 @@ export function EditorPage({
               onDoubleClick={() => void handleToggleFullscreen()}
               onLoadedMetadata={(e) => {
                 const dur = e.currentTarget.duration;
-                e.currentTarget.volume = volume;
-                e.currentTarget.muted = muted || volume === 0;
+                e.currentTarget.volume = isMultiTrack
+                  ? 0
+                  : Math.max(0, Math.min(1, volume * (audioMix.volumePct / 100)));
+                e.currentTarget.muted = isMultiTrack || muted || volume === 0 || muteExportAudio;
                 e.currentTarget.playbackRate = playbackRate;
                 if (Number.isFinite(dur) && dur > 0) {
+                  const contentKey = `${activeVideoPath}:${cacheBust}`;
                   setDuration(dur);
-                  setTrimStart(0);
-                  setTrimEnd(dur);
-                  setSegments([{ id: 1, start: 0, end: dur, removed: false }]);
-                  nextSegIdRef.current = 2;
-                  setSelectedSegmentId(null);
-                  setUndoStack([]);
+                  if (loadedClipKeyRef.current !== contentKey) {
+                    loadedClipKeyRef.current = contentKey;
+                    setTrimStart(0);
+                    setTrimEnd(dur);
+                    setSegments([{ id: 1, start: 0, end: dur, removed: false }]);
+                    nextSegIdRef.current = 2;
+                    setSelectedSegmentId(null);
+                    setUndoStack([]);
+                  } else {
+                    setTrimEnd((prevEnd) => (prevEnd > 0 ? Math.min(prevEnd, dur) : dur));
+                  }
                 }
                 if (e.currentTarget.videoWidth > 0 && e.currentTarget.videoHeight > 0) {
                   setVideoNaturalSize({
@@ -939,18 +1348,93 @@ export function EditorPage({
                 setVideoReady(false);
                 setVideoError(t("editor.videoError"));
               }}
-              onPlay={() => setIsPlaying(true)}
-              onPause={() => setIsPlaying(false)}
+              onPlay={(e) => {
+                setIsPlaying(true);
+                const tNow = e.currentTarget.currentTime;
+                if (isMultiTrack) {
+                  for (const a of [sysAudioRef.current, micAudioRef.current]) {
+                    if (a && sysAudioUrl && a.src) {
+                      if (Math.abs(a.currentTime - tNow) > 0.08) a.currentTime = tNow;
+                      a.playbackRate = playbackRate;
+                      void a.play().catch(() => {});
+                    }
+                  }
+                } else if (singleFxActive && singleAudioRef.current) {
+                  const sa = singleAudioRef.current;
+                  if (Math.abs(sa.currentTime - tNow) > 0.08) sa.currentTime = tNow;
+                  sa.playbackRate = playbackRate;
+                  void sa.play().catch(() => {});
+                }
+              }}
+              onPause={() => {
+                setIsPlaying(false);
+                sysAudioRef.current?.pause();
+                micAudioRef.current?.pause();
+                singleAudioRef.current?.pause();
+              }}
               onEnded={() => {
                 if (loopRange && videoRef.current) {
                   videoRef.current.currentTime = trimStart;
-                  void videoRef.current.play();
+                  for (const a of [sysAudioRef.current, micAudioRef.current, singleAudioRef.current]) {
+                    if (a) a.currentTime = trimStart;
+                  }
+                  void videoRef.current.play().catch(() => {});
                 } else {
                   setIsPlaying(false);
                   setPreviewingRange(false);
+                  sysAudioRef.current?.pause();
+                  micAudioRef.current?.pause();
+                  singleAudioRef.current?.pause();
                 }
               }}
               className="h-full w-full cursor-pointer object-contain"
+            />
+          )}
+
+          {isMultiTrack && !releaseVideoForOverwrite && sysAudioUrl && (
+            <>
+              <audio key={`sys:${activeVideoKey}`} ref={sysAudioRef} src={sysAudioUrl} preload="auto" />
+              <audio
+                key={`mic:${activeVideoKey}:${audioMix.micEffect}:${effectAudioPath ? "fx" : "raw"}`}
+                ref={micAudioRef}
+                src={micAudioUrl || undefined}
+                preload="auto"
+                onLoadedMetadata={(e) => {
+                  const vid = videoRef.current;
+                  const el = e.currentTarget;
+                  el.muted =
+                    muted || volume === 0 || audioMix.muteMic || audioMix.micVolumePct === 0 || muteExportAudio;
+                  el.volume = Math.max(0, Math.min(1, volume * (audioMix.micVolumePct / 100)));
+                  el.playbackRate = playbackRate;
+                  if (vid) {
+                    el.currentTime = Math.min(vid.currentTime, el.duration || vid.currentTime);
+                    if (!vid.paused) {
+                      void el.play().catch(() => {});
+                    }
+                  }
+                }}
+              />
+            </>
+          )}
+          {!isMultiTrack && !releaseVideoForOverwrite && singleEffectAudioUrl && (
+            <audio
+              key={`mix:${activeVideoKey}:${audioMix.micEffect}`}
+              ref={singleAudioRef}
+              src={singleEffectAudioUrl}
+              preload="auto"
+              onLoadedMetadata={(e) => {
+                const vid = videoRef.current;
+                const el = e.currentTarget;
+                el.muted = muted || volume === 0 || audioMix.volumePct === 0 || muteExportAudio;
+                el.volume = Math.max(0, Math.min(1, volume * (audioMix.volumePct / 100)));
+                el.playbackRate = playbackRate;
+                if (vid && singleFxActive) {
+                  el.currentTime = Math.min(vid.currentTime, el.duration || vid.currentTime);
+                  if (!vid.paused) {
+                    void el.play().catch(() => {});
+                  }
+                }
+              }}
             />
           )}
 
@@ -1169,6 +1653,264 @@ export function EditorPage({
                 <span className="hidden xl:inline">{t("editor.cropFocus")}</span>
               </button>
 
+              {/* Compact Audio Mixer / Fade / Normalize Popover */}
+              <div ref={audioPanelRef} className="relative">
+                <button
+                  type="button"
+                  aria-expanded={audioPanelOpen}
+                  onClick={() => setAudioPanelOpen((o) => !o)}
+                  title={t("editor.audioPanelTitle")}
+                  className={cn(
+                    "inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition-colors",
+                    audioPanelOpen || hasCustomAudioMix
+                      ? "border-accent/60 bg-accent-soft text-accent-bright"
+                      : "border-line-strong bg-elevated text-ink hover:bg-interactive",
+                  )}
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  <span className="hidden xl:inline">{t("editor.audioPanelBtn")}</span>
+                </button>
+                {audioPanelOpen && (
+                  <div className="absolute bottom-10 end-0 z-40 w-72 space-y-3 rounded-xl border border-line-strong bg-[#151921] p-3.5 text-start shadow-2xl">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-ink">
+                        {t("editor.audioPanelTitle")}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setAudioMix(DEFAULT_AUDIO_MIX)}
+                        className="text-[10px] font-medium text-ink-muted hover:text-accent-bright"
+                      >
+                        {t("common.reset")}
+                      </button>
+                    </div>
+
+                    {isMultiTrack ? (
+                      <div className="space-y-2.5">
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="font-medium text-amber-300">
+                              {t("editor.audioSystem")}
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-mono tabular-nums text-ink-muted">
+                                {audioMix.muteSystem ? "0%" : `${audioMix.systemVolumePct}%`}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setAudioMix((prev) => ({
+                                    ...prev,
+                                    muteSystem: !prev.muteSystem,
+                                  }))
+                                }
+                                className={cn(
+                                  "rounded border px-1.5 py-0.5 text-[10px]",
+                                  audioMix.muteSystem
+                                    ? "border-[#ff4557]/50 bg-rec-soft text-[#ff9aa4]"
+                                    : "border-line bg-canvas text-ink-muted hover:text-ink",
+                                )}
+                              >
+                                {t("editor.mute")}
+                              </button>
+                            </div>
+                          </div>
+                          <input
+                            type="range"
+                            min={0}
+                            max={200}
+                            step={5}
+                            value={audioMix.systemVolumePct}
+                            disabled={audioMix.muteSystem}
+                            onChange={(e) =>
+                              setAudioMix((prev) => ({
+                                ...prev,
+                                systemVolumePct: Number(e.target.value),
+                              }))
+                            }
+                            className="h-1.5 w-full accent-amber-500 disabled:opacity-40"
+                          />
+                        </div>
+
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="font-medium text-sky-300">
+                              {t("editor.audioMic")}
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-mono tabular-nums text-ink-muted">
+                                {audioMix.muteMic ? "0%" : `${audioMix.micVolumePct}%`}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setAudioMix((prev) => ({
+                                    ...prev,
+                                    muteMic: !prev.muteMic,
+                                  }))
+                                }
+                                className={cn(
+                                  "rounded border px-1.5 py-0.5 text-[10px]",
+                                  audioMix.muteMic
+                                    ? "border-[#ff4557]/50 bg-rec-soft text-[#ff9aa4]"
+                                    : "border-line bg-canvas text-ink-muted hover:text-ink",
+                                )}
+                              >
+                                {t("editor.mute")}
+                              </button>
+                            </div>
+                          </div>
+                          <input
+                            type="range"
+                            min={0}
+                            max={200}
+                            step={5}
+                            value={audioMix.micVolumePct}
+                            disabled={audioMix.muteMic}
+                            onChange={(e) =>
+                              setAudioMix((prev) => ({
+                                ...prev,
+                                micVolumePct: Number(e.target.value),
+                              }))
+                            }
+                            className="h-1.5 w-full accent-sky-400 disabled:opacity-40"
+                          />
+                        </div>
+                        <p className="text-[10px] text-ink-subtle">{t("editor.audioMultiNote")}</p>
+                      </div>
+                    ) : (
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="text-ink-muted">{t("editor.volume")}</span>
+                          <span className="font-mono tabular-nums text-ink">
+                            {audioMix.volumePct}%
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={200}
+                          step={5}
+                          value={audioMix.volumePct}
+                          onChange={(e) =>
+                            setAudioMix((prev) => ({
+                              ...prev,
+                              volumePct: Number(e.target.value),
+                            }))
+                          }
+                          className="h-1.5 w-full accent-amber-500"
+                        />
+                      </div>
+                    )}
+
+                    <div className="space-y-1.5 border-t border-line pt-2">
+                      <div className="flex items-center justify-between text-[10px]">
+                        <span className="font-medium text-ink-muted">
+                          {t("editor.micEffectLabel")}
+                        </span>
+                        {isPreparingMicFx && (
+                          <Loader2 className="h-3 w-3 animate-spin text-accent-bright" />
+                        )}
+                      </div>
+                      <div className="grid grid-cols-3 gap-1">
+                        {(
+                          [
+                            { id: "off", label: t("editor.micEffectOff") },
+                            { id: "headset_2009", label: t("editor.micEffect2009") },
+                            { id: "dogshit_mic", label: t("editor.micEffectDogshit") },
+                          ] as const
+                        ).map((fx) => (
+                          <button
+                            key={fx.id}
+                            type="button"
+                            onClick={() =>
+                              setAudioMix((prev) => ({ ...prev, micEffect: fx.id }))
+                            }
+                            className={cn(
+                              "rounded-md border px-1.5 py-1 text-[10px] font-medium transition-colors",
+                              audioMix.micEffect === fx.id
+                                ? fx.id === "dogshit_mic"
+                                  ? "border-[#ff4557]/55 bg-rec-soft text-[#ff9aa4]"
+                                  : "border-accent/60 bg-accent-soft text-accent-bright"
+                                : "border-line bg-canvas text-ink-muted hover:text-ink",
+                            )}
+                          >
+                            {fx.label}
+                          </button>
+                        ))}
+                      </div>
+                      <p className="text-[9.5px] leading-snug text-ink-subtle">
+                        {isMultiTrack
+                          ? t("editor.micEffectMultiNote")
+                          : t("editor.micEffectSingleNote")}
+                      </p>
+                    </div>
+
+                    <div className="space-y-1.5 border-t border-line pt-2">
+                      <div className="flex items-center justify-between gap-2 text-[10px]">
+                        <span className="text-ink-muted">{t("editor.audioFadeIn")}</span>
+                        <div className="flex gap-0.5">
+                          {FADE_OPTIONS.map((sec) => (
+                            <button
+                              key={sec}
+                              type="button"
+                              onClick={() =>
+                                setAudioMix((prev) => ({ ...prev, fadeInSecs: sec }))
+                              }
+                              className={cn(
+                                "rounded px-1.5 py-0.5 font-mono",
+                                audioMix.fadeInSecs === sec
+                                  ? "bg-accent text-[#141008] font-semibold"
+                                  : "bg-canvas text-ink-muted hover:text-ink",
+                              )}
+                            >
+                              {sec === 0 ? t("common.disabled") : `${sec}s`}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 text-[10px]">
+                        <span className="text-ink-muted">{t("editor.audioFadeOut")}</span>
+                        <div className="flex gap-0.5">
+                          {FADE_OPTIONS.map((sec) => (
+                            <button
+                              key={sec}
+                              type="button"
+                              onClick={() =>
+                                setAudioMix((prev) => ({ ...prev, fadeOutSecs: sec }))
+                              }
+                              className={cn(
+                                "rounded px-1.5 py-0.5 font-mono",
+                                audioMix.fadeOutSecs === sec
+                                  ? "bg-accent text-[#141008] font-semibold"
+                                  : "bg-canvas text-ink-muted hover:text-ink",
+                              )}
+                            >
+                              {sec === 0 ? t("common.disabled") : `${sec}s`}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    <label className="flex cursor-pointer items-center justify-between gap-2 border-t border-line pt-2 text-[11px] text-ink-muted">
+                      <span>{t("editor.audioNormalize")}</span>
+                      <input
+                        type="checkbox"
+                        checked={audioMix.normalizeAudio}
+                        onChange={(e) =>
+                          setAudioMix((prev) => ({
+                            ...prev,
+                            normalizeAudio: e.target.checked,
+                          }))
+                        }
+                        className="h-3.5 w-3.5 accent-amber-500"
+                      />
+                    </label>
+                  </div>
+                )}
+              </div>
+
               <button
                 type="button"
                 onClick={handlePreviewSelection}
@@ -1288,8 +2030,48 @@ export function EditorPage({
               {/* Light scrim for waveform legibility while keeping filmstrip frames clear */}
               <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/55 via-black/15 to-black/20" />
 
-              {/* 120-point normalized audio waveform overlay */}
-              {waveformPeaks.length > 0 && hasAudioWaveform ? (
+              {/* 120-point normalized audio waveform overlay (dual-strip amber/cyan on multi-track clips) */}
+              {hasSplitWaveforms ? (
+                <svg
+                  viewBox="0 0 120 40"
+                  preserveAspectRatio="none"
+                  className="pointer-events-none absolute inset-x-0 bottom-0.5 h-10 w-full"
+                >
+                  {(timelineAssets?.systemWaveformPeaks ?? []).map((peak, idx) => {
+                    const barH = Math.max(0.9, peak * 17);
+                    const pct = (idx / Math.max(1, (timelineAssets?.systemWaveformPeaks ?? []).length)) * 100;
+                    const inside = pct >= startPct && pct <= endPct && !audioMix.muteSystem && !muteExportAudio;
+                    return (
+                      <rect
+                        key={`s${idx}`}
+                        x={idx + 0.16}
+                        y={19 - barH}
+                        width={0.68}
+                        height={barH}
+                        rx={0.2}
+                        fill={inside ? "rgba(245, 166, 35, 0.9)" : "rgba(148, 163, 184, 0.3)"}
+                      />
+                    );
+                  })}
+                  <line x1={0} y1={20} x2={120} y2={20} stroke="rgba(255,255,255,0.18)" strokeWidth={0.3} />
+                  {(timelineAssets?.micWaveformPeaks ?? []).map((peak, idx) => {
+                    const barH = Math.max(0.9, peak * 17);
+                    const pct = (idx / Math.max(1, (timelineAssets?.micWaveformPeaks ?? []).length)) * 100;
+                    const inside = pct >= startPct && pct <= endPct && !audioMix.muteMic && !muteExportAudio;
+                    return (
+                      <rect
+                        key={`m${idx}`}
+                        x={idx + 0.16}
+                        y={21}
+                        width={0.68}
+                        height={barH}
+                        rx={0.2}
+                        fill={inside ? "rgba(56, 189, 248, 0.9)" : "rgba(148, 163, 184, 0.3)"}
+                      />
+                    );
+                  })}
+                </svg>
+              ) : waveformPeaks.length > 0 && hasAudioWaveform ? (
                 <svg
                   viewBox="0 0 120 40"
                   preserveAspectRatio="none"
@@ -1394,6 +2176,17 @@ export function EditorPage({
                       aria-valuemin={trimStart}
                       aria-valuemax={trimEnd}
                       aria-valuenow={effectStart}
+                      aria-valuetext={formatTimePrecise(effectStart)}
+                      onKeyDown={(e) => {
+                        const step = e.shiftKey ? 1 : 0.1;
+                        if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                          e.preventDefault();
+                          const delta = e.key === "ArrowRight" ? step : -step;
+                          const next = Math.max(trimStart, Math.min(effectStart + delta, effectEnd - MIN_TRIM_GAP_SECS));
+                          setEffectStart(next);
+                          seekTo(next);
+                        }
+                      }}
                       onPointerDown={(e) => handlePointerDown("effect-start", e)}
                       style={{ left: `${(effectStart / duration) * 100}%` }}
                       className="absolute inset-y-0 z-30 flex w-2.5 -translate-x-1/2 cursor-ew-resize flex-col items-center justify-center rounded-sm bg-sky-400 shadow-lg hover:bg-sky-300"
@@ -1408,6 +2201,17 @@ export function EditorPage({
                       aria-valuemin={trimStart}
                       aria-valuemax={trimEnd}
                       aria-valuenow={effectEnd}
+                      aria-valuetext={formatTimePrecise(effectEnd)}
+                      onKeyDown={(e) => {
+                        const step = e.shiftKey ? 1 : 0.1;
+                        if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                          e.preventDefault();
+                          const delta = e.key === "ArrowRight" ? step : -step;
+                          const next = Math.min(trimEnd, Math.max(effectEnd + delta, effectStart + MIN_TRIM_GAP_SECS));
+                          setEffectEnd(next);
+                          seekTo(next);
+                        }
+                      }}
                       onPointerDown={(e) => handlePointerDown("effect-end", e)}
                       style={{ left: `${(effectEnd / duration) * 100}%` }}
                       className="absolute inset-y-0 z-30 flex w-2.5 -translate-x-1/2 cursor-ew-resize flex-col items-center justify-center rounded-sm bg-sky-400 shadow-lg hover:bg-sky-300"
@@ -1426,6 +2230,17 @@ export function EditorPage({
                 aria-valuemin={0}
                 aria-valuemax={duration}
                 aria-valuenow={trimStart}
+                aria-valuetext={formatTimePrecise(trimStart)}
+                onKeyDown={(e) => {
+                  const step = e.shiftKey ? 1 : 0.1;
+                  if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                    e.preventDefault();
+                    const delta = e.key === "ArrowRight" ? step : -step;
+                    const next = Math.max(0, Math.min(trimStart + delta, trimEnd - MIN_TRIM_GAP_SECS));
+                    setTrimStart(next);
+                    seekTo(next);
+                  }
+                }}
                 onPointerDown={(e) => handlePointerDown("start", e)}
                 style={{ left: `${startPct}%` }}
                 className="absolute inset-y-0 z-20 flex w-3.5 -translate-x-1/2 cursor-ew-resize items-center justify-center gap-[2px] rounded-l-md bg-accent text-[#141008] shadow-lg hover:bg-accent-bright"
@@ -1442,6 +2257,17 @@ export function EditorPage({
                 aria-valuemin={0}
                 aria-valuemax={duration}
                 aria-valuenow={trimEnd}
+                aria-valuetext={formatTimePrecise(trimEnd)}
+                onKeyDown={(e) => {
+                  const step = e.shiftKey ? 1 : 0.1;
+                  if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                    e.preventDefault();
+                    const delta = e.key === "ArrowRight" ? step : -step;
+                    const next = Math.min(duration, Math.max(trimEnd + delta, trimStart + MIN_TRIM_GAP_SECS));
+                    setTrimEnd(next);
+                    seekTo(next);
+                  }
+                }}
                 onPointerDown={(e) => handlePointerDown("end", e)}
                 style={{ left: `${endPct}%` }}
                 className="absolute inset-y-0 z-20 flex w-3.5 -translate-x-1/2 cursor-ew-resize items-center justify-center gap-[2px] rounded-r-md bg-accent text-[#141008] shadow-lg hover:bg-accent-bright"
@@ -1449,6 +2275,25 @@ export function EditorPage({
                 <span className="h-5 w-0.5 rounded-full bg-[#141008]/65" />
                 <span className="h-5 w-0.5 rounded-full bg-[#141008]/65" />
               </div>
+
+              {/* Bookmark marker ticks (manual recording bookmarks) */}
+              {duration > 0 &&
+                (libraryMeta[clip.id]?.markers ?? []).map((sec, idx) => {
+                  const mPct = Math.max(0, Math.min(100, (sec / duration) * 100));
+                  return (
+                    <button
+                      key={`mk${idx}`}
+                      type="button"
+                      title={formatTimePrecise(sec)}
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        seekTo(sec);
+                      }}
+                      style={{ left: `${mPct}%` }}
+                      className="absolute top-0 z-25 h-3 w-1.5 -translate-x-1/2 rounded-b bg-emerald-400 shadow hover:bg-emerald-300"
+                    />
+                  );
+                })}
 
               {/* Live Playhead with top cap */}
               <div
@@ -1615,7 +2460,7 @@ export function EditorPage({
                 {currentScope === "selected_range" && (
                   <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line/70 pt-1 text-[10px] text-ink-muted">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono tabular-nums text-sky-300">
+                      <span dir="ltr" className="font-mono tabular-nums text-sky-300">
                         {formatTimePrecise(effectStart)} – {formatTimePrecise(effectEnd)} ·{" "}
                         {effectLen.toFixed(2)}s
                       </span>
@@ -1627,7 +2472,7 @@ export function EditorPage({
                         }}
                         className="rounded border border-sky-400/40 bg-sky-400/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-300 hover:bg-sky-400/20"
                       >
-                        In
+                        {t("editor.rangeIn")}
                       </button>
                       <button
                         type="button"
@@ -1637,7 +2482,7 @@ export function EditorPage({
                         }}
                         className="rounded border border-sky-400/40 bg-sky-400/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-300 hover:bg-sky-400/20"
                       >
-                        Out
+                        {t("editor.rangeOut")}
                       </button>
                     </div>
                     {isZoomScope && <span>{t("editor.focusZoomHint")}</span>}
@@ -1653,7 +2498,9 @@ export function EditorPage({
               <span>
                 {cropEnabled
                   ? t("editor.autoSwitchedAccurateCrop")
-                  : t("editor.autoSwitchedAccurate")}
+                  : hasCustomAudioMix
+                    ? t("editor.autoSwitchedAccurateAudio")
+                    : t("editor.autoSwitchedAccurate")}
               </span>
             </div>
           )}
@@ -1725,34 +2572,290 @@ export function EditorPage({
               </label>
             </div>
 
-            <button
-              type="button"
-              disabled={isTrimming || netKeptDuration < MIN_TRIM_GAP_SECS}
-              onClick={() => void handleTrimSave()}
-              className={cn(
-                "inline-flex h-8 items-center gap-2 rounded-lg px-4 text-xs font-semibold transition-colors disabled:opacity-50",
-                overwrite
-                  ? "bg-rec text-white hover:bg-[#ff5d6d]"
-                  : "bg-accent text-[#141008] hover:bg-accent-bright",
-              )}
-            >
-              {isTrimming ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Scissors className="h-3.5 w-3.5" />
-              )}
-              {isTrimming
-                ? t("editor.trimming")
-                : overwrite
-                  ? t("editor.overwriteAndSave")
-                  : t("editor.trimAndSave")}
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={isTrimming || isExportingGif || netKeptDuration < MIN_TRIM_GAP_SECS}
+                onClick={() => setShareOpen(true)}
+                className={cn(
+                  "inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors disabled:opacity-50",
+                  shareOpen || isCustomExportSpeed || effectiveTargetMb
+                    ? "border-accent/60 bg-accent-soft text-accent-bright"
+                    : "border-line-strong bg-elevated text-ink hover:bg-interactive",
+                )}
+              >
+                <Share2 className="h-3.5 w-3.5" />
+                {t("editor.shareExportBtn")}
+              </button>
+
+              <button
+                type="button"
+                disabled={isTrimming || isExportingGif || netKeptDuration < MIN_TRIM_GAP_SECS}
+                onClick={() => void handleTrimSave(null)}
+                className={cn(
+                  "inline-flex h-8 items-center gap-2 rounded-lg px-4 text-xs font-semibold transition-colors disabled:opacity-50",
+                  overwrite
+                    ? "bg-rec text-white hover:bg-[#ff5d6d]"
+                    : "bg-accent text-[#141008] hover:bg-accent-bright",
+                )}
+              >
+                {isTrimming ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Scissors className="h-3.5 w-3.5" />
+                )}
+                {isTrimming
+                  ? t("editor.trimming")
+                  : overwrite
+                    ? t("editor.overwriteAndSave")
+                    : t("editor.trimAndSave")}
+              </button>
+            </div>
           </div>
 
+          {shareOpen && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              onClick={() => setShareOpen(false)}
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="w-full max-w-md space-y-4 rounded-2xl border border-line-strong bg-[#151921] p-5 shadow-2xl"
+              >
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Share2 className="h-4 w-4 text-accent-bright" />
+                    <h2 className="text-sm font-semibold text-ink">
+                      {t("editor.shareExportTitle")}
+                    </h2>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShareOpen(false)}
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-canvas text-ink-muted hover:text-ink"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+
+                {/* Export Speed */}
+                <div className="space-y-1.5 rounded-xl border border-line bg-canvas/70 p-3">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-medium text-ink">{t("editor.exportSpeedLabel")}</span>
+                    <span className="font-mono text-[11px] text-accent-bright">
+                      {formatTimePrecise(outputDurationSecs)}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-6 gap-1">
+                    {EXPORT_SPEED_OPTIONS.map((sp) => (
+                      <button
+                        key={sp}
+                        type="button"
+                        onClick={() => setExportSpeed(sp)}
+                        className={cn(
+                          "rounded-md py-1 font-mono text-[11px] font-medium transition-colors",
+                          exportSpeed === sp
+                            ? "bg-accent font-semibold text-[#141008]"
+                            : "bg-surface text-ink-muted hover:text-ink",
+                        )}
+                      >
+                        {sp}×
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Target File Size */}
+                <div className="space-y-2.5 rounded-xl border border-line bg-canvas/70 p-3">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-medium text-ink">{t("editor.targetSizeTitle")}</span>
+                    {targetBitrateEstimate && (
+                      <span
+                        className={cn(
+                          "font-mono text-[11px]",
+                          targetBitrateEstimate.low ? "text-accent-bright" : "text-ok",
+                        )}
+                      >
+                        ~{targetBitrateEstimate.videoKbps} kbps
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1">
+                    {TARGET_SIZE_PRESETS.map((mb) => (
+                      <button
+                        key={mb}
+                        type="button"
+                        onClick={() => {
+                          setUseCustomTarget(false);
+                          setTargetSizePreset(mb);
+                        }}
+                        className={cn(
+                          "rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors",
+                          !useCustomTarget && targetSizePreset === mb
+                            ? "bg-accent font-semibold text-[#141008]"
+                            : "bg-surface text-ink-muted hover:text-ink",
+                        )}
+                      >
+                        {mb === 0 ? t("common.disabled") : `${mb} MB`}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => setUseCustomTarget(true)}
+                      className={cn(
+                        "rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors",
+                        useCustomTarget
+                          ? "bg-accent font-semibold text-[#141008]"
+                          : "bg-surface text-ink-muted hover:text-ink",
+                      )}
+                    >
+                      {t("editor.targetSizeCustom")}
+                    </button>
+                    {useCustomTarget && (
+                      <input
+                        type="number"
+                        min={1}
+                        max={2048}
+                        value={customTargetMb}
+                        onChange={(e) => setCustomTargetMb(e.target.value)}
+                        className="h-7 w-16 rounded border border-line-strong bg-surface px-1.5 font-mono text-xs text-ink focus:border-accent/60 focus:outline-none"
+                      />
+                    )}
+                  </div>
+                  {targetBitrateEstimate?.low && (
+                    <p className="text-[11px] text-[#ffd98a]">
+                      {t("editor.targetSizeLowBitrate")}
+                    </p>
+                  )}
+                  <label className="flex cursor-pointer items-center gap-2 text-[11px] text-ink-muted">
+                    <input
+                      type="checkbox"
+                      checked={downscale720p}
+                      onChange={(e) => setDownscale720p(e.target.checked)}
+                      className="h-3.5 w-3.5 accent-amber-500"
+                    />
+                    <span>{t("editor.targetSizeDownscale720p")}</span>
+                  </label>
+                  <button
+                    type="button"
+                    disabled={!effectiveTargetMb || isTrimming || isExportingGif}
+                    onClick={() => void handleTrimSave(effectiveTargetMb)}
+                    className="inline-flex h-8 w-full items-center justify-center gap-2 rounded-lg bg-accent px-3 text-xs font-semibold text-[#141008] hover:bg-accent-bright disabled:opacity-45"
+                  >
+                    {isTrimming && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    {effectiveTargetMb
+                      ? t("editor.exportTargetBtn", { mb: effectiveTargetMb })
+                      : t("editor.targetSizePickFirst")}
+                  </button>
+                </div>
+
+                {/* Short GIF Export */}
+                <div className="space-y-2.5 rounded-xl border border-line bg-canvas/70 p-3">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="shrink-0 font-medium text-ink">{t("editor.gifTitle")}</span>
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span
+                        title={clipsDir ? `${clipsDir}\\exports\\` : "exports/"}
+                        className="truncate font-mono text-[10px] text-ink-subtle"
+                      >
+                        {clipsDir ? `${clipsDir}\\exports\\` : "exports/"}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void openClipsFolder("exports")}
+                        title={t("editor.openExportsFolder")}
+                        aria-label={t("editor.openExportsFolder")}
+                        className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-line-strong bg-elevated text-ink-muted hover:bg-interactive hover:text-ink"
+                      >
+                        <FolderOpen className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+                  {outputDurationSecs > 20 && (
+                    <p className="text-[11px] text-[#ffd98a]">{t("editor.gifDurationWarn")}</p>
+                  )}
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <div className="flex items-center gap-1">
+                      {GIF_WIDTH_OPTIONS.map((w) => (
+                        <button
+                          key={w}
+                          type="button"
+                          onClick={() => setGifWidth(w)}
+                          className={cn(
+                            "rounded px-2 py-0.5 font-mono",
+                            gifWidth === w
+                              ? "bg-interactive text-accent-bright"
+                              : "bg-surface text-ink-muted hover:text-ink",
+                          )}
+                        >
+                          {w}px
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex items-center gap-1">
+                      {GIF_FPS_OPTIONS.map((f) => (
+                        <button
+                          key={f}
+                          type="button"
+                          onClick={() => setGifFps(f)}
+                          className={cn(
+                            "rounded px-2 py-0.5 font-mono",
+                            gifFps === f
+                              ? "bg-interactive text-accent-bright"
+                              : "bg-surface text-ink-muted hover:text-ink",
+                          )}
+                        >
+                          {f} FPS
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isTrimming || isExportingGif}
+                    onClick={() => void handleExportGif()}
+                    className="inline-flex h-8 w-full items-center justify-center gap-2 rounded-lg border border-accent/45 bg-accent-soft px-3 text-xs font-semibold text-accent-bright hover:bg-accent/25 disabled:opacity-45"
+                  >
+                    {isExportingGif && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    {isExportingGif ? t("editor.exportingGif") : t("editor.exportGifBtn")}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
           {statusMessage && (
-            <div className="flex items-center gap-2 rounded-lg border border-ok/35 bg-ok-soft px-3 py-1.5 text-xs text-[#6ee7a0]">
-              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-              <span>{statusMessage}</span>
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-ok/35 bg-ok-soft px-3 py-1.5 text-xs text-[#6ee7a0]">
+              <div className="flex min-w-0 items-center gap-2">
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{statusMessage}</span>
+              </div>
+              {lastExportInfo && (
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      lastExportInfo.isGif
+                        ? void openClipsFolder("exports")
+                        : void revealClipInFolder(lastExportInfo.path)
+                    }
+                    className="inline-flex items-center gap-1 rounded border border-ok/40 bg-black/25 px-2 py-0.5 text-[11px] font-medium hover:bg-black/40"
+                  >
+                    <FolderOpen className="h-3 w-3" />
+                    {lastExportInfo.isGif ? t("editor.openExportsFolder") : t("common.revealInFolder")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyPath(lastExportInfo.path)}
+                    className="inline-flex items-center gap-1 rounded border border-ok/40 bg-black/25 px-2 py-0.5 text-[11px] font-medium hover:bg-black/40"
+                  >
+                    <Copy className="h-3 w-3" />
+                    {t("editor.copyPath")}
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
@@ -1772,7 +2875,7 @@ export function EditorPage({
               {t("editor.otherClips")}
             </p>
             {(canScrollLeft || canScrollRight) && (
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-1" dir="ltr">
                 <button
                   type="button"
                   disabled={!canScrollLeft}
@@ -1798,8 +2901,13 @@ export function EditorPage({
           <div className="relative" dir="ltr">
             <div
               ref={stripScrollRef}
-              onScroll={updateStripScrollState}
-              className="flex gap-2 overflow-x-auto pb-0.5"
+              {...stripEventProps}
+              className={cn(
+                "flex gap-2 overflow-x-auto pb-1 select-none",
+                isStripDragging
+                  ? "cursor-grabbing [&>button]:cursor-grabbing"
+                  : canScroll && "cursor-grab [&>button]:cursor-grab",
+              )}
             >
               {videoClips.map((item) => {
                 const selected = item.id === clip.id;
@@ -1819,7 +2927,12 @@ export function EditorPage({
                   >
                     <div className="relative h-9 w-16 shrink-0 overflow-hidden rounded bg-[#080a0d]">
                       {thumb ? (
-                        <img src={thumb} alt="" className="h-full w-full object-cover" />
+                        <img
+                          src={thumb}
+                          alt=""
+                          draggable={false}
+                          className="h-full w-full object-cover"
+                        />
                       ) : (
                         <div className="flex h-full w-full items-center justify-center text-ink-subtle">
                           <Film className="h-3.5 w-3.5" />

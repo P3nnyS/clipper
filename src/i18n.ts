@@ -1,4 +1,4 @@
-import { createContext, createElement, useCallback, useContext, useEffect, useMemo, type ReactNode } from "react";
+import { createContext, createElement, useCallback, useContext, useLayoutEffect, useMemo, type ReactNode } from "react";
 
 import en from "./locales/en.json";
 import es from "./locales/es.json";
@@ -154,7 +154,7 @@ interface I18nProviderProps {
 export function I18nProvider({ language, children }: I18nProviderProps) {
   const lang = normalizeLanguage(language);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     applyDocumentLocale(lang);
   }, [lang]);
 

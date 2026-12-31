@@ -13,10 +13,13 @@ import {
   Play,
   Repeat,
   Scissors,
+  Star,
   Volume2,
   VolumeX,
   X,
 } from "lucide-react";
+import { AlbumMenuButton, AlbumPills } from "../ui/AlbumControls";
+import { TagPillsEditor } from "../ui/TagPillsEditor";
 import {
   type PlaybackRangeConstraint,
   readStoredMuted,
@@ -33,11 +36,20 @@ import {
   toAssetUrl,
 } from "../../lib/ipc";
 import { cn, formatBytes, formatClipDate, formatTimePrecise } from "../../lib/utils";
-import type { ClipItem } from "../../types/app";
+import type { Album, ClipItem } from "../../types/app";
 
 interface ClipViewerModalProps {
   clip: ClipItem;
   clips: ClipItem[];
+  mediaVersion?: number;
+  isFavorite?: boolean;
+  tags?: string[];
+  albums?: Album[];
+  assignedAlbumIds?: string[];
+  onToggleFavorite?: () => void;
+  onUpdateTags?: (tags: string[]) => void;
+  onUpdateAlbums?: (albumIds: string[]) => void;
+  onCreateAlbum?: (name: string, color?: string) => Promise<void> | void;
   onClose: () => void;
   onSelectClip: (clip: ClipItem) => void;
   onOpenInEditor: (clip: ClipItem) => void;
@@ -49,6 +61,15 @@ const CONTROLS_IDLE_MS = 2000;
 export function ClipViewerModal({
   clip,
   clips,
+  mediaVersion,
+  isFavorite = false,
+  tags = [],
+  albums = [],
+  assignedAlbumIds = [],
+  onToggleFavorite,
+  onUpdateTags,
+  onUpdateAlbums,
+  onCreateAlbum,
   onClose,
   onSelectClip,
   onOpenInEditor,
@@ -133,7 +154,7 @@ export function ClipViewerModal({
     if (el) el.playbackRate = playbackRate;
   }, [playbackRate, clip.path]);
 
-  const activeVideoKey = `${clip.path}:${reloadNonce}`;
+  const activeVideoKey = `${clip.path}:${mediaVersion ?? 0}:${reloadNonce}`;
 
   // Reset per-clip metadata without tearing down the mounted <video> node.
   useEffect(() => {
@@ -168,14 +189,16 @@ export function ClipViewerModal({
     getEditorTimelineAssets(clip.path)
       .then((assets) => {
         if (!cancelled && assets.filmstripPath) {
-          setFilmstripUrl(toAssetUrl(assets.filmstripPath));
+          setFilmstripUrl(
+            `${toAssetUrl(assets.filmstripPath)}${mediaVersion ? `?v=${mediaVersion}` : ""}`,
+          );
         }
       })
       .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [clip.path]);
+  }, [clip.path, mediaVersion]);
 
   useEffect(() => {
     scheduleAutoHide(isPlaying);
@@ -233,7 +256,7 @@ export function ClipViewerModal({
       if (el.currentTime >= duration - 0.05) {
         el.currentTime = 0;
       }
-      void el.play();
+      void el.play().catch(() => {});
     } else {
       el.pause();
     }
@@ -397,7 +420,7 @@ export function ClipViewerModal({
 
   const pct = duration > 0 ? Math.max(0, Math.min(100, (currentTime / duration) * 100)) : 0;
   const effectiveVolume = muted ? 0 : volume;
-  const videoSrc = toAssetUrl(clip.path);
+  const videoSrc = `${toAssetUrl(clip.path)}${mediaVersion ? `?v=${mediaVersion}` : ""}`;
 
   return (
     <div
@@ -452,7 +475,7 @@ export function ClipViewerModal({
           onEnded={() => {
             if (loop && videoRef.current) {
               videoRef.current.currentTime = 0;
-              void videoRef.current.play();
+              void videoRef.current.play().catch(() => {});
             } else {
               setIsPlaying(false);
             }
@@ -498,7 +521,7 @@ export function ClipViewerModal({
               controlsVisible ? "opacity-100" : "pointer-events-none opacity-0",
             )}
           >
-            <ChevronLeft className="h-5 w-5" />
+            <ChevronLeft className="h-5 w-5 rtl:rotate-180" />
           </button>
         )}
 
@@ -513,7 +536,7 @@ export function ClipViewerModal({
               controlsVisible ? "opacity-100" : "pointer-events-none opacity-0",
             )}
           >
-            <ChevronRight className="h-5 w-5" />
+            <ChevronRight className="h-5 w-5 rtl:rotate-180" />
           </button>
         )}
 
@@ -551,6 +574,47 @@ export function ClipViewerModal({
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
+            {onUpdateTags && (
+              <TagPillsEditor tags={tags} onChange={onUpdateTags} compact darkSurface />
+            )}
+            {onUpdateAlbums && (
+              <>
+                <AlbumPills
+                  albums={albums}
+                  assignedIds={assignedAlbumIds}
+                  onRemove={(albumId) =>
+                    onUpdateAlbums(assignedAlbumIds.filter((x) => x !== albumId))
+                  }
+                  compact
+                  darkSurface
+                  maxVisible={3}
+                />
+                <AlbumMenuButton
+                  albums={albums}
+                  assignedIds={assignedAlbumIds}
+                  onChange={onUpdateAlbums}
+                  onCreateAlbum={onCreateAlbum}
+                  compact
+                  darkSurface
+                />
+              </>
+            )}
+            {onToggleFavorite && (
+              <button
+                type="button"
+                onClick={onToggleFavorite}
+                title={t("library.toggleFavorite")}
+                aria-label={t("library.toggleFavorite")}
+                className={cn(
+                  "inline-flex h-8 w-8 items-center justify-center rounded-lg border transition-colors",
+                  isFavorite
+                    ? "border-accent/60 bg-accent-soft text-accent-bright"
+                    : "border-white/20 bg-black/65 text-white/80 hover:text-accent-bright",
+                )}
+              >
+                <Star className={cn("h-3.5 w-3.5", isFavorite && "fill-current")} />
+              </button>
+            )}
             <button
               type="button"
               onClick={() => void revealClipInFolder(clip.path)}
@@ -585,7 +649,7 @@ export function ClipViewerModal({
         {(notice || error) && (
           <div
             className={cn(
-              "absolute bottom-24 start-1/2 flex -translate-x-1/2 items-center gap-2 rounded-lg border px-3 py-1.5 text-xs shadow-xl",
+              "absolute bottom-24 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-lg border px-3 py-1.5 text-xs shadow-xl",
               error
                 ? "border-[#ff4557]/45 bg-[#2a1216] text-[#ff9aa4]"
                 : "border-ok/40 bg-[#102418] text-[#6ee7a0]",
@@ -615,6 +679,23 @@ export function ClipViewerModal({
           <div
             ref={seekBarRef}
             dir="ltr"
+            role="slider"
+            tabIndex={0}
+            aria-label={t("viewer.seekBarAria")}
+            aria-valuemin={0}
+            aria-valuemax={duration}
+            aria-valuenow={currentTime}
+            aria-valuetext={`${formatTimePrecise(currentTime)} / ${formatTimePrecise(duration)}`}
+            onKeyDown={(e) => {
+              const step = e.shiftKey ? 1 : 5;
+              if (e.key === "ArrowLeft") {
+                e.preventDefault();
+                seekTo(Math.max(0, currentTime - step));
+              } else if (e.key === "ArrowRight") {
+                e.preventDefault();
+                seekTo(Math.min(duration, currentTime + step));
+              }
+            }}
             onMouseMove={(e) => {
               const rect = seekBarRef.current?.getBoundingClientRect();
               if (!rect || rect.width <= 0 || duration <= 0) return;

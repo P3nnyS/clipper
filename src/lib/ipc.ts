@@ -2,15 +2,22 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type {
+  Album,
   AppSnapshot,
+  AudioDeviceInfo,
+  AudioMixOptions,
   ClipFailedEvent,
   ClipItem,
   ClipSavePayload,
   ClipThumbnailReadyEvent,
   CropRegion,
   EditorTimelineAssets,
+  GifExportResult,
+  LibraryMetaMap,
+  MicLevelEvent,
   MonitorInfo,
   RecorderMetricsEvent,
+  RecorderNoticeEvent,
   RecordingStatus,
   SettingsPatch,
   TimeRange,
@@ -19,11 +26,14 @@ import type {
 
 export const APP_STATE_CHANGED_EVENT = "app-state-changed";
 export const RECORDER_METRICS_EVENT = "recorder-metrics";
+export const RECORDER_NOTICE_EVENT = "recorder-notice";
 export const CLIPS_CHANGED_EVENT = "clips-changed";
+export const LIBRARY_META_CHANGED_EVENT = "library-meta-changed";
 export const CLIP_SAVED_EVENT = "clip-saved";
 export const CLIP_READY_EVENT = "clip-ready";
 export const CLIP_FAILED_EVENT = "clip-failed";
 export const CLIP_THUMBNAIL_READY_EVENT = "clip-thumbnail-ready";
+export const MIC_LEVEL_EVENT = "mic-level";
 
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -44,11 +54,18 @@ const BROWSER_PREVIEW_SNAPSHOT: AppSnapshot = {
     fps: 30,
     hotkey: "Ctrl+Shift+F10",
     screenshotHotkey: "Ctrl+Shift+F11",
+    manualRecordHotkey: "",
+    bookmarkHotkey: "",
+    privacyBlacklist: [],
+    privacyBlacklistMode: "mask",
     copyScreenshotToClipboard: true,
     micEnabled: true,
     systemAudioEnabled: true,
+    multiTrackAudio: true,
     systemAudioVolumePct: 100,
     micVolumePct: 100,
+    micBoostEnabled: false,
+    micDeviceId: "",
     qualityProfile: "high",
     maxStorageGb: 0,
     clipsDir: "Videos\\Clipper",
@@ -61,12 +78,25 @@ const BROWSER_PREVIEW_SNAPSHOT: AppSnapshot = {
     overlayCorner: "top-right",
     overlayScalePct: 100,
     overlayCustomImagePath: "",
+    inputOverlayEnabled: false,
+    inputOverlayVisibility: "clip-only",
+    inputOverlayPosition: "bottom-left",
+    inputOverlayScale: 100,
+    inputOverlayOpacity: 85,
     autostartEnabled: false,
     monitorMode: { kind: "fixed", outputIdx: 0 },
   },
   settingsFile: "AppData\\Roaming\\com.clipper.desktop\\settings.json",
   hotkeyRegistered: false,
   screenshotHotkeyRegistered: false,
+  manualRecordHotkeyRegistered: false,
+  bookmarkHotkeyRegistered: false,
+  privacyPaused: false,
+  privacyPausedApp: null,
+  manualRecording: false,
+  manualRecordingStartedAtSecs: null,
+  manualRecordingMarkersCount: 0,
+  manualRecordingOutputIdx: null,
   isSavingClip: false,
   efficiencyModeActive: false,
   clipsDirExists: false,
@@ -95,12 +125,15 @@ const BROWSER_PREVIEW_SNAPSHOT: AppSnapshot = {
     isFfmpegRunning: false,
     ffmpegPid: null,
     lastError: null,
+    isReconnecting: false,
+    reconnectingHint: null,
+    recoveryCount: 0,
     audioAvailability: {
       systemAudioAvailable: false,
       micAudioAvailable: false,
     },
   },
-  appVersion: "0.2.8",
+  appVersion: "0.3.0",
   platform: "browser-preview",
   phase: 3,
   trayActive: false,
@@ -141,6 +174,20 @@ export async function toggleRecordingStatus(): Promise<AppSnapshot> {
   return invoke<AppSnapshot>("toggle_recording_status");
 }
 
+export async function toggleManualRecording(): Promise<AppSnapshot> {
+  if (!isTauriRuntime()) {
+    return previewState;
+  }
+  return invoke<AppSnapshot>("toggle_manual_recording");
+}
+
+export async function addManualBookmark(): Promise<number> {
+  if (!isTauriRuntime()) {
+    return 0;
+  }
+  return invoke<number>("add_manual_bookmark");
+}
+
 export async function updateSettings(patch: SettingsPatch): Promise<AppSnapshot> {
   if (!isTauriRuntime()) {
     const nextSettings = { ...previewState.settings, ...patch };
@@ -162,6 +209,38 @@ export async function listMonitors(): Promise<MonitorInfo[]> {
     return [];
   }
   return invoke<MonitorInfo[]>("list_monitors");
+}
+
+export async function listMicDevices(): Promise<AudioDeviceInfo[]> {
+  if (!isTauriRuntime()) {
+    return [];
+  }
+  return invoke<AudioDeviceInfo[]>("list_mic_devices");
+}
+
+export async function startMicLevelMonitor(deviceId?: string): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await invoke("start_mic_level_monitor", { deviceId: deviceId || null });
+}
+
+export async function stopMicLevelMonitor(): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await invoke("stop_mic_level_monitor");
+}
+
+export async function subscribeMicLevel(
+  handler: (level: MicLevelEvent) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<MicLevelEvent>(MIC_LEVEL_EVENT, (event) => {
+    handler(event.payload);
+  });
 }
 
 export async function reprobeEncoders(): Promise<AppSnapshot> {
@@ -199,6 +278,103 @@ export async function deleteClip(path: string): Promise<void> {
   await invoke("delete_clip", { path });
 }
 
+export async function getLibraryMeta(): Promise<LibraryMetaMap> {
+  if (!isTauriRuntime()) {
+    return {};
+  }
+  return invoke<LibraryMetaMap>("get_library_meta");
+}
+
+export async function listAlbums(): Promise<Album[]> {
+  if (!isTauriRuntime()) {
+    return [];
+  }
+  return invoke<Album[]>("list_albums");
+}
+
+export async function createAlbum(name: string, color?: string): Promise<Album[]> {
+  if (!isTauriRuntime()) {
+    return [];
+  }
+  return invoke<Album[]>("create_album", { name, color: color ?? null });
+}
+
+export async function renameAlbum(id: string, name: string): Promise<Album[]> {
+  if (!isTauriRuntime()) {
+    return [];
+  }
+  return invoke<Album[]>("rename_album", { id, name });
+}
+
+export async function deleteAlbum(id: string): Promise<Album[]> {
+  if (!isTauriRuntime()) {
+    return [];
+  }
+  return invoke<Album[]>("delete_album", { id });
+}
+
+export async function setMediaAlbums(id: string, albumIds: string[]): Promise<LibraryMetaMap> {
+  if (!isTauriRuntime()) {
+    return {};
+  }
+  return invoke<LibraryMetaMap>("set_media_albums", { id, albumIds });
+}
+
+export async function bulkAddToAlbum(ids: string[], albumId: string): Promise<LibraryMetaMap> {
+  if (!isTauriRuntime()) {
+    return {};
+  }
+  return invoke<LibraryMetaMap>("bulk_add_to_album", { ids, albumId });
+}
+
+export async function bulkRemoveFromAlbum(ids: string[], albumId: string): Promise<LibraryMetaMap> {
+  if (!isTauriRuntime()) {
+    return {};
+  }
+  return invoke<LibraryMetaMap>("bulk_remove_from_album", { ids, albumId });
+}
+
+export async function setMediaFavorite(id: string, favorite: boolean): Promise<LibraryMetaMap> {
+  if (!isTauriRuntime()) {
+    return {};
+  }
+  return invoke<LibraryMetaMap>("set_media_favorite", { id, favorite });
+}
+
+export async function setMediaTags(id: string, tags: string[]): Promise<LibraryMetaMap> {
+  if (!isTauriRuntime()) {
+    return {};
+  }
+  return invoke<LibraryMetaMap>("set_media_tags", { id, tags });
+}
+
+export async function bulkUpdateLibraryMeta(params: {
+  ids: string[];
+  favorite?: boolean;
+  addTag?: string;
+}): Promise<LibraryMetaMap> {
+  if (!isTauriRuntime()) {
+    return {};
+  }
+  return invoke<LibraryMetaMap>("bulk_update_library_meta", params);
+}
+
+export async function bulkDeleteClips(paths: string[]): Promise<number> {
+  if (!isTauriRuntime()) {
+    return 0;
+  }
+  return invoke<number>("bulk_delete_clips", { paths });
+}
+
+export async function subscribeLibraryMetaChanged(handler: () => void): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen(LIBRARY_META_CHANGED_EVENT, () => {
+    handler();
+  });
+}
+
 export async function revealClipInFolder(path: string): Promise<void> {
   if (!isTauriRuntime()) {
     return;
@@ -234,11 +410,20 @@ export async function copyCroppedScreenshotToClipboard(params: {
   await invoke("copy_cropped_screenshot_to_clipboard", params);
 }
 
-export async function openClipsFolder(subfolder?: "clips" | "screenshots"): Promise<void> {
+export async function openClipsFolder(
+  subfolder?: "clips" | "screenshots" | "recordings" | "exports",
+): Promise<void> {
   if (!isTauriRuntime()) {
     return;
   }
   await invoke("open_clips_folder", { subfolder: subfolder ?? null });
+}
+
+export async function openLogsFolder(): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await invoke("open_logs_folder");
 }
 
 export async function pickClipsDirectory(): Promise<string | null> {
@@ -272,6 +457,20 @@ export async function pickOverlayImage(title?: string): Promise<string | null> {
   return invoke<string | null>("pick_overlay_image", { title: title ?? null });
 }
 
+export async function pickBlacklistExe(title?: string): Promise<string | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  return invoke<string | null>("pick_blacklist_exe", { title: title ?? null });
+}
+
+export async function listRunningApps(): Promise<string[]> {
+  if (!isTauriRuntime()) {
+    return [];
+  }
+  return invoke<string[]>("list_running_apps");
+}
+
 export async function previewOverlay(params?: {
   scalePct?: number;
   customImagePath?: string;
@@ -282,11 +481,30 @@ export async function previewOverlay(params?: {
   await invoke("preview_overlay", params ?? {});
 }
 
+export async function prepareMicEffectPreview(
+  sourcePath: string,
+  effect: import("../types/app").MicEffect,
+): Promise<string> {
+  if (!isTauriRuntime()) {
+    throw new Error("Audio preview requires desktop runtime.");
+  }
+  return invoke<string>("prepare_mic_effect_preview", { sourcePath, effect });
+}
+
 export async function getEditorTimelineAssets(
   sourcePath: string,
 ): Promise<EditorTimelineAssets> {
   if (!isTauriRuntime()) {
-    return { filmstripPath: null, waveformPeaks: [] };
+    return {
+      filmstripPath: null,
+      waveformPeaks: [],
+      audioTrackCount: 0,
+      audioTrackTitles: [],
+      systemWaveformPeaks: [],
+      micWaveformPeaks: [],
+      systemAudioPath: null,
+      micAudioPath: null,
+    };
   }
   return invoke<EditorTimelineAssets>("get_editor_timeline_assets", { sourcePath });
 }
@@ -310,11 +528,31 @@ export async function trimClip(params: {
   segments?: TimeRange[];
   muteAudio?: boolean;
   cropRegion?: CropRegion;
+  audioMix?: AudioMixOptions;
+  exportSpeed?: number;
+  targetSizeMb?: number;
+  downscale720p30fps?: boolean;
 }): Promise<ClipItem> {
   if (!isTauriRuntime()) {
     throw new Error("Trimming only works in the desktop app.");
   }
   return invoke<ClipItem>("trim_clip", params);
+}
+
+export async function exportGif(params: {
+  sourcePath: string;
+  startSecs: number;
+  endSecs: number;
+  segments?: TimeRange[];
+  cropRegion?: CropRegion;
+  exportSpeed?: number;
+  widthPx: number;
+  fps: number;
+}): Promise<GifExportResult> {
+  if (!isTauriRuntime()) {
+    throw new Error("GIF export only works in the desktop app.");
+  }
+  return invoke<GifExportResult>("export_gif", params);
 }
 
 export async function suspendHotkey(): Promise<void> {
@@ -416,6 +654,17 @@ export async function subscribeClipThumbnailReady(
     return () => {};
   }
   return listen<ClipThumbnailReadyEvent>(CLIP_THUMBNAIL_READY_EVENT, (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function subscribeRecorderNotice(
+  handler: (payload: RecorderNoticeEvent) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<RecorderNoticeEvent>(RECORDER_NOTICE_EVENT, (event) => {
     handler(event.payload);
   });
 }

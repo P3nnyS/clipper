@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -5,12 +6,15 @@ use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_dialog::DialogExt;
 
 use crate::audio;
-use crate::clipper::{self, ClipSavePayload, CropRegion, TimeRange, TrimMode, CLIP_SAVED_EVENT};
+use crate::clipper::{
+    self, AudioMixOptions, ClipSavePayload, CropRegion, TimeRange, TrimMode, CLIP_SAVED_EVENT,
+};
 use crate::encoder::{self, EncoderKind, EncoderReport};
 use crate::error::AppError;
 use crate::ffmpeg;
 use crate::hotkey;
-use crate::library::{self, ClipItem, EditorTimelineAssets, CLIPS_CHANGED_EVENT};
+use crate::library::{self, ClipItem, EditorTimelineAssets, GifExportResult, CLIPS_CHANGED_EVENT};
+use crate::library_meta::{Album, LibraryMetaManager, MediaMetaEntry, LIBRARY_META_CHANGED_EVENT};
 use crate::monitor::{self, MonitorInfo};
 use crate::overlay;
 use crate::recorder;
@@ -36,11 +40,16 @@ pub async fn set_recording_status(
 ) -> Result<AppSnapshot, AppError> {
     match status {
         RecordingStatus::Active | RecordingStatus::Starting => {
+            app.state::<recorder::RecorderManager>().set_user_paused(false);
+            app.state::<recorder::RecorderManager>().set_paused_tail_saved(false);
             if let Err(err) = recorder::start_recording(&app).await {
                 return Err(AppError::Recorder(err));
             }
         }
         RecordingStatus::Paused | RecordingStatus::Error => {
+            if status == RecordingStatus::Paused {
+                app.state::<recorder::RecorderManager>().set_user_paused(true);
+            }
             recorder::pause_recording(&app, false).await;
         }
     }
@@ -56,20 +65,83 @@ pub async fn toggle_recording_status(app: AppHandle) -> Result<AppSnapshot, AppE
 }
 
 #[tauri::command]
+pub async fn toggle_manual_recording(app: AppHandle) -> Result<AppSnapshot, AppError> {
+    let is_manual = app.state::<recorder::RecorderManager>().is_manual_recording();
+    if is_manual {
+        recorder::stop_manual_recording(&app)
+            .await
+            .map_err(AppError::Recorder)?;
+    } else {
+        recorder::start_manual_recording(&app)
+            .await
+            .map_err(AppError::Recorder)?;
+    }
+    app.state::<AppState>().snapshot(&app)
+}
+
+#[tauri::command]
+pub fn add_manual_bookmark(app: AppHandle) -> Result<f64, AppError> {
+    recorder::add_manual_bookmark(&app).map_err(AppError::Recorder)
+}
+
+#[tauri::command]
 pub async fn update_settings(
     app: AppHandle,
     patch: SettingsPatch,
 ) -> Result<AppSnapshot, AppError> {
+    let prev = app.state::<AppState>().current_settings();
     let needs_restart = patch.requires_recorder_restart();
     let reset_buffer = patch.requires_buffer_reset();
     let new_hotkey = patch.hotkey.clone();
     let new_screenshot_hotkey = patch.screenshot_hotkey.clone();
+    let new_manual_hotkey = patch.manual_record_hotkey.clone();
+    let new_bookmark_hotkey = patch.bookmark_hotkey.clone();
     let new_clips_dir = patch.clips_dir.clone();
     let cleared_overlay_image = patch
         .overlay_custom_image_path
         .as_deref()
         .is_some_and(|p| p.trim().is_empty());
     let new_autostart = patch.autostart_enabled;
+
+    let mut changed_autostart = false;
+    let mut changed_hotkey = false;
+    let mut changed_shot_hotkey = false;
+    let mut changed_manual_hotkey = false;
+    let mut changed_bookmark_hotkey = false;
+
+    let rollback = |app: &AppHandle,
+                    changed_autostart: bool,
+                    changed_hotkey: bool,
+                    changed_shot_hotkey: bool,
+                    changed_manual_hotkey: bool,
+                    changed_bookmark_hotkey: bool| {
+        if changed_autostart {
+            let autolaunch = app.autolaunch();
+            let _ = if prev.autostart_enabled {
+                autolaunch.enable()
+            } else {
+                autolaunch.disable()
+            };
+        }
+        let st = app.state::<AppState>();
+        if changed_hotkey {
+            let ok = hotkey::apply_hotkey(app, &prev.hotkey).is_ok();
+            st.set_hotkey_registered(ok);
+        }
+        if changed_shot_hotkey {
+            let ok = hotkey::apply_screenshot_hotkey(app, &prev.screenshot_hotkey).is_ok();
+            st.set_screenshot_hotkey_registered(ok);
+        }
+        if changed_manual_hotkey {
+            let reg = hotkey::apply_manual_record_hotkey(app, &prev.manual_record_hotkey)
+                .unwrap_or(false);
+            st.set_manual_record_hotkey_registered(reg);
+        }
+        if changed_bookmark_hotkey {
+            let reg = hotkey::apply_bookmark_hotkey(app, &prev.bookmark_hotkey).unwrap_or(false);
+            st.set_bookmark_hotkey_registered(reg);
+        }
+    };
 
     if let Some(enabled) = new_autostart {
         let autolaunch = app.autolaunch();
@@ -83,24 +155,109 @@ pub async fn update_settings(
                 "Failed to update autostart: {err}"
             )));
         }
+        changed_autostart = true;
     }
 
     if let Some(ref spec) = new_hotkey {
-        let applied = hotkey::apply_hotkey(&app, spec).map_err(AppError::Hotkey)?;
-        app.state::<AppState>().set_hotkey_registered(true);
-        let _ = applied;
+        match hotkey::apply_hotkey(&app, spec) {
+            Ok(_) => {
+                app.state::<AppState>().set_hotkey_registered(true);
+                changed_hotkey = true;
+            }
+            Err(err) => {
+                rollback(
+                    &app,
+                    changed_autostart,
+                    changed_hotkey,
+                    changed_shot_hotkey,
+                    changed_manual_hotkey,
+                    changed_bookmark_hotkey,
+                );
+                return Err(AppError::Hotkey(err));
+            }
+        }
     }
 
     if let Some(ref spec) = new_screenshot_hotkey {
-        let applied = hotkey::apply_screenshot_hotkey(&app, spec).map_err(AppError::Hotkey)?;
-        app.state::<AppState>().set_screenshot_hotkey_registered(true);
-        let _ = applied;
+        match hotkey::apply_screenshot_hotkey(&app, spec) {
+            Ok(_) => {
+                app.state::<AppState>().set_screenshot_hotkey_registered(true);
+                changed_shot_hotkey = true;
+            }
+            Err(err) => {
+                rollback(
+                    &app,
+                    changed_autostart,
+                    changed_hotkey,
+                    changed_shot_hotkey,
+                    changed_manual_hotkey,
+                    changed_bookmark_hotkey,
+                );
+                return Err(AppError::Hotkey(err));
+            }
+        }
     }
 
+    if let Some(ref spec) = new_manual_hotkey {
+        match hotkey::apply_manual_record_hotkey(&app, spec) {
+            Ok(reg) => {
+                app.state::<AppState>().set_manual_record_hotkey_registered(reg);
+                changed_manual_hotkey = true;
+            }
+            Err(err) => {
+                rollback(
+                    &app,
+                    changed_autostart,
+                    changed_hotkey,
+                    changed_shot_hotkey,
+                    changed_manual_hotkey,
+                    changed_bookmark_hotkey,
+                );
+                return Err(AppError::Hotkey(err));
+            }
+        }
+    }
+
+    if let Some(ref spec) = new_bookmark_hotkey {
+        match hotkey::apply_bookmark_hotkey(&app, spec) {
+            Ok(reg) => {
+                app.state::<AppState>().set_bookmark_hotkey_registered(reg);
+                changed_bookmark_hotkey = true;
+            }
+            Err(err) => {
+                rollback(
+                    &app,
+                    changed_autostart,
+                    changed_hotkey,
+                    changed_shot_hotkey,
+                    changed_manual_hotkey,
+                    changed_bookmark_hotkey,
+                );
+                return Err(AppError::Hotkey(err));
+            }
+        }
+    }
+
+    let new_privacy_mode = patch.privacy_blacklist_mode;
+    let new_privacy_blacklist_empty = patch
+        .privacy_blacklist
+        .as_ref()
+        .is_some_and(|list| list.iter().all(|s| s.trim().is_empty()));
     let fallback = settings::default_clips_dir(&app);
-    let (status, updated) = app
-        .state::<AppState>()
-        .apply_settings_patch(patch, &fallback)?;
+    let (status, updated) = match app.state::<AppState>().apply_settings_patch(patch, &fallback) {
+        Ok(res) => res,
+        Err(err) => {
+            rollback(
+                &app,
+                changed_autostart,
+                changed_hotkey,
+                changed_shot_hotkey,
+                changed_manual_hotkey,
+                changed_bookmark_hotkey,
+            );
+            return Err(err);
+        }
+    };
 
     if new_clips_dir.is_some() {
         let path = PathBuf::from(&updated.clips_dir);
@@ -117,15 +274,29 @@ pub async fn update_settings(
     tray::sync_tray(&app, status, updated.show_tray_status_badge);
 
     if needs_restart {
-        let restart_res = if reset_buffer {
-            recorder::restart_if_running(&app).await
-        } else {
-            recorder::restart_preserving_buffer(&app).await
-        };
-        if let Err(err) = restart_res {
+        // User-initiated settings changes (including monitorMode) always wipe temp_buffer
+        // so stale SPS/PPS headers or audio layouts never bleed into the new session.
+        let _ = reset_buffer;
+        if let Err(err) = recorder::restart_if_running(&app).await {
             return Err(AppError::Recorder(err));
         }
     }
+
+    // Switching Privacy Blacklist from `pause` -> `mask` or clearing the list immediately resumes
+    // a privacy-paused buffer instead of leaving it stuck until the next watcher cycle.
+    let switched_to_mask = new_privacy_mode == Some(settings::PrivacyBlacklistMode::Mask);
+    if switched_to_mask || new_privacy_blacklist_empty {
+        let st = app.state::<AppState>();
+        let rec = app.state::<recorder::RecorderManager>();
+        if st.is_privacy_buffer_paused() {
+            st.set_privacy_mask_badge(false, None);
+            if !rec.is_manual_recording() && !rec.is_running() && !rec.is_user_paused() {
+                let _ = recorder::start_recording(&app).await;
+            }
+        }
+    }
+
+    crate::input_overlay::sync_from_settings(&app);
 
     let snapshot = app.state::<AppState>().snapshot(&app)?;
     let _ = app.emit(APP_STATE_CHANGED_EVENT, &snapshot);
@@ -137,6 +308,30 @@ pub async fn list_monitors() -> Result<Vec<MonitorInfo>, AppError> {
     tokio::task::spawn_blocking(monitor::list_monitors)
         .await
         .map_err(|err| AppError::Recorder(err.to_string()))
+}
+
+#[tauri::command]
+pub async fn list_mic_devices() -> Result<Vec<audio::AudioDeviceInfo>, AppError> {
+    tokio::task::spawn_blocking(audio::list_mic_devices)
+        .await
+        .map_err(|err| AppError::Recorder(err.to_string()))
+}
+
+#[tauri::command]
+pub fn start_mic_level_monitor(app: AppHandle, device_id: Option<String>) -> Result<(), AppError> {
+    let resolved = device_id
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    app.state::<audio::MicLevelMonitor>()
+        .start(app.clone(), resolved)
+        .map_err(AppError::Recorder)
+}
+
+#[tauri::command]
+pub fn stop_mic_level_monitor(app: AppHandle) {
+    if let Some(monitor) = app.try_state::<audio::MicLevelMonitor>() {
+        monitor.stop();
+    }
 }
 
 #[tauri::command]
@@ -199,13 +394,172 @@ pub async fn list_clips(app: AppHandle) -> Result<Vec<ClipItem>, AppError> {
 pub async fn delete_clip(app: AppHandle, path: String) -> Result<(), AppError> {
     let clips_dir = PathBuf::from(app.state::<AppState>().current_settings().clips_dir);
     let target = PathBuf::from(path);
+    let id = library::media_item_id(&clips_dir, &target);
     tokio::task::spawn_blocking(move || library::delete_clip(&clips_dir, &target))
         .await
         .map_err(|err| AppError::Clip(err.to_string()))?
         .map_err(AppError::Clip)?;
 
+    app.state::<LibraryMetaManager>().remove_ids(&[id]);
+    let _ = app.emit(LIBRARY_META_CHANGED_EVENT, ());
     let _ = app.emit(CLIPS_CHANGED_EVENT, ());
     Ok(())
+}
+
+#[tauri::command]
+pub fn get_library_meta(
+    meta: State<'_, LibraryMetaManager>,
+) -> HashMap<String, MediaMetaEntry> {
+    meta.snapshot()
+}
+
+#[tauri::command]
+pub fn list_albums(meta: State<'_, LibraryMetaManager>) -> Vec<Album> {
+    meta.albums_snapshot()
+}
+
+#[tauri::command]
+pub fn create_album(
+    app: AppHandle,
+    meta: State<'_, LibraryMetaManager>,
+    name: String,
+    color: Option<String>,
+) -> Result<Vec<Album>, AppError> {
+    let next = meta
+        .create_album(&name, color.as_deref())
+        .map_err(AppError::Clip)?;
+    let _ = app.emit(LIBRARY_META_CHANGED_EVENT, ());
+    Ok(next)
+}
+
+#[tauri::command]
+pub fn rename_album(
+    app: AppHandle,
+    meta: State<'_, LibraryMetaManager>,
+    id: String,
+    name: String,
+) -> Result<Vec<Album>, AppError> {
+    let next = meta.rename_album(&id, &name).map_err(AppError::Clip)?;
+    let _ = app.emit(LIBRARY_META_CHANGED_EVENT, ());
+    Ok(next)
+}
+
+#[tauri::command]
+pub fn delete_album(
+    app: AppHandle,
+    meta: State<'_, LibraryMetaManager>,
+    id: String,
+) -> Result<Vec<Album>, AppError> {
+    let next = meta.delete_album(&id).map_err(AppError::Clip)?;
+    let _ = app.emit(LIBRARY_META_CHANGED_EVENT, ());
+    Ok(next)
+}
+
+#[tauri::command]
+pub fn set_media_albums(
+    app: AppHandle,
+    meta: State<'_, LibraryMetaManager>,
+    id: String,
+    album_ids: Vec<String>,
+) -> Result<HashMap<String, MediaMetaEntry>, AppError> {
+    let next = meta
+        .set_media_albums(&id, album_ids)
+        .map_err(AppError::Clip)?;
+    let _ = app.emit(LIBRARY_META_CHANGED_EVENT, ());
+    Ok(next)
+}
+
+#[tauri::command]
+pub fn bulk_add_to_album(
+    app: AppHandle,
+    meta: State<'_, LibraryMetaManager>,
+    ids: Vec<String>,
+    album_id: String,
+) -> Result<HashMap<String, MediaMetaEntry>, AppError> {
+    let next = meta
+        .bulk_add_to_album(&ids, &album_id)
+        .map_err(AppError::Clip)?;
+    let _ = app.emit(LIBRARY_META_CHANGED_EVENT, ());
+    Ok(next)
+}
+
+#[tauri::command]
+pub fn bulk_remove_from_album(
+    app: AppHandle,
+    meta: State<'_, LibraryMetaManager>,
+    ids: Vec<String>,
+    album_id: String,
+) -> Result<HashMap<String, MediaMetaEntry>, AppError> {
+    let next = meta
+        .bulk_remove_from_album(&ids, &album_id)
+        .map_err(AppError::Clip)?;
+    let _ = app.emit(LIBRARY_META_CHANGED_EVENT, ());
+    Ok(next)
+}
+
+#[tauri::command]
+pub fn set_media_favorite(
+    app: AppHandle,
+    meta: State<'_, LibraryMetaManager>,
+    id: String,
+    favorite: bool,
+) -> Result<HashMap<String, MediaMetaEntry>, AppError> {
+    let next = meta.set_favorite(&id, favorite).map_err(AppError::Clip)?;
+    let _ = app.emit(LIBRARY_META_CHANGED_EVENT, ());
+    Ok(next)
+}
+
+#[tauri::command]
+pub fn set_media_tags(
+    app: AppHandle,
+    meta: State<'_, LibraryMetaManager>,
+    id: String,
+    tags: Vec<String>,
+) -> Result<HashMap<String, MediaMetaEntry>, AppError> {
+    let next = meta.set_tags(&id, tags).map_err(AppError::Clip)?;
+    let _ = app.emit(LIBRARY_META_CHANGED_EVENT, ());
+    Ok(next)
+}
+
+#[tauri::command]
+pub fn bulk_update_library_meta(
+    app: AppHandle,
+    meta: State<'_, LibraryMetaManager>,
+    ids: Vec<String>,
+    favorite: Option<bool>,
+    add_tag: Option<String>,
+) -> Result<HashMap<String, MediaMetaEntry>, AppError> {
+    let next = meta
+        .bulk_update(&ids, favorite, add_tag.as_deref())
+        .map_err(AppError::Clip)?;
+    let _ = app.emit(LIBRARY_META_CHANGED_EVENT, ());
+    Ok(next)
+}
+
+#[tauri::command]
+pub async fn bulk_delete_clips(app: AppHandle, paths: Vec<String>) -> Result<usize, AppError> {
+    let clips_dir = PathBuf::from(app.state::<AppState>().current_settings().clips_dir);
+    let removed_ids = tokio::task::spawn_blocking(move || {
+        let mut ids = Vec::new();
+        for p in paths {
+            let target = PathBuf::from(p);
+            let id = library::media_item_id(&clips_dir, &target);
+            if library::delete_clip(&clips_dir, &target).is_ok() {
+                ids.push(id);
+            }
+        }
+        ids
+    })
+    .await
+    .map_err(|err| AppError::Clip(err.to_string()))?;
+
+    let count = removed_ids.len();
+    if !removed_ids.is_empty() {
+        app.state::<LibraryMetaManager>().remove_ids(&removed_ids);
+        let _ = app.emit(LIBRARY_META_CHANGED_EVENT, ());
+        let _ = app.emit(CLIPS_CHANGED_EVENT, ());
+    }
+    Ok(count)
 }
 
 #[tauri::command]
@@ -269,12 +623,22 @@ pub fn open_clips_folder(app: AppHandle, subfolder: Option<String>) -> Result<()
     let target = match subfolder.as_deref() {
         Some(library::CLIPS_SUBDIR) => library::clips_subdir(&root_dir),
         Some(library::SCREENSHOTS_SUBDIR) => library::screenshots_subdir(&root_dir),
+        Some(library::RECORDINGS_SUBDIR) => library::recordings_subdir(&root_dir),
+        Some(library::EXPORTS_SUBDIR) => library::exports_subdir(&root_dir),
         None | Some("") => root_dir,
         Some(_) => return Err(AppError::Clip("Invalid subfolder.".to_string())),
     };
     std::fs::create_dir_all(&target)
         .map_err(|err| AppError::Clip(format!("Failed to create folder: {err}")))?;
     library::reveal_in_explorer(&target).map_err(AppError::Clip)
+}
+
+#[tauri::command]
+pub fn open_logs_folder(app: AppHandle) -> Result<(), AppError> {
+    let dir = crate::logger::log_dir(&app);
+    std::fs::create_dir_all(&dir)
+        .map_err(|err| AppError::Clip(format!("Failed to create logs folder: {err}")))?;
+    library::reveal_in_explorer(&dir).map_err(AppError::Clip)
 }
 
 #[tauri::command]
@@ -294,6 +658,27 @@ pub async fn pick_clips_directory(app: AppHandle) -> Result<Option<String>, AppE
     .map_err(|err| AppError::Settings(err.to_string()))?;
 
     Ok(picked.map(|folder| folder.to_string()))
+}
+
+#[tauri::command]
+pub async fn prepare_mic_effect_preview(
+    app: AppHandle,
+    source_path: String,
+    effect: crate::clipper::MicEffect,
+) -> Result<String, AppError> {
+    let state = app.state::<AppState>();
+    let ffmpeg_path = state
+        .ffmpeg_binary_path()
+        .ok_or_else(|| AppError::Clip("Bundled FFmpeg sidecar not found.".to_string()))?;
+    let clips_dir = PathBuf::from(state.current_settings().clips_dir);
+    let source = PathBuf::from(source_path);
+    let out = tokio::task::spawn_blocking(move || {
+        library::ensure_mic_effect_preview(&ffmpeg_path, &clips_dir, &source, effect)
+    })
+    .await
+    .map_err(|err| AppError::Clip(err.to_string()))?
+    .map_err(AppError::Clip)?;
+    Ok(out.to_string_lossy().into_owned())
 }
 
 #[tauri::command]
@@ -355,6 +740,10 @@ pub async fn trim_clip(
     segments: Option<Vec<TimeRange>>,
     mute_audio: Option<bool>,
     crop_region: Option<CropRegion>,
+    audio_mix: Option<AudioMixOptions>,
+    export_speed: Option<f64>,
+    target_size_mb: Option<f64>,
+    downscale_720p_30fps: Option<bool>,
 ) -> Result<ClipItem, AppError> {
     let state = app.state::<AppState>();
     let ffmpeg_path = state
@@ -385,6 +774,10 @@ pub async fn trim_clip(
             segments,
             muted,
             crop_region,
+            audio_mix,
+            export_speed.unwrap_or(1.0),
+            target_size_mb,
+            downscale_720p_30fps.unwrap_or(false),
         )
     })
     .await
@@ -393,6 +786,49 @@ pub async fn trim_clip(
 
     let _ = app.emit(CLIPS_CHANGED_EVENT, ());
     Ok(trimmed)
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn export_gif(
+    app: AppHandle,
+    source_path: String,
+    start_secs: f64,
+    end_secs: f64,
+    segments: Option<Vec<TimeRange>>,
+    crop_region: Option<CropRegion>,
+    export_speed: Option<f64>,
+    width_px: u32,
+    fps: u32,
+) -> Result<GifExportResult, AppError> {
+    let state = app.state::<AppState>();
+    let ffmpeg_path = state
+        .ffmpeg_binary_path()
+        .ok_or_else(|| AppError::Clip("Bundled FFmpeg sidecar not found.".to_string()))?;
+    let clips_dir = PathBuf::from(state.current_settings().clips_dir);
+    let source = PathBuf::from(source_path);
+
+    let result = tokio::task::spawn_blocking(move || {
+        library::export_gif(
+            &ffmpeg_path,
+            &clips_dir,
+            &source,
+            start_secs,
+            end_secs,
+            segments,
+            crop_region,
+            export_speed.unwrap_or(1.0),
+            width_px,
+            fps,
+        )
+    })
+    .await
+    .map_err(|err| AppError::Clip(err.to_string()))?
+    .map_err(AppError::Clip)?;
+
+    // Notify gallery immediately so Screenshots -> GIFs count and grid refresh without restart.
+    let _ = app.emit(CLIPS_CHANGED_EVENT, ());
+    Ok(result)
 }
 
 #[tauri::command]
@@ -498,6 +934,124 @@ pub fn resume_hotkey(app: AppHandle) -> Result<(), AppError> {
 pub fn hide_to_tray(app: AppHandle) -> Result<(), AppError> {
     window::hide_main_window(&app);
     Ok(())
+}
+
+#[tauri::command]
+pub async fn pick_blacklist_exe(
+    app: AppHandle,
+    title: Option<String>,
+) -> Result<Option<String>, AppError> {
+    let dialog_title = title.unwrap_or_else(|| "Select Executable".to_string());
+    let app_for_dialog = app.clone();
+    let picked = tokio::task::spawn_blocking(move || {
+        app_for_dialog
+            .dialog()
+            .file()
+            .set_title(&dialog_title)
+            .add_filter("Programs", &["exe"])
+            .blocking_pick_file()
+    })
+    .await
+    .map_err(|err| AppError::Settings(err.to_string()))?;
+
+    let Some(file) = picked else {
+        return Ok(None);
+    };
+    let path = PathBuf::from(file.to_string());
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|s| s.to_string());
+    Ok(name)
+}
+
+#[tauri::command]
+pub async fn list_running_apps() -> Result<Vec<String>, AppError> {
+    tokio::task::spawn_blocking(enumerate_running_app_exes)
+        .await
+        .map_err(|err| AppError::Settings(err.to_string()))
+}
+
+#[cfg(target_os = "windows")]
+fn enumerate_running_app_exes() -> Vec<String> {
+    use std::collections::BTreeSet;
+    use windows::core::{BOOL, PWSTR};
+    use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM};
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowTextLengthW, GetWindowThreadProcessId, IsWindowVisible,
+    };
+
+    unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        if !IsWindowVisible(hwnd).as_bool() || GetWindowTextLengthW(hwnd) <= 0 {
+            return BOOL(1);
+        }
+        let mut pid: u32 = 0;
+        let _ = GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == 0 {
+            return BOOL(1);
+        }
+        let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return BOOL(1);
+        };
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(
+            handle,
+            PROCESS_NAME_WIN32,
+            PWSTR(buf.as_mut_ptr()),
+            &mut len,
+        )
+        .is_ok();
+        let _ = CloseHandle(handle);
+        if ok && len > 0 {
+            let full = String::from_utf16_lossy(&buf[..len as usize]);
+            if let Some(name) = PathBuf::from(full)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(str::to_string)
+            {
+                let lower = name.to_ascii_lowercase();
+                if lower.ends_with(".exe")
+                    && !matches!(
+                        lower.as_str(),
+                        "clipper.exe"
+                            | "explorer.exe"
+                            | "applicationframehost.exe"
+                            | "textinputhost.exe"
+                            | "systemsettings.exe"
+                            | "searchhost.exe"
+                            | "shellexperiencehost.exe"
+                    )
+                {
+                    let set = &mut *(lparam.0 as *mut BTreeSet<(String, String)>);
+                    set.insert((lower, name));
+                }
+            }
+        }
+        BOOL(1)
+    }
+
+    let mut found: BTreeSet<(String, String)> = BTreeSet::new();
+    unsafe {
+        let _ = EnumWindows(Some(enum_proc), LPARAM((&mut found as *mut _) as isize));
+    }
+    let mut seen_lower = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for (lower, display) in found {
+        if seen_lower.insert(lower) {
+            out.push(display);
+        }
+    }
+    out
+}
+
+#[cfg(not(target_os = "windows"))]
+fn enumerate_running_app_exes() -> Vec<String> {
+    Vec::new()
 }
 
 #[tauri::command]

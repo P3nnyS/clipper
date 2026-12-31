@@ -1,8 +1,10 @@
 import {
   Activity,
   AlertCircle,
+  Bookmark,
   Camera,
   CheckCircle2,
+  CircleDot,
   Clapperboard,
   Cpu,
   HardDrive,
@@ -14,6 +16,7 @@ import {
   Play,
   Power,
   RefreshCw,
+  Square,
   Volume2,
   VolumeX,
   XCircle,
@@ -31,6 +34,8 @@ interface CapturePageProps {
   isSavingClip: boolean;
   isTakingScreenshot: boolean;
   onToggleRecording: () => void;
+  onToggleManualRecord: () => void;
+  onAddBookmark: () => void;
   onCaptureClipNow: () => void;
   onTakeScreenshotNow: () => void;
   onPatchSettings: (patch: SettingsPatch) => Promise<boolean>;
@@ -39,8 +44,8 @@ interface CapturePageProps {
   onQuitApp: () => void;
 }
 
-const BUFFER_PRESETS = [15, 30, 60];
-const FPS_OPTIONS = [30, 60];
+const BUFFER_PRESETS = [15, 30, 60, 120];
+const FPS_OPTIONS = [30, 60, 90, 120];
 
 export function CapturePage({
   snapshot,
@@ -48,6 +53,8 @@ export function CapturePage({
   isSavingClip,
   isTakingScreenshot,
   onToggleRecording,
+  onToggleManualRecord,
+  onAddBookmark,
   onCaptureClipNow,
   onTakeScreenshotNow,
   onPatchSettings,
@@ -57,7 +64,22 @@ export function CapturePage({
 }: CapturePageProps) {
   const { t } = useI18n();
   const status = snapshot?.recordingStatus ?? "paused";
-  const isActive = status === "active";
+  const isManual = Boolean(snapshot?.manualRecording);
+  const isManualAutoFocusFallbackLocked =
+    isManual &&
+    snapshot?.settings.monitorMode.kind === "auto_focus" &&
+    snapshot?.recorder.captureBackend !== "native_wgc";
+  const isManualAutoFocusLive =
+    isManual &&
+    snapshot?.settings.monitorMode.kind === "auto_focus" &&
+    snapshot?.recorder.captureBackend === "native_wgc";
+  const manualDisplayNum =
+    (snapshot?.manualRecordingOutputIdx ?? snapshot?.recorder.activeOutputIdx ?? 0) + 1;
+  const isPrivacyPaused = Boolean(snapshot?.privacyPaused);
+  const isPrivacyMaskMode =
+    (snapshot?.settings.privacyBlacklistMode ?? "mask") === "mask" &&
+    snapshot?.recorder.captureBackend === "native_wgc";
+  const isActive = status === "active" && !isManual;
   const isStarting = status === "starting";
   const isError = status === "error";
 
@@ -78,23 +100,88 @@ export function CapturePage({
           <div className="flex items-center gap-2.5">
             <h1 className="text-xl font-bold tracking-tight text-ink">{t("title.capture")}</h1>
             <StatusBadge
-              tone={isActive ? "rec" : isStarting ? "amber" : isError ? "rec" : "neutral"}
+              tone={isManual ? "rec" : isPrivacyPaused && !isPrivacyMaskMode ? "amber" : isActive ? "rec" : isStarting ? "amber" : isError ? "rec" : "neutral"}
               label={
-                isActive
-                  ? t("status.ringBufferActive")
-                  : isStarting
-                    ? t("status.startingEllipsis")
-                    : isError
-                      ? t("status.error")
-                      : t("status.paused")
+                isManual
+                  ? t("capture.manualRecordingActive")
+                  : isPrivacyPaused && !isPrivacyMaskMode
+                    ? t("capture.privacyPauseBadge")
+                    : isActive
+                      ? t("status.ringBufferActive")
+                      : isStarting
+                        ? t("status.startingEllipsis")
+                        : isError
+                          ? t("status.error")
+                          : t("status.paused")
               }
-              pulse={isActive}
+              pulse={isActive || isManual}
             />
+            {(isManual || isPrivacyMaskMode) && isPrivacyPaused && (
+              <StatusBadge
+                tone="amber"
+                label={t("capture.privacyMaskBadge", {
+                  app: snapshot?.privacyPausedApp ?? "app",
+                })}
+              />
+            )}
+            {isManualAutoFocusFallbackLocked && (
+              <span
+                title={t("capture.manualLockedDisplayTooltip")}
+                className="inline-flex items-center gap-1 rounded-full border border-sky-400/40 bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-medium text-sky-300"
+              >
+                <Monitor className="h-3 w-3" />
+                {t("capture.manualLockedDisplay", { index: manualDisplayNum })}
+              </span>
+            )}
+            {isManualAutoFocusLive && (
+              <span
+                dir="ltr"
+                className="inline-flex items-center gap-1 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300"
+              >
+                <Monitor className="h-3 w-3" />
+                {t("common.display", { index: manualDisplayNum })}
+              </span>
+            )}
           </div>
           <p className="mt-1 text-xs text-ink-muted">{t("capture.subtitle", { hotkey })}</p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={isBusy || isStarting || !activeEncoder}
+            onClick={onToggleManualRecord}
+            className={cn(
+              "inline-flex h-9 items-center gap-1.5 rounded-lg border px-3.5 text-xs font-semibold transition-colors disabled:opacity-50",
+              isManual
+                ? "border-[#ff4557]/55 bg-rec text-white hover:bg-[#ff5d6d]"
+                : "border-line-strong bg-elevated text-ink hover:bg-interactive",
+            )}
+          >
+            {isManual ? (
+              <>
+                <Square className="h-3.5 w-3.5 fill-current" />
+                {t("capture.stopManualRec")}
+              </>
+            ) : (
+              <>
+                <CircleDot className="h-3.5 w-3.5 text-rec" />
+                {t("capture.startManualRec")}
+              </>
+            )}
+          </button>
+
+          {isManual && (
+            <button
+              type="button"
+              onClick={onAddBookmark}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-emerald-400/50 bg-emerald-500/15 px-3 text-xs font-medium text-emerald-300 hover:bg-emerald-500/25"
+            >
+              <Bookmark className="h-3.5 w-3.5" />
+              {t("capture.addBookmark")} ({snapshot?.manualRecordingMarkersCount ?? 0})
+            </button>
+          )}
+
           <button
             type="button"
             disabled={isTakingScreenshot}
@@ -144,6 +231,22 @@ export function CapturePage({
           </button>
         </div>
       </div>
+
+      {recorder?.isReconnecting && (
+        <div className="flex items-start gap-2.5 rounded-xl border border-sky-400/40 bg-sky-500/10 p-3.5 text-xs text-sky-200">
+          <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-sky-300" />
+          <div className="min-w-0 flex-1">
+            <p className="font-semibold text-sky-100">
+              {t("capture.reconnecting", { count: recorder.recoveryCount })}
+            </p>
+            {recorder.reconnectingHint && (
+              <p className="mt-0.5 text-[11px] text-sky-200/85">
+                {t("capture.reconnectingHint")}
+              </p>
+            )}
+          </div>
+        </div>
+      )}
 
       {recorder?.monitorNotice && (
         <div className="flex items-start gap-2.5 rounded-xl border border-accent/40 bg-accent-soft p-3.5 text-xs text-[#ffd98a]">
@@ -199,7 +302,9 @@ export function CapturePage({
               <div
                 className={cn(
                   "h-full rounded-full transition-all duration-300",
-                  isActive ? "bg-gradient-to-r from-accent to-rec" : "bg-ink-subtle/60",
+                  isActive
+                    ? "bg-gradient-to-r from-accent to-rec rtl:bg-gradient-to-l"
+                    : "bg-ink-subtle/60",
                 )}
                 style={{ width: `${fillPct}%` }}
               />
@@ -212,10 +317,12 @@ export function CapturePage({
               value={
                 recorder?.captureBackend
                   ? `${
-                      recorder.captureBackend === "ddagrab"
-                        ? t("capture.backendDxgi")
-                        : t("capture.backendFallback")
-                    } · ${t("common.display", { index: recorder.activeOutputIdx })}`
+                      recorder.captureBackend === "native_wgc"
+                        ? "WGC (DX11 · HW)"
+                        : recorder.captureBackend === "ddagrab"
+                          ? t("capture.backendDxgi")
+                          : t("capture.backendFallback")
+                    } · ${t("common.display", { index: recorder.activeOutputIdx + 1 })}`
                   : t("capture.standby")
               }
               icon={Monitor}
@@ -272,8 +379,7 @@ export function CapturePage({
               onClick={onHideToTray}
               className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-start text-xs font-medium text-ink transition-colors hover:bg-interactive"
             >
-              <span>{t("capture.openUi")}</span>
-              <span className="text-[10px] text-ink-subtle">{t("sidebar.hideToTray")}</span>
+              <span>{t("sidebar.hideToTray")}</span>
             </button>
             <button
               type="button"
@@ -332,7 +438,7 @@ export function CapturePage({
           </button>
         </header>
 
-        <div className="grid grid-cols-1 gap-3 p-5 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-1 gap-3 p-5 sm:grid-cols-2 xl:grid-cols-4">
           {encoderReport?.probes.length ? (
             encoderReport.probes.map((probe) => (
               <EncoderTile
@@ -363,6 +469,9 @@ export function CapturePage({
             <div>
               <p className="text-sm font-medium text-ink">{t("capture.clipDuration")}</p>
               <p className="text-xs text-ink-muted">{t("capture.clipDurationDesc")}</p>
+              {(settings?.clipDurationSecs ?? 30) >= 120 && (
+                <p className="mt-1 text-[11px] text-[#ffd98a]">{t("settings.buffer120Note")}</p>
+              )}
             </div>
             <div className="flex items-center gap-1.5 rounded-lg border border-line bg-canvas p-1">
               {BUFFER_PRESETS.map((secs) => {
