@@ -3,6 +3,7 @@ import {
   addManualBookmark,
   bulkAddToAlbum,
   bulkDeleteClips,
+  bulkRemoveFromAlbum,
   bulkUpdateLibraryMeta,
   createAlbum,
   deleteAlbum,
@@ -69,6 +70,7 @@ interface UseAppStateResult {
   renameExistingAlbum: (id: string, name: string) => Promise<void>;
   deleteExistingAlbum: (id: string) => Promise<void>;
   bulkAddMediaToAlbum: (ids: string[], albumId: string) => Promise<void>;
+  bulkRemoveMediaFromAlbum: (ids: string[], albumId: string) => Promise<void>;
   bulkUpdateMeta: (params: {
     ids: string[];
     favorite?: boolean;
@@ -534,6 +536,16 @@ export function useAppState(): UseAppStateResult {
     }
   }, []);
 
+  const bulkRemoveMediaFromAlbum = useCallback(async (ids: string[], albumId: string) => {
+    if (ids.length === 0) return;
+    try {
+      const next = await bulkRemoveFromAlbum(ids, albumId);
+      setLibraryMeta(next);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
   const bulkUpdateMeta = useCallback(
     async (params: { ids: string[]; favorite?: boolean; addTag?: string }) => {
       if (params.ids.length === 0) return;
@@ -605,6 +617,7 @@ export function useAppState(): UseAppStateResult {
     renameExistingAlbum,
     deleteExistingAlbum,
     bulkAddMediaToAlbum,
+    bulkRemoveMediaFromAlbum,
     bulkUpdateMeta,
     bulkRemoveClips,
     captureClipNow,

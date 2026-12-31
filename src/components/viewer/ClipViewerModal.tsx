@@ -18,7 +18,7 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
-import { AlbumMenuButton } from "../ui/AlbumControls";
+import { AlbumMenuButton, AlbumPills } from "../ui/AlbumControls";
 import { TagPillsEditor } from "../ui/TagPillsEditor";
 import {
   type PlaybackRangeConstraint,
@@ -578,14 +578,26 @@ export function ClipViewerModal({
               <TagPillsEditor tags={tags} onChange={onUpdateTags} compact darkSurface />
             )}
             {onUpdateAlbums && (
-              <AlbumMenuButton
-                albums={albums}
-                assignedIds={assignedAlbumIds}
-                onChange={onUpdateAlbums}
-                onCreateAlbum={onCreateAlbum}
-                compact
-                darkSurface
-              />
+              <>
+                <AlbumPills
+                  albums={albums}
+                  assignedIds={assignedAlbumIds}
+                  onRemove={(albumId) =>
+                    onUpdateAlbums(assignedAlbumIds.filter((x) => x !== albumId))
+                  }
+                  compact
+                  darkSurface
+                  maxVisible={3}
+                />
+                <AlbumMenuButton
+                  albums={albums}
+                  assignedIds={assignedAlbumIds}
+                  onChange={onUpdateAlbums}
+                  onCreateAlbum={onCreateAlbum}
+                  compact
+                  darkSurface
+                />
+              </>
             )}
             {onToggleFavorite && (
               <button

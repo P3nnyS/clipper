@@ -30,7 +30,7 @@ import {
 } from "lucide-react";
 import { CropOverlay } from "../components/editor/CropOverlay";
 import { ScreenshotCropView } from "../components/editor/ScreenshotCropView";
-import { AlbumMenuButton } from "../components/ui/AlbumControls";
+import { AlbumMenuButton, AlbumPills } from "../components/ui/AlbumControls";
 import { TagPillsEditor } from "../components/ui/TagPillsEditor";
 import {
   type PlaybackRangeConstraint,
@@ -1172,6 +1172,18 @@ export function EditorPage({
             tags={libraryMeta[clip.id]?.tags ?? []}
             onChange={(next) => onUpdateTags(clip.id, next)}
             compact
+          />
+          <AlbumPills
+            albums={albums}
+            assignedIds={libraryMeta[clip.id]?.albumIds ?? []}
+            onRemove={(albumId) =>
+              onUpdateAlbums(
+                clip.id,
+                (libraryMeta[clip.id]?.albumIds ?? []).filter((x) => x !== albumId),
+              )
+            }
+            compact
+            maxVisible={3}
           />
           <AlbumMenuButton
             albums={albums}

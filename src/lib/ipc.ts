@@ -326,6 +326,13 @@ export async function bulkAddToAlbum(ids: string[], albumId: string): Promise<Li
   return invoke<LibraryMetaMap>("bulk_add_to_album", { ids, albumId });
 }
 
+export async function bulkRemoveFromAlbum(ids: string[], albumId: string): Promise<LibraryMetaMap> {
+  if (!isTauriRuntime()) {
+    return {};
+  }
+  return invoke<LibraryMetaMap>("bulk_remove_from_album", { ids, albumId });
+}
+
 export async function setMediaFavorite(id: string, favorite: boolean): Promise<LibraryMetaMap> {
   if (!isTauriRuntime()) {
     return {};

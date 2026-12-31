@@ -357,26 +357,28 @@ export function AlbumMenuButton({
               {albums.map((alb) => {
                 const checked = assignedIds.includes(alb.id);
                 return (
-                  <button
-                    key={alb.id}
-                    type="button"
-                    onClick={() => toggleAlbum(alb.id)}
-                    className={cn(
-                      "flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-start text-xs transition-colors",
-                      checked
-                        ? "bg-accent-soft text-accent-bright"
-                        : "text-ink-muted hover:bg-elevated hover:text-ink",
-                    )}
-                  >
-                    <span className="flex min-w-0 items-center gap-2">
-                      <span
-                        className="h-2.5 w-2.5 shrink-0 rounded-full"
-                        style={{ backgroundColor: alb.color }}
-                      />
-                      <span className="truncate">{alb.name}</span>
-                    </span>
-                    {checked && <Check className="h-3.5 w-3.5 shrink-0" />}
-                  </button>
+                    <button
+                      key={alb.id}
+                      type="button"
+                      role="menuitemcheckbox"
+                      aria-checked={checked}
+                      onClick={() => toggleAlbum(alb.id)}
+                      className={cn(
+                        "flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-start text-xs transition-colors",
+                        checked
+                          ? "bg-accent-soft text-accent-bright"
+                          : "text-ink-muted hover:bg-elevated hover:text-ink",
+                      )}
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        <span
+                          className="h-2.5 w-2.5 shrink-0 rounded-full"
+                          style={{ backgroundColor: alb.color }}
+                        />
+                        <span className="truncate">{alb.name}</span>
+                      </span>
+                      {checked && <Check className="h-3.5 w-3.5 shrink-0 text-accent-bright" />}
+                    </button>
                 );
               })}
             </div>
@@ -414,6 +416,71 @@ export function AlbumMenuButton({
             </div>
           )}
         </div>
+      )}
+    </div>
+  );
+}
+
+interface AlbumPillsProps {
+  albums: Album[];
+  assignedIds: string[];
+  onRemove: (albumId: string) => void;
+  compact?: boolean;
+  darkSurface?: boolean;
+  maxVisible?: number;
+}
+
+export function AlbumPills({
+  albums,
+  assignedIds,
+  onRemove,
+  compact = false,
+  darkSurface = false,
+  maxVisible,
+}: AlbumPillsProps) {
+  const { t } = useI18n();
+  if (assignedIds.length === 0) return null;
+  const resolved = assignedIds
+    .map((id) => albums.find((a) => a.id === id))
+    .filter((a): a is Album => Boolean(a));
+  if (resolved.length === 0) return null;
+  const visible = maxVisible ? resolved.slice(0, maxVisible) : resolved;
+  const overflow = resolved.length - visible.length;
+
+  return (
+    <div className="flex flex-wrap items-center gap-1">
+      {visible.map((alb) => (
+        <span
+          key={alb.id}
+          className={cn(
+            "inline-flex max-w-[140px] items-center gap-1 rounded-full border font-medium",
+            compact ? "px-1.5 py-px text-[9px]" : "px-2 py-0.5 text-[10px]",
+            darkSurface
+              ? "border-white/20 bg-black/55 text-white/90"
+              : "border-line-strong bg-elevated text-ink",
+          )}
+        >
+          <span
+            className="h-1.5 w-1.5 shrink-0 rounded-full"
+            style={{ backgroundColor: alb.color }}
+          />
+          <span className="truncate">{alb.name}</span>
+          <button
+            type="button"
+            title={t("albums.removeFromAlbum")}
+            aria-label={t("albums.removeFromAlbum")}
+            onClick={(e) => {
+              e.stopPropagation();
+              onRemove(alb.id);
+            }}
+            className="shrink-0 opacity-65 hover:text-[#ff8a96] hover:opacity-100"
+          >
+            <X className="h-2.5 w-2.5" />
+          </button>
+        </span>
+      ))}
+      {overflow > 0 && (
+        <span className="text-[9px] font-medium text-ink-subtle">+{overflow}</span>
       )}
     </div>
   );

@@ -2640,6 +2640,67 @@ mod tests {
     }
 
     #[test]
+    fn export_gif_appears_immediately_in_list_clips() {
+        let Some(ffmpeg) = crate::ffmpeg::resolve_sidecar_path() else {
+            return;
+        };
+        let nonce = std::time::SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("clipper_export_gif_scan_{nonce}"));
+        let clips_dir = clips_subdir(&root);
+        std::fs::create_dir_all(&clips_dir).unwrap();
+        let src_mp4 = clips_dir.join("Sample_2026-12-31_15-00-00.mp4");
+
+        let mk = Command::new(&ffmpeg)
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=size=320x180:rate=30:duration=1",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-pix_fmt",
+                "yuv420p",
+            ])
+            .arg(&src_mp4)
+            .status()
+            .expect("create synthetic mp4");
+        assert!(mk.success());
+
+        let exported = export_gif(
+            &ffmpeg,
+            &root,
+            &src_mp4,
+            0.0,
+            0.8,
+            None,
+            None,
+            1.0,
+            320,
+            12,
+        )
+        .expect("export_gif");
+        assert!(exported.size_bytes > 500);
+
+        let listed = list_clips(Some(&ffmpeg), &root);
+        let gifs: Vec<_> = listed.iter().filter(|i| i.media_kind == MediaKind::Gif).collect();
+        assert_eq!(gifs.len(), 1, "expected exported GIF in list_clips, got {gifs:?}");
+        assert_eq!(gifs[0].file_name, exported.file_name);
+        assert_eq!(gifs[0].width, Some(320));
+        assert!(gifs[0].height.unwrap_or(0) > 0);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn deleting_png_does_not_remove_mp4_sidecars() {
         let nonce = unique_temp_nonce();
         let root = std::env::temp_dir().join(format!("clipper_sidecar_ext_{nonce}"));

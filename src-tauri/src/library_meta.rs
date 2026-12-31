@@ -122,6 +122,17 @@ impl LibraryMetaManager {
         Ok(guard.entries.clone())
     }
 
+    pub fn bulk_remove_from_album(
+        &self,
+        ids: &[String],
+        album_id: &str,
+    ) -> Result<HashMap<String, MediaMetaEntry>, String> {
+        let mut guard = self.store.lock().map_err(|_| "Failed to lock library metadata.".to_string())?;
+        bulk_remove_from_album_in_store(&mut guard, ids, album_id)?;
+        save_library_meta(&self.path, &guard)?;
+        Ok(guard.entries.clone())
+    }
+
     pub fn set_favorite(&self, id: &str, favorite: bool) -> Result<HashMap<String, MediaMetaEntry>, String> {
         let mut guard = self.store.lock().map_err(|_| "Failed to lock library metadata.".to_string())?;
         set_favorite_in_store(&mut guard, id, favorite);
@@ -404,6 +415,33 @@ pub fn bulk_add_to_album_in_store(
     Ok(())
 }
 
+pub fn bulk_remove_from_album_in_store(
+    store: &mut LibraryMetaStore,
+    ids: &[String],
+    album_id: &str,
+) -> Result<(), String> {
+    let aid = album_id.trim();
+    if !store.albums.iter().any(|a| a.id == aid) {
+        return Err("Album not found.".to_string());
+    }
+    for raw_id in ids {
+        let key = raw_id.trim();
+        if key.is_empty() {
+            continue;
+        }
+        let should_drop = if let Some(entry) = store.entries.get_mut(key) {
+            entry.album_ids.retain(|existing| existing != aid);
+            entry.is_empty()
+        } else {
+            false
+        };
+        if should_drop {
+            store.entries.remove(key);
+        }
+    }
+    Ok(())
+}
+
 pub fn load_library_meta(path: &Path) -> LibraryMetaStore {
     std::fs::read_to_string(path)
         .ok()
@@ -544,6 +582,28 @@ mod tests {
             .unwrap();
         assert_eq!(entries[id1].album_ids.len(), 1);
         assert_eq!(entries[id2].album_ids, vec![alb_id.clone()]);
+
+        // Single removal via set_media_albums drops empty entry cleanly while preserving file.
+        let entries = manager.set_media_albums(id1, Vec::new()).unwrap();
+        assert!(!entries.contains_key(id1));
+        assert!(entries.contains_key(id2));
+        assert!(media_file.is_file());
+
+        // Re-add id1, then bulk remove both from album.
+        let _ = manager
+            .bulk_add_to_album(&[id1.to_string(), id2.to_string()], &alb_id)
+            .unwrap();
+        let entries = manager
+            .bulk_remove_from_album(&[id1.to_string(), id2.to_string()], &alb_id)
+            .unwrap();
+        assert!(!entries.contains_key(id1));
+        assert!(!entries.contains_key(id2));
+        assert!(media_file.is_file());
+
+        // Re-add id1/id2 to verify delete_album cleanup too.
+        let _ = manager
+            .bulk_add_to_album(&[id1.to_string(), id2.to_string()], &alb_id)
+            .unwrap();
 
         let remaining = manager.delete_album(&alb_id).unwrap();
         assert!(remaining.is_empty());

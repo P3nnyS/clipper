@@ -230,6 +230,7 @@ pub fn run() {
             commands::delete_album,
             commands::set_media_albums,
             commands::bulk_add_to_album,
+            commands::bulk_remove_from_album,
             commands::set_media_favorite,
             commands::set_media_tags,
             commands::bulk_update_library_meta,

@@ -33,7 +33,7 @@ import {
 } from "../lib/ipc";
 import { cn, formatBytes, formatClipDate } from "../lib/utils";
 import type { Album, AppSnapshot, ClipItem, LibraryMetaMap } from "../types/app";
-import { AlbumFilterBar, AlbumMenuButton } from "../components/ui/AlbumControls";
+import { AlbumFilterBar, AlbumMenuButton, AlbumPills } from "../components/ui/AlbumControls";
 import { extractAppPrefix, TagPillsEditor } from "../components/ui/TagPillsEditor";
 
 type SortMode = "newest" | "largest";
@@ -59,6 +59,7 @@ interface ScreenshotsPageProps {
   onRenameAlbum: (id: string, name: string) => Promise<void> | void;
   onDeleteAlbum: (id: string) => Promise<void> | void;
   onBulkAddToAlbum: (ids: string[], albumId: string) => void;
+  onBulkRemoveFromAlbum: (ids: string[], albumId: string) => void;
   onBulkUpdateMeta: (params: { ids: string[]; favorite?: boolean; addTag?: string }) => void;
   onBulkDelete: (items: ClipItem[]) => void;
 }
@@ -84,6 +85,7 @@ export function ScreenshotsPage({
   onRenameAlbum,
   onDeleteAlbum,
   onBulkAddToAlbum,
+  onBulkRemoveFromAlbum,
   onBulkUpdateMeta,
   onBulkDelete,
 }: ScreenshotsPageProps) {
@@ -96,6 +98,7 @@ export function ScreenshotsPage({
   const [tagFilter, setTagFilter] = useState<string | null>(null);
   const [albumFilter, setAlbumFilter] = useState<string | null>(null);
   const [showBulkAlbum, setShowBulkAlbum] = useState(false);
+  const [showBulkRemoveAlbum, setShowBulkRemoveAlbum] = useState(false);
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [bulkTagInput, setBulkTagInput] = useState("");
@@ -768,9 +771,21 @@ export function ScreenshotsPage({
                       <span>·</span>
                       <span className="font-mono">{formatBytes(item.sizeBytes)}</span>
                     </p>
-                    {(meta?.tags ?? []).length > 0 && (
-                      <div className="mt-1.5 flex flex-wrap gap-1">
-                        {meta!.tags.slice(0, 3).map((tg) => (
+                    {((meta?.tags ?? []).length > 0 || (meta?.albumIds ?? []).length > 0) && (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                        <AlbumPills
+                          albums={albums}
+                          assignedIds={meta?.albumIds ?? []}
+                          onRemove={(albumId) =>
+                            onUpdateAlbums(
+                              item.id,
+                              (meta?.albumIds ?? []).filter((x) => x !== albumId),
+                            )
+                          }
+                          compact
+                          maxVisible={3}
+                        />
+                        {(meta?.tags ?? []).slice(0, 3).map((tg) => (
                           <span
                             key={tg}
                             className="rounded border border-accent/30 bg-accent-soft px-1.5 py-px text-[9px] font-medium text-accent-bright"
@@ -972,7 +987,10 @@ export function ScreenshotsPage({
               <button
                 type="button"
                 disabled={selectedItems.length === 0 || albums.length === 0}
-                onClick={() => setShowBulkAlbum((prev) => !prev)}
+                onClick={() => {
+                  setShowBulkRemoveAlbum(false);
+                  setShowBulkAlbum((prev) => !prev);
+                }}
                 className="inline-flex h-8 items-center gap-1 rounded-lg border border-line-strong bg-elevated px-2.5 text-[11px] font-medium text-ink hover:bg-interactive disabled:opacity-40"
               >
                 <FolderHeart className="h-3 w-3 text-accent-bright" />
@@ -990,6 +1008,52 @@ export function ScreenshotsPage({
                           alb.id,
                         );
                         setShowBulkAlbum(false);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-ink hover:bg-elevated"
+                    >
+                      <span
+                        className="h-2.5 w-2.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: alb.color }}
+                      />
+                      <span className="truncate">{alb.name}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="relative">
+              <button
+                type="button"
+                disabled={selectedItems.length === 0 || albums.length === 0}
+                onClick={() => {
+                  if (albumFilter) {
+                    onBulkRemoveFromAlbum(
+                      selectedItems.map((s) => s.id),
+                      albumFilter,
+                    );
+                    setShowBulkRemoveAlbum(false);
+                  } else {
+                    setShowBulkAlbum(false);
+                    setShowBulkRemoveAlbum((prev) => !prev);
+                  }
+                }}
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-line-strong bg-elevated px-2.5 text-[11px] font-medium text-ink-muted hover:border-[#ff4557]/40 hover:text-[#ff9aa4] disabled:opacity-40"
+              >
+                <X className="h-3 w-3" />
+                {t("albums.bulkRemove")}
+              </button>
+              {showBulkRemoveAlbum && !albumFilter && albums.length > 0 && (
+                <div className="absolute bottom-full end-0 mb-1.5 w-48 rounded-xl border border-line-strong bg-[#151a23] p-1.5 shadow-2xl">
+                  {albums.map((alb) => (
+                    <button
+                      key={alb.id}
+                      type="button"
+                      onClick={() => {
+                        onBulkRemoveFromAlbum(
+                          selectedItems.map((s) => s.id),
+                          alb.id,
+                        );
+                        setShowBulkRemoveAlbum(false);
                       }}
                       className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-ink hover:bg-elevated"
                     >
@@ -1079,6 +1143,21 @@ export function ScreenshotsPage({
                 onChange={(next) => onUpdateTags(previewScreenshot.id, next)}
                 compact
                 darkSurface
+              />
+              <AlbumPills
+                albums={albums}
+                assignedIds={libraryMeta[previewScreenshot.id]?.albumIds ?? []}
+                onRemove={(albumId) =>
+                  onUpdateAlbums(
+                    previewScreenshot.id,
+                    (libraryMeta[previewScreenshot.id]?.albumIds ?? []).filter(
+                      (x) => x !== albumId,
+                    ),
+                  )
+                }
+                compact
+                darkSurface
+                maxVisible={3}
               />
               <AlbumMenuButton
                 albums={albums}

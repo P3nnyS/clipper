@@ -460,6 +460,20 @@ pub fn bulk_add_to_album(
 }
 
 #[tauri::command]
+pub fn bulk_remove_from_album(
+    app: AppHandle,
+    meta: State<'_, LibraryMetaManager>,
+    ids: Vec<String>,
+    album_id: String,
+) -> Result<HashMap<String, MediaMetaEntry>, AppError> {
+    let next = meta
+        .bulk_remove_from_album(&ids, &album_id)
+        .map_err(AppError::Clip)?;
+    let _ = app.emit(LIBRARY_META_CHANGED_EVENT, ());
+    Ok(next)
+}
+
+#[tauri::command]
 pub fn set_media_favorite(
     app: AppHandle,
     meta: State<'_, LibraryMetaManager>,
@@ -749,7 +763,7 @@ pub async fn export_gif(
     let clips_dir = PathBuf::from(state.current_settings().clips_dir);
     let source = PathBuf::from(source_path);
 
-    tokio::task::spawn_blocking(move || {
+    let result = tokio::task::spawn_blocking(move || {
         library::export_gif(
             &ffmpeg_path,
             &clips_dir,
@@ -765,7 +779,11 @@ pub async fn export_gif(
     })
     .await
     .map_err(|err| AppError::Clip(err.to_string()))?
-    .map_err(AppError::Clip)
+    .map_err(AppError::Clip)?;
+
+    // Notify gallery immediately so Screenshots -> GIFs count and grid refresh without restart.
+    let _ = app.emit(CLIPS_CHANGED_EVENT, ());
+    Ok(result)
 }
 
 #[tauri::command]

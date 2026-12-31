@@ -49,6 +49,7 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
     renameExistingAlbum,
     deleteExistingAlbum,
     bulkAddMediaToAlbum,
+    bulkRemoveMediaFromAlbum,
     bulkUpdateMeta,
     bulkRemoveClips,
     captureClipNow,
@@ -151,6 +152,7 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
               onRenameAlbum={(id, name) => renameExistingAlbum(id, name)}
               onDeleteAlbum={(id) => deleteExistingAlbum(id)}
               onBulkAddToAlbum={(ids, albumId) => void bulkAddMediaToAlbum(ids, albumId)}
+              onBulkRemoveFromAlbum={(ids, albumId) => void bulkRemoveMediaFromAlbum(ids, albumId)}
               onBulkUpdateMeta={(p) => void bulkUpdateMeta(p)}
               onBulkDelete={(items) => void bulkRemoveClips(items)}
               onOpenInEditor={handleOpenInEditor}
@@ -180,6 +182,7 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
               onRenameAlbum={(id, name) => renameExistingAlbum(id, name)}
               onDeleteAlbum={(id) => deleteExistingAlbum(id)}
               onBulkAddToAlbum={(ids, albumId) => void bulkAddMediaToAlbum(ids, albumId)}
+              onBulkRemoveFromAlbum={(ids, albumId) => void bulkRemoveMediaFromAlbum(ids, albumId)}
               onBulkUpdateMeta={(p) => void bulkUpdateMeta(p)}
               onBulkDelete={(items) => void bulkRemoveClips(items)}
             />
