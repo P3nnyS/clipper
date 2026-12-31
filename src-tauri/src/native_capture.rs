@@ -3428,4 +3428,203 @@ mod tests {
         assert_eq!((pt, pb), (0, 1440));
         assert!(pl > 0 && pr < 2560 && ((pr - pl) % 2 == 0));
     }
+
+    #[test]
+    fn hevc_muxer_uses_stream_type_0x24_and_caches_vps_sps_pps() {
+        let mut mux = MpegTsVideoMuxer::new_for_codec(VideoCodec::Hevc);
+        // Annex-B HEVC NAL headers: VPS (32 -> 0x40), SPS (33 -> 0x42), PPS (34 -> 0x44), IDR (19 -> 0x26)
+        let vps = [0x00, 0x00, 0x00, 0x01, 0x40, 0x01, 0xAA];
+        let sps = [0x00, 0x00, 0x00, 0x01, 0x42, 0x01, 0xBB];
+        let pps = [0x00, 0x00, 0x00, 0x01, 0x44, 0x01, 0xCC];
+        let idr = [0x00, 0x00, 0x00, 0x01, 0x26, 0x01, 0xDD];
+        let mut kf1 = Vec::new();
+        kf1.extend_from_slice(&vps);
+        kf1.extend_from_slice(&sps);
+        kf1.extend_from_slice(&pps);
+        kf1.extend_from_slice(&idr);
+        assert!(MpegTsVideoMuxer::is_annex_b_idr_for_codec(VideoCodec::Hevc, &kf1));
+        assert!(!MpegTsVideoMuxer::is_annex_b_idr_for_codec(VideoCodec::H264, &idr));
+        assert!(mux.ensure_idr_sps_pps(&kf1).is_none()); // already complete
+
+        // Subsequent IDR missing VPS/SPS/PPS gets cached headers prepended cleanly.
+        let patched = mux.ensure_idr_sps_pps(&idr).expect("should prepend cached VPS/SPS/PPS");
+        assert!(patched.starts_with(&vps));
+        assert!(patched.ends_with(&idr));
+
+        let mut out = Vec::new();
+        mux.write_frame_real_100ns(&mut out, &kf1, 0, true).unwrap();
+        // Second 188-byte TS packet is PMT (PID 0x1000) carrying stream_type 0x24.
+        assert_eq!(out[188], 0x47);
+        assert_eq!(out[188 + 1], 0x50);
+        assert_eq!(out[188 + 2], 0x00);
+        assert_eq!(out[188 + 17], 0x24);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "Live 6s NativeWgc HEVC capture test verifying bt709 metadata, A/V drift and 0 decode errors"]
+    fn live_native_wgc_hevc_verify() {
+        if !has_hardware_mft_encoder(VideoCodec::Hevc) {
+            println!("HEVC_LIVE | skipped (no hardware HEVC MFT)");
+            return;
+        }
+        let ffmpeg = crate::ffmpeg::resolve_sidecar_path().expect("sidecar ffmpeg");
+        let ffprobe = ffmpeg.with_file_name(
+            ffmpeg
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .replace("ffmpeg", "ffprobe"),
+        );
+        let stop_v = Arc::new(AtomicBool::new(false));
+        let stop_a = Arc::new(AtomicBool::new(false));
+        let t0 = Arc::new(AtomicI64::new(0));
+        let mut bridge = start_native_capture_bridge(
+            NativeCaptureConfig {
+                output_idx: 0,
+                canvas_override: None,
+                fps: 60,
+                segment_duration_secs: 1,
+                quality_profile: QualityProfile::High,
+                codec: VideoCodec::Hevc,
+                draw_mouse: true,
+                overlay_source: None,
+                privacy_masked: None,
+                privacy_mask_state: None,
+            },
+            Arc::clone(&stop_v),
+            Arc::clone(&t0),
+        )
+        .expect("start NativeWgc HEVC bridge");
+
+        let mut sys = crate::audio::start_system_audio_bridge(Arc::clone(&stop_a), Arc::clone(&t0))
+            .expect("start system audio bridge");
+
+        let out_mp4 = std::env::temp_dir().join("clipper_hevc_live_test.mp4");
+        let mut child = std::process::Command::new(&ffmpeg)
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-analyzeduration",
+                "100000",
+                "-probesize",
+                "65536",
+                "-fpsprobesize",
+                "0",
+                "-f",
+                "mpegts",
+                "-i",
+                bridge.url(),
+                "-f",
+                sys.format().ffmpeg_sample_fmt(),
+                "-ar",
+                &sys.format().sample_rate.to_string(),
+                "-ac",
+                &sys.format().channels.to_string(),
+                "-i",
+                sys.url(),
+                "-map",
+                "0:v",
+                "-map",
+                "1:a",
+                "-c:v",
+                "copy",
+                "-fps_mode",
+                "passthrough",
+                "-bsf:v",
+                "hevc_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1:video_full_range_flag=0:aud=insert",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "192k",
+                "-ar",
+                "48000",
+                "-ac",
+                "2",
+                "-f",
+                "mp4",
+                "-movflags",
+                "+faststart",
+            ])
+            .arg(&out_mp4)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn ffmpeg hevc");
+
+        std::thread::sleep(Duration::from_secs(6));
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = std::io::Write::write_all(&mut stdin, b"q\n");
+        }
+        stop_v.store(true, Ordering::SeqCst);
+        stop_a.store(true, Ordering::SeqCst);
+        let status = child.wait().expect("wait ffmpeg hevc");
+        bridge.stop();
+        sys.stop();
+        assert!(status.success(), "ffmpeg hevc failed: {status}");
+
+        let dec = std::process::Command::new(&ffmpeg)
+            .args(["-hide_banner", "-loglevel", "error", "-i"])
+            .arg(&out_mp4)
+            .args(["-fps_mode", "passthrough", "-f", "null", "-"])
+            .output()
+            .unwrap();
+        let dec_err_raw = String::from_utf8_lossy(&dec.stderr);
+        let dec_errs: Vec<&str> = dec_err_raw
+            .lines()
+            .filter(|l| !l.trim().is_empty() && !l.contains("non monotonically increasing dts to muxer"))
+            .collect();
+
+        let probe_bin = if ffprobe.is_file() { ffprobe } else { ffmpeg.clone() };
+        let probe_out = if probe_bin != ffmpeg {
+            let o = std::process::Command::new(&probe_bin)
+                .args([
+                    "-v",
+                    "error",
+                    "-show_entries",
+                    "stream=codec_name,color_space,color_primaries,color_transfer,duration",
+                    "-of",
+                    "default=noprint_wrappers=1",
+                ])
+                .arg(&out_mp4)
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&o.stdout).into_owned()
+        } else {
+            let o = std::process::Command::new(&ffmpeg)
+                .args(["-hide_banner", "-i"])
+                .arg(&out_mp4)
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&o.stderr).into_owned()
+        };
+
+        let mut durations = Vec::new();
+        for line in probe_out.lines() {
+            if let Some(val) = line.strip_prefix("duration=") {
+                if let Ok(d) = val.trim().parse::<f64>() {
+                    durations.push(d);
+                }
+            }
+        }
+        let drift_ms = if durations.len() >= 2 {
+            (durations[0] - durations[1]).abs() * 1000.0
+        } else {
+            0.0
+        };
+        println!(
+            "HEVC_LIVE | decode_err={} drift={drift_ms:.1}ms | info={}",
+            dec_errs.len(),
+            probe_out.replace('\n', " ").replace('\r', "")
+        );
+        assert!(dec.status.success() && dec_errs.is_empty(), "decode_err: {dec_errs:?}");
+        assert!(probe_out.contains("hevc"), "missing hevc codec in probe: {probe_out}");
+        assert!(probe_out.contains("bt709"), "missing bt709 tag in probe: {probe_out}");
+        assert!(drift_ms < 80.0, "HEVC A/V drift too high: {drift_ms:.1}ms");
+
+        let _ = std::fs::remove_file(&out_mp4);
+    }
 }

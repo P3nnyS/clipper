@@ -3154,4 +3154,40 @@ mod tests {
         assert!((merged[1].start_secs - 5.0).abs() < 1e-6);
         assert!((merged[1].end_secs - 12.0).abs() < 1e-6);
     }
+
+    #[test]
+    fn storage_limit_respects_include_screenshots_flag() {
+        let nonce = unique_temp_nonce();
+        let root = std::env::temp_dir().join(format!("clipper_storage_scope_{nonce}"));
+        let clips = clips_subdir(&root);
+        let shots = screenshots_subdir(&root);
+        let exports = exports_subdir(&root);
+        std::fs::create_dir_all(&clips).unwrap();
+        std::fs::create_dir_all(&shots).unwrap();
+        std::fs::create_dir_all(&exports).unwrap();
+
+        let old_shot = shots.join("Old_Shot.png");
+        let old_gif = exports.join("Old_Clip.gif");
+        let new_mp4 = clips.join("New_Clip.mp4");
+        std::fs::write(&old_shot, vec![1u8; 5_000]).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&old_gif, vec![2u8; 5_000]).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&new_mp4, vec![3u8; 5_000]).unwrap();
+
+        // When disabled, screenshots and GIFs are excluded from the budget.
+        let removed_off = enforce_storage_limit_bytes_with_options(&root, 6_000, false, Some(&new_mp4));
+        assert!(removed_off.is_empty());
+        assert!(old_shot.is_file());
+        assert!(old_gif.is_file());
+
+        // When enabled, oldest PNG/GIF files are pruned to fit the 6 KB budget while protecting new_mp4.
+        let removed_on = enforce_storage_limit_bytes_with_options(&root, 6_000, true, Some(&new_mp4));
+        assert_eq!(removed_on.len(), 2);
+        assert!(!old_shot.exists());
+        assert!(!old_gif.exists());
+        assert!(new_mp4.is_file());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

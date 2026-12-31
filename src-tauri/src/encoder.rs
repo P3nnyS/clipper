@@ -974,5 +974,53 @@ mod tests {
         assert_eq!(report.state, EncoderDetectionState::Ready);
         assert!(report.active.is_some());
         assert_eq!(report.probes.len(), 4);
+        assert_eq!(report.codecs.len(), 3);
+        let h264 = report.codecs.iter().find(|c| c.codec == VideoCodec::H264).unwrap();
+        assert!(h264.available);
+        let hevc = report.codecs.iter().find(|c| c.codec == VideoCodec::Hevc).unwrap();
+        let av1 = report.codecs.iter().find(|c| c.codec == VideoCodec::Av1).unwrap();
+        assert!(!av1.available);
+        println!(
+            "CODEC_PROBE | h264={} (mft={}) | hevc={} (ff={:?}, mft={}) | av1_hw=(ff={:?}, mft={}, enabled={})",
+            h264.available, h264.native_mft_available, hevc.available, hevc.ffmpeg_encoder, hevc.native_mft_available, av1.ffmpeg_encoder, av1.native_mft_available, av1.available
+        );
+    }
+
+    #[test]
+    fn builds_hevc_args_with_main_profile_and_bt709_fallback_safe() {
+        let hevc = build_encoder_args_for_codec(
+            EncoderKind::Nvenc,
+            VideoCodec::Hevc,
+            60,
+            1,
+            QualityProfile::High,
+            Some((2560, 1440)),
+        );
+        assert!(hevc.windows(2).any(|w| w == ["-c:v", "hevc_nvenc"]));
+        assert!(hevc.windows(2).any(|w| w == ["-profile:v", "main"]));
+        assert!(!hevc.windows(2).any(|w| w == ["-profile:v", "high"]));
+        assert!(hevc.windows(2).any(|w| w == ["-colorspace", "bt709"]));
+
+        // Software fallback ignores HEVC and stays H.264 libx264.
+        let sw = build_encoder_args_for_codec(
+            EncoderKind::Libx264,
+            VideoCodec::Hevc,
+            60,
+            1,
+            QualityProfile::High,
+            Some((1920, 1080)),
+        );
+        assert!(sw.windows(2).any(|w| w == ["-c:v", "libx264"]));
+
+        // AV1 falls back cleanly to H.264.
+        let av1 = build_encoder_args_for_codec(
+            EncoderKind::Nvenc,
+            VideoCodec::Av1,
+            60,
+            1,
+            QualityProfile::High,
+            Some((1920, 1080)),
+        );
+        assert!(av1.windows(2).any(|w| w == ["-c:v", "h264_nvenc"]));
     }
 }

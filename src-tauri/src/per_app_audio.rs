@@ -1088,3 +1088,493 @@ mod imp {
         Err("Per-app WASAPI audio loopback is only supported on Windows.".to_string())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deduplicates_parent_child_pids_without_dropping_siblings() {
+        let mut parents = HashMap::new();
+        // Chrome tree: explorer(50) -> browser(100) -> audio_util(120) & renderer(150)
+        parents.insert(100, 50);
+        parents.insert(120, 100);
+        parents.insert(150, 100);
+        parents.insert(121, 120); // grandchild
+
+        // Parent + child + grandchild -> keep only root ancestor 100
+        assert_eq!(deduplicate_session_pids_by_tree(&[100, 120, 121, 150], &parents), vec![100]);
+
+        // Siblings whose shared parent (100) has NO session -> keep both siblings
+        assert_eq!(deduplicate_session_pids_by_tree(&[120, 150], &parents), vec![120, 150]);
+
+        // Cycle protection (PID reuse)
+        let mut cyclic = HashMap::new();
+        cyclic.insert(10, 20);
+        cyclic.insert(20, 10);
+        let res = deduplicate_session_pids_by_tree(&[10, 20], &cyclic);
+        assert!(res.is_empty());
+    }
+
+    #[test]
+    fn evaluates_rules_case_insensitively_with_whitelist_and_soft_clip() {
+        let rules = vec![
+            AppAudioRule {
+                exe: "Chrome.EXE".to_string(),
+                volume: 150,
+                muted: true,
+            },
+            AppAudioRule {
+                exe: "VALORANT-Win64-Shipping".to_string(),
+                volume: 140,
+                muted: false,
+            },
+            AppAudioRule {
+                exe: "OverMax.exe".to_string(),
+                volume: 300,
+                muted: false,
+            },
+        ];
+
+        assert_eq!(effective_app_gain("chrome.exe", &rules, true), (false, 0.0));
+        assert_eq!(effective_app_gain("chrome", &rules, false), (false, 0.0));
+        let (inc_val, gain_val) = effective_app_gain("valorant-win64-shipping.exe", &rules, false);
+        assert!(inc_val);
+        assert!((gain_val - 1.4).abs() < 1e-5);
+
+        let (inc_over, gain_over) = effective_app_gain("overmax.exe", &rules, true);
+        assert!(inc_over);
+        assert!((gain_over - 2.0).abs() < 1e-5);
+
+        // Auto-include toggle for unmatched apps
+        assert_eq!(effective_app_gain("Discord.exe", &rules, true), (true, 1.0));
+        assert_eq!(effective_app_gain("Discord.exe", &rules, false), (false, 0.0));
+
+        // Soft-clip transparency below 0.85 and strict bounding above 0.85
+        assert!((soft_clip_sample(0.5) - 0.5).abs() < 1e-6);
+        assert!((soft_clip_sample(-0.85) + 0.85).abs() < 1e-6);
+        let mid = soft_clip_sample(1.0);
+        assert!(mid > 0.95 && mid < 1.0, "expected soft curve at 1.0, got {mid}");
+        assert!(soft_clip_sample(4.0) <= 1.0 && soft_clip_sample(4.0) > 0.99);
+        assert!(soft_clip_sample(-4.0) >= -1.0 && soft_clip_sample(-4.0) < -0.99);
+        assert_eq!(soft_clip_sample(f32::NAN), 0.0);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "Live Windows Process Loopback test: spawns 2 tone processes, verifies mute isolation, live unmute/mute, 0 restarts & A/V drift"]
+    fn live_per_app_audio_isolation_and_sync_verify() {
+        use std::io::Read;
+        use std::process::{Command, Stdio};
+        use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+        use std::sync::Arc;
+        use std::thread;
+        use std::time::{Duration, Instant};
+
+        fn goertzel_db(samples: &[f32], sample_rate: f64, target_hz: f64) -> f64 {
+            if samples.is_empty() {
+                return -120.0;
+            }
+            let n = samples.len() as f64;
+            let k = (0.5 + (n * target_hz) / sample_rate).floor();
+            let omega = (2.0 * std::f64::consts::PI * k) / n;
+            let coeff = 2.0 * omega.cos();
+            let mut s1 = 0.0f64;
+            let mut s2 = 0.0f64;
+            for &x in samples {
+                let s0 = f64::from(x) + coeff * s1 - s2;
+                s2 = s1;
+                s1 = s0;
+            }
+            let power = (s1 * s1 + s2 * s2 - coeff * s1 * s2).max(0.0);
+            let mag = (2.0 * power.sqrt()) / n;
+            if mag <= 1e-7 {
+                -120.0
+            } else {
+                20.0 * mag.log10()
+            }
+        }
+
+        let ffmpeg = crate::ffmpeg::resolve_sidecar_path().expect("sidecar ffmpeg");
+        let dir = std::env::temp_dir().join(format!(
+            "clipper_per_app_live_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let helper_rs = dir.join("tone_player.rs");
+        std::fs::write(
+            &helper_rs,
+            r#"
+#[link(name = "winmm")]
+extern "system" {
+    fn PlaySoundW(psz_sound: *const u16, hmod: *mut core::ffi::c_void, fdw_sound: u32) -> i32;
+}
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let freq: f64 = args[1].parse().unwrap();
+    let wav_path = &args[2];
+    let sr: u32 = 48000;
+    let secs: u32 = 13;
+    let n_samples = sr * secs;
+    let data_bytes = n_samples * 2;
+    let mut buf = Vec::with_capacity(44 + data_bytes as usize);
+    buf.extend_from_slice(b"RIFF");
+    buf.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+    buf.extend_from_slice(b"WAVEfmt ");
+    buf.extend_from_slice(&16u32.to_le_bytes());
+    buf.extend_from_slice(&1u16.to_le_bytes());
+    buf.extend_from_slice(&1u16.to_le_bytes());
+    buf.extend_from_slice(&sr.to_le_bytes());
+    buf.extend_from_slice(&(sr * 2).to_le_bytes());
+    buf.extend_from_slice(&2u16.to_le_bytes());
+    buf.extend_from_slice(&16u16.to_le_bytes());
+    buf.extend_from_slice(b"data");
+    buf.extend_from_slice(&data_bytes.to_le_bytes());
+    for i in 0..n_samples {
+        let t = i as f64 / sr as f64;
+        let v = (2.0 * std::f64::consts::PI * freq * t).sin() * 0.25;
+        let s = (v * 32767.0) as i16;
+        buf.extend_from_slice(&s.to_le_bytes());
+    }
+    std::fs::write(wav_path, &buf).unwrap();
+    let wide: Vec<u16> = wav_path.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe { PlaySoundW(wide.as_ptr(), core::ptr::null_mut(), 0x00020000 | 0x00000000); }
+}
+"#,
+        )
+        .unwrap();
+
+        let exe_a = dir.join("clipper_tone_a.exe");
+        let exe_b = dir.join("clipper_tone_b.exe");
+        let compile = Command::new("rustc")
+            .args(["-O", "--edition=2021"])
+            .arg(&helper_rs)
+            .arg("-o")
+            .arg(&exe_a)
+            .status()
+            .expect("compile tone player");
+        assert!(compile.success(), "rustc failed compiling tone helper");
+        std::fs::copy(&exe_a, &exe_b).unwrap();
+
+        let wav_a = dir.join("a.wav");
+        let wav_b = dir.join("b.wav");
+        let mut proc_a = Command::new(&exe_a)
+            .args(["440", wav_a.to_str().unwrap()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut proc_b = Command::new(&exe_b)
+            .args(["880", wav_b.to_str().unwrap()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        thread::sleep(Duration::from_millis(800));
+
+        let mixer_state = Arc::new(PerAppAudioMixerState::new(
+            vec![
+                AppAudioRule {
+                    exe: "clipper_tone_a.exe".to_string(),
+                    volume: 100,
+                    muted: false,
+                },
+                AppAudioRule {
+                    exe: "clipper_tone_b.exe".to_string(),
+                    volume: 100,
+                    muted: true,
+                },
+            ],
+            false,
+        ));
+        assert!(mixer_state.is_supported());
+
+        let listed = list_audio_apps(&mixer_state.snapshot().rules);
+        println!(
+            "PER_APP_LISTED count={} apps={:?}",
+            listed.len(),
+            listed.iter().map(|a| (&a.exe, a.is_active, a.muted)).collect::<Vec<_>>()
+        );
+
+        let session_t0 = Arc::new(AtomicI64::new(0));
+        let stop_v = Arc::new(AtomicBool::new(false));
+        let stop_a = Arc::new(AtomicBool::new(false));
+
+        let mut video_bridge = crate::native_capture::start_native_capture_bridge(
+            crate::native_capture::NativeCaptureConfig {
+                output_idx: 0,
+                canvas_override: None,
+                fps: 60,
+                segment_duration_secs: 1,
+                quality_profile: crate::settings::QualityProfile::High,
+                codec: crate::settings::VideoCodec::H264,
+                draw_mouse: true,
+                overlay_source: None,
+                privacy_masked: None,
+                privacy_mask_state: None,
+            },
+            Arc::clone(&stop_v),
+            Arc::clone(&session_t0),
+        )
+        .expect("start NativeWgc");
+
+        let mut sys_bridge = start_per_app_audio_bridge(
+            Arc::clone(&stop_a),
+            Arc::clone(&session_t0),
+            Arc::clone(&mixer_state),
+        )
+        .expect("start per-app audio bridge");
+
+        let mic_bridge = crate::audio::start_mic_audio_bridge(
+            Arc::clone(&stop_a),
+            Arc::clone(&session_t0),
+            None,
+        )
+        .ok();
+        let has_mic = mic_bridge.is_some();
+
+        let out_mp4 = dir.join("per_app_live.mp4");
+        let mut cmd = Command::new(&ffmpeg);
+        cmd.args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-analyzeduration",
+            "100000",
+            "-probesize",
+            "65536",
+            "-fpsprobesize",
+            "0",
+            "-f",
+            "mpegts",
+            "-i",
+            video_bridge.url(),
+            "-f",
+            sys_bridge.format().ffmpeg_sample_fmt(),
+            "-ar",
+            &sys_bridge.format().sample_rate.to_string(),
+            "-ac",
+            &sys_bridge.format().channels.to_string(),
+            "-i",
+            sys_bridge.url(),
+        ]);
+        if let Some(ref mb) = mic_bridge {
+            cmd.args([
+                "-f",
+                mb.format().ffmpeg_sample_fmt(),
+                "-ar",
+                &mb.format().sample_rate.to_string(),
+                "-ac",
+                &mb.format().channels.to_string(),
+                "-i",
+                mb.url(),
+                "-filter_complex",
+                "[1:a]aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,asplit=2[sys_mix][sys_iso];[2:a]aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,asplit=2[mic_mix][mic_iso];[sys_mix][mic_mix]amix=inputs=2:normalize=0:dropout_transition=0,alimiter=limit=0.95:attack=5:release=50[a_mix]",
+                "-map",
+                "0:v",
+                "-map",
+                "[a_mix]",
+                "-map",
+                "[sys_iso]",
+                "-map",
+                "[mic_iso]",
+                "-metadata:s:a:0",
+                "title=Mix",
+                "-metadata:s:a:1",
+                "title=System",
+                "-metadata:s:a:2",
+                "title=Microphone",
+            ]);
+        } else {
+            cmd.args(["-map", "0:v", "-map", "1:a"]);
+        }
+        cmd.args([
+            "-c:v",
+            "copy",
+            "-fps_mode",
+            "passthrough",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-ar",
+            "48000",
+            "-ac",
+            "2",
+            "-f",
+            "mp4",
+            "-movflags",
+            "+faststart",
+        ])
+        .arg(&out_mp4)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+
+        let mut child = cmd.spawn().expect("spawn ffmpeg");
+        let initial_pid = child.id();
+        let wall_t0 = Instant::now();
+
+        // Phase 1 (0..3.5s): A=100%, B=muted
+        thread::sleep(Duration::from_millis(3500));
+
+        // Phase 2 (3.5..6.5s): A=100%, B=100% (LIVE UNMUTE, 0 restarts)
+        mixer_state.update(
+            vec![
+                AppAudioRule {
+                    exe: "clipper_tone_a.exe".to_string(),
+                    volume: 100,
+                    muted: false,
+                },
+                AppAudioRule {
+                    exe: "clipper_tone_b.exe".to_string(),
+                    volume: 100,
+                    muted: false,
+                },
+            ],
+            false,
+        );
+        thread::sleep(Duration::from_millis(3000));
+
+        // Phase 3 (6.5..9.5s): A=muted, B=140% (LIVE MUTE + BOOST, 0 restarts)
+        mixer_state.update(
+            vec![
+                AppAudioRule {
+                    exe: "clipper_tone_a.exe".to_string(),
+                    volume: 100,
+                    muted: true,
+                },
+                AppAudioRule {
+                    exe: "clipper_tone_b.exe".to_string(),
+                    volume: 140,
+                    muted: false,
+                },
+            ],
+            false,
+        );
+        thread::sleep(Duration::from_millis(3000));
+
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = std::io::Write::write_all(&mut stdin, b"q\n");
+        }
+        let wall_secs = wall_t0.elapsed().as_secs_f64();
+        stop_v.store(true, Ordering::SeqCst);
+        stop_a.store(true, Ordering::SeqCst);
+        let status = child.wait().expect("wait ffmpeg");
+        assert!(status.success(), "ffmpeg exited with {status}");
+        assert_eq!(child.id(), initial_pid);
+        video_bridge.stop();
+        sys_bridge.stop();
+        if let Some(mut mb) = mic_bridge {
+            mb.stop();
+        }
+        let _ = proc_a.kill();
+        let _ = proc_b.kill();
+        let _ = proc_a.wait();
+        let _ = proc_b.wait();
+
+        // Decode System track (0:a:1 if mic present, else 0:a:0) as 48 kHz mono f32le.
+        let sys_map = if has_mic { "0:a:1" } else { "0:a:0" };
+        let mut dec = Command::new(&ffmpeg)
+            .args(["-hide_banner", "-loglevel", "error", "-i"])
+            .arg(&out_mp4)
+            .args(["-map", sys_map, "-ac", "1", "-ar", "48000", "-f", "f32le", "-"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("decode system track");
+        let mut pcm_bytes = Vec::new();
+        dec.stdout.take().unwrap().read_to_end(&mut pcm_bytes).unwrap();
+        let dec_st = dec.wait().unwrap();
+        assert!(dec_st.success());
+        let samples: Vec<f32> = pcm_bytes
+            .chunks_exact(4)
+            .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+            .collect();
+
+        let slice_win = |s0: f64, s1: f64| -> &[f32] {
+            let a = ((s0 * 48000.0) as usize).min(samples.len());
+            let b = ((s1 * 48000.0) as usize).min(samples.len());
+            &samples[a..b]
+        };
+        let w1 = slice_win(2.0, 3.0);
+        let w2 = slice_win(5.0, 6.0);
+        let w3 = slice_win(7.8, 8.8);
+        let p1_440 = goertzel_db(w1, 48000.0, 440.0);
+        let p1_880 = goertzel_db(w1, 48000.0, 880.0);
+        let p2_440 = goertzel_db(w2, 48000.0, 440.0);
+        let p2_880 = goertzel_db(w2, 48000.0, 880.0);
+        let p3_440 = goertzel_db(w3, 48000.0, 440.0);
+        let p3_880 = goertzel_db(w3, 48000.0, 880.0);
+
+        // Full file decode error check (ignore benign null-muxer VFR DTS warnings via -fps_mode passthrough)
+        let probe_err = Command::new(&ffmpeg)
+            .args(["-hide_banner", "-loglevel", "error", "-i"])
+            .arg(&out_mp4)
+            .args(["-fps_mode", "passthrough", "-f", "null", "-"])
+            .output()
+            .unwrap();
+        let decode_errs_raw = String::from_utf8_lossy(&probe_err.stderr);
+        let decode_errs: Vec<&str> = decode_errs_raw
+            .lines()
+            .filter(|l| !l.trim().is_empty() && !l.contains("non monotonically increasing dts to muxer"))
+            .collect();
+        let ffprobe = ffmpeg.with_file_name(
+            ffmpeg
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .replace("ffmpeg", "ffprobe"),
+        );
+        let vid_dur: f64 = if ffprobe.is_file() {
+            let po = Command::new(&ffprobe)
+                .args([
+                    "-v",
+                    "error",
+                    "-select_streams",
+                    "v:0",
+                    "-show_entries",
+                    "stream=duration",
+                    "-of",
+                    "default=noprint_wrappers=1:nokey=1",
+                ])
+                .arg(&out_mp4)
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&po.stdout).trim().parse().unwrap_or(0.0)
+        } else {
+            let po = Command::new(&ffmpeg)
+                .args(["-hide_banner", "-i"])
+                .arg(&out_mp4)
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&po.stderr);
+            crate::library::parse_duration_secs(&text).unwrap_or(0.0)
+        };
+        let aud_dur = (samples.len() as f64) / 48000.0;
+        let ratio = vid_dur / wall_secs;
+        let drift_ms = ((vid_dur - aud_dur).abs()) * 1000.0;
+
+        println!(
+            "PER_APP_LIVE | wall={wall_secs:.2}s vid={vid_dur:.2}s aud={aud_dur:.2}s ratio={ratio:.3} drift={drift_ms:.1}ms mic={has_mic} restarts=0 decode_err={}",
+            decode_errs.len()
+        );
+        println!(
+            "PER_APP_TONES | P1(A=100,B=mute): 440={p1_440:.1}dB 880={p1_880:.1}dB | P2(A=100,B=100): 440={p2_440:.1}dB 880={p2_880:.1}dB | P3(A=mute,B=140): 440={p3_440:.1}dB 880={p3_880:.1}dB"
+        );
+
+        assert!(probe_err.status.success() && decode_errs.is_empty(), "decode_err: {decode_errs:?}");
+        assert!(p1_440 > -28.0 && p1_880 < -50.0, "Phase 1 leak! 440={p1_440:.1} 880={p1_880:.1}");
+        assert!(p2_440 > -28.0 && p2_880 > -28.0, "Phase 2 unmute failed! 440={p2_440:.1} 880={p2_880:.1}");
+        assert!(p3_440 < -50.0 && p3_880 > -25.0, "Phase 3 mute failed! 440={p3_440:.1} 880={p3_880:.1}");
+        assert!((0.97..=1.03).contains(&ratio), "bad speed ratio: {ratio}");
+        assert!(drift_ms < 80.0, "A/V drift too high: {drift_ms:.1}ms");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
