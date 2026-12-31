@@ -604,7 +604,9 @@ mod imp {
         D3D11_VIDEO_PROCESSOR_STREAM, D3D11_VIDEO_USAGE_OPTIMAL_QUALITY, D3D11_VIEWPORT,
         D3D11_VPIV_DIMENSION_TEXTURE2D, D3D11_VPOV_DIMENSION_TEXTURE2D,
     };
-    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    use windows::Win32::System::LibraryLoader::{
+        GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32,
+    };
     use windows::Win32::Graphics::Dxgi::Common::{
         DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709, DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709,
         DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_NV12, DXGI_RATIONAL, DXGI_SAMPLE_DESC,
@@ -1134,7 +1136,12 @@ float4 ps_main(VSOut i) : SV_Target {
         let compile_fn = D3D_COMPILE
             .get_or_init(|| unsafe {
                 let name: Vec<u16> = "d3dcompiler_47.dll\0".encode_utf16().collect();
-                let hmod = LoadLibraryW(windows::core::PCWSTR(name.as_ptr())).ok()?;
+                let hmod = LoadLibraryExW(
+                    windows::core::PCWSTR(name.as_ptr()),
+                    None,
+                    LOAD_LIBRARY_SEARCH_SYSTEM32,
+                )
+                .ok()?;
                 let proc = GetProcAddress(hmod, windows::core::s!("D3DCompile"))?;
                 Some(std::mem::transmute::<unsafe extern "system" fn() -> isize, D3DCompileFn>(proc))
             })
