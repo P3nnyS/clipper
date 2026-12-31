@@ -146,6 +146,7 @@ pub struct AppState {
     manual_record_hotkey_registered: AtomicBool,
     bookmark_hotkey_registered: AtomicBool,
     privacy_paused: AtomicBool,
+    privacy_buffer_paused: AtomicBool,
     efficiency_mode_active: AtomicBool,
     pub is_saving_clip: AtomicBool,
     started_at_unix_secs: u64,
@@ -176,6 +177,7 @@ impl AppState {
             manual_record_hotkey_registered: AtomicBool::new(false),
             bookmark_hotkey_registered: AtomicBool::new(false),
             privacy_paused: AtomicBool::new(false),
+            privacy_buffer_paused: AtomicBool::new(false),
             efficiency_mode_active: AtomicBool::new(false),
             is_saving_clip: AtomicBool::new(false),
             started_at_unix_secs,
@@ -217,8 +219,24 @@ impl AppState {
         self.privacy_paused.load(Ordering::SeqCst)
     }
 
+    /// True ONLY when Buffer Recording was explicitly stopped by Privacy Pause (`"pause"` mode).
+    /// Window masking (`"mask"` mode) sets the UI badge via `set_privacy_mask_badge` while keeping
+    /// this `false` so buffer restarts/watchdog/manual-stop never mistake a mask badge for a pause.
+    pub fn is_privacy_buffer_paused(&self) -> bool {
+        self.privacy_buffer_paused.load(Ordering::SeqCst)
+    }
+
     pub fn set_privacy_paused(&self, paused: bool, app_name: Option<String>) {
         self.privacy_paused.store(paused, Ordering::SeqCst);
+        self.privacy_buffer_paused.store(paused, Ordering::SeqCst);
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.recorder.privacy_paused_app = app_name;
+        }
+    }
+
+    pub fn set_privacy_mask_badge(&self, active: bool, app_name: Option<String>) {
+        self.privacy_paused.store(active, Ordering::SeqCst);
+        self.privacy_buffer_paused.store(false, Ordering::SeqCst);
         if let Ok(mut guard) = self.inner.lock() {
             guard.recorder.privacy_paused_app = app_name;
         }
@@ -653,6 +671,19 @@ mod tests {
         assert_eq!(updated.fps, 60);
         assert!(!updated.mic_enabled);
         assert!(settings_file.exists());
+
+        // Mask badge must NOT flip `is_privacy_buffer_paused()` (which previously blocked manual-stop resume).
+        state.set_privacy_mask_badge(true, Some("Notepad.exe".to_string()));
+        assert!(state.is_privacy_paused());
+        assert!(!state.is_privacy_buffer_paused());
+
+        // True Privacy Pause mode flips BOTH flags; switching back to mask badge clears buffer pause.
+        state.set_privacy_paused(true, Some("chrome.exe".to_string()));
+        assert!(state.is_privacy_paused());
+        assert!(state.is_privacy_buffer_paused());
+        state.set_privacy_mask_badge(false, None);
+        assert!(!state.is_privacy_paused());
+        assert!(!state.is_privacy_buffer_paused());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

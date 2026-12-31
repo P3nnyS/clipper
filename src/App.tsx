@@ -271,14 +271,22 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
                 <Bookmark className="h-4 w-4 shrink-0 text-emerald-400" />
               ) : noticeToast.kind === "clip_failed" ? (
                 <AlertCircle className="h-4 w-4 shrink-0 text-[#ff8a96]" />
+              ) : noticeToast.kind === "buffer_paused" ? (
+                <AlertCircle className="h-4 w-4 shrink-0 text-amber-400" />
               ) : (
                 <CircleDot className="h-4 w-4 shrink-0 text-rec" />
               )}
               <div className="min-w-0 flex-1">
-                <p className="text-xs font-semibold text-ink">{noticeToast.title}</p>
-                {noticeToast.body && (
+                <p className="text-xs font-semibold text-ink">
+                  {noticeToast.kind === "buffer_paused"
+                    ? t("toast.bufferPausedTitle")
+                    : noticeToast.title}
+                </p>
+                {(noticeToast.kind === "buffer_paused" || noticeToast.body) && (
                   <p className="truncate font-mono text-[11px] text-ink-muted">
-                    {noticeToast.body}
+                    {noticeToast.kind === "buffer_paused"
+                      ? t("toast.bufferPausedBody")
+                      : noticeToast.body}
                   </p>
                 )}
               </div>

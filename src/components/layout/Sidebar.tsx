@@ -228,7 +228,8 @@ export function Sidebar({
         {/* Instant Clip Primary CTA */}
         <button
           type="button"
-          disabled={isSavingClip || isManual || completedCount === 0 || !hasActiveEncoder}
+          disabled={isSavingClip || isManual || !isActive || completedCount === 0 || !hasActiveEncoder}
+          title={!isActive && !isManual ? t("clips.pausedResumeTooltip") : undefined}
           onClick={onCaptureClipNow}
           className="flex w-full min-w-0 items-center justify-between gap-2 rounded-lg bg-accent px-2.5 py-2 text-xs font-semibold text-[#141008] transition-colors hover:bg-accent-bright disabled:cursor-not-allowed disabled:opacity-45"
         >

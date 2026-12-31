@@ -335,7 +335,8 @@ export function ClipsPage({
           ) : (
             <button
               type="button"
-              disabled={isSavingClip || completedCount === 0}
+              disabled={isSavingClip || !isActive || completedCount === 0}
+              title={!isActive ? t("clips.pausedResumeTooltip") : undefined}
               onClick={onCaptureClipNow}
               className="inline-flex h-9 items-center gap-2 rounded-lg bg-accent px-4 text-xs font-semibold text-[#141008] transition-colors hover:bg-accent-bright disabled:cursor-not-allowed disabled:opacity-45"
             >

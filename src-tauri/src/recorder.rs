@@ -406,6 +406,8 @@ pub struct RecorderManager {
     consecutive_empty_failures: AtomicU32,
     privacy_masked: Arc<AtomicBool>,
     privacy_mask_state: Arc<crate::privacy_mask::PrivacyMaskState>,
+    user_paused: AtomicBool,
+    paused_tail_saved: AtomicBool,
     op_lock: tokio::sync::Mutex<()>,
     snapshot_state: Arc<(Mutex<u32>, Condvar)>,
 }
@@ -421,6 +423,8 @@ impl RecorderManager {
             consecutive_empty_failures: AtomicU32::new(0),
             privacy_masked: Arc::new(AtomicBool::new(false)),
             privacy_mask_state: Arc::new(crate::privacy_mask::PrivacyMaskState::new()),
+            user_paused: AtomicBool::new(false),
+            paused_tail_saved: AtomicBool::new(false),
             op_lock: tokio::sync::Mutex::new(()),
             snapshot_state: Arc::new((Mutex::new(0), Condvar::new())),
         }
@@ -450,6 +454,22 @@ impl RecorderManager {
 
     pub fn set_privacy_masked(&self, masked: bool) {
         self.privacy_masked.store(masked, Ordering::SeqCst);
+    }
+
+    pub fn is_user_paused(&self) -> bool {
+        self.user_paused.load(Ordering::SeqCst)
+    }
+
+    pub fn set_user_paused(&self, paused: bool) {
+        self.user_paused.store(paused, Ordering::SeqCst);
+    }
+
+    pub fn is_paused_tail_saved(&self) -> bool {
+        self.paused_tail_saved.load(Ordering::SeqCst)
+    }
+
+    pub fn set_paused_tail_saved(&self, saved: bool) {
+        self.paused_tail_saved.store(saved, Ordering::SeqCst);
     }
 
     pub async fn lock_op(&self) -> tokio::sync::MutexGuard<'_, ()> {
@@ -1675,7 +1695,7 @@ fn spawn_pruner_task(
 
                         if auto_recover
                             && !state.is_quitting()
-                            && !state.is_privacy_paused()
+                            && !state.is_privacy_buffer_paused()
                             && !recorder.is_manual_recording()
                         {
                             let attempt = recorder.bump_recovery_count();
@@ -1709,13 +1729,13 @@ fn spawn_pruner_task(
                                 let st = app_recover.state::<AppState>();
                                 let rec = app_recover.state::<RecorderManager>();
                                 if !st.is_quitting()
-                                    && !st.is_privacy_paused()
+                                    && !st.is_privacy_buffer_paused()
                                     && !rec.is_manual_recording()
                                     && !rec.is_running()
                                 {
                                     let op_guard = rec.lock_op().await;
                                     if !st.is_quitting()
-                                        && !st.is_privacy_paused()
+                                        && !st.is_privacy_buffer_paused()
                                         && !rec.is_manual_recording()
                                         && !rec.is_running()
                                     {
@@ -2011,6 +2031,7 @@ async fn start_recording_internal_locked(
                 Some(pid),
                 None,
             );
+            recorder.set_paused_tail_saved(false);
             if let Ok((st, app_settings)) = state.set_recording_status(RecordingStatus::Active) {
                 tray::sync_tray(app, st, app_settings.show_tray_status_badge);
             }
@@ -2107,9 +2128,12 @@ pub async fn toggle_recording(app: &AppHandle) -> Result<(), String> {
         recorder.is_running() || state.current_status() == RecordingStatus::Starting;
 
     if should_pause {
+        recorder.set_user_paused(true);
         pause_recording_locked(app, false, &op_guard).await;
         Ok(())
     } else {
+        recorder.set_user_paused(false);
+        recorder.set_paused_tail_saved(false);
         start_recording_internal_locked(app, None, None, false, false, &op_guard).await
     }
 }
@@ -2350,7 +2374,7 @@ pub async fn start_manual_recording(app: &AppHandle) -> Result<(), String> {
         }
         Err(err) => {
             let _ = std::fs::remove_file(&part_path);
-            if resume_buffer_after && !state.is_privacy_paused() {
+            if resume_buffer_after && !state.is_privacy_buffer_paused() {
                 let _ = start_recording_internal_locked(app, None, None, false, false, &op_guard).await;
             }
             Err(err)
@@ -2462,7 +2486,12 @@ pub async fn stop_manual_recording(app: &AppHandle) -> Result<Option<crate::clip
         let _ = app.emit(APP_STATE_CHANGED_EVENT, snapshot);
     }
 
-    if resume_buffer_after && !state.is_quitting() && !state.is_privacy_paused() {
+    if should_restart_buffer_after_manual_stop(
+        state.is_quitting(),
+        state.is_privacy_buffer_paused(),
+        resume_buffer_after,
+        app.state::<RecorderManager>().is_user_paused(),
+    ) {
         let _ = start_recording(app).await;
     }
 
@@ -2509,6 +2538,15 @@ pub fn add_manual_bookmark(app: &AppHandle) -> Result<f64, String> {
         let _ = app.emit(APP_STATE_CHANGED_EVENT, snapshot);
     }
     Ok(secs)
+}
+
+fn should_restart_buffer_after_manual_stop(
+    is_quitting: bool,
+    is_privacy_buffer_paused: bool,
+    resume_buffer_after: bool,
+    user_paused: bool,
+) -> bool {
+    !is_quitting && !is_privacy_buffer_paused && (resume_buffer_after || !user_paused)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2625,11 +2663,15 @@ pub fn spawn_privacy_watcher(app: AppHandle) {
                 }
 
                 // Transitioning out of Pause mode resumes buffer automatically.
-                if resume_on_leave {
+                if resume_on_leave || state.is_privacy_buffer_paused() {
                     resume_on_leave = false;
-                    state.set_privacy_paused(false, None);
+                    state.set_privacy_mask_badge(false, None);
                     last_masked_app = None;
-                    if !is_manual && !recorder.is_running() && !state.is_quitting() {
+                    if !is_manual
+                        && !recorder.is_running()
+                        && !recorder.is_user_paused()
+                        && !state.is_quitting()
+                    {
                         let _ = start_recording(&app).await;
                     }
                 }
@@ -2675,10 +2717,12 @@ pub fn spawn_privacy_watcher(app: AppHandle) {
                     wait_ms = 16; // ~60 Hz fallback + instant WinEventHook wakeups
                     pm_state.set_all_monitors(snap.masks_by_monitor);
                     let app_label = snap.matched_apps.join(", ");
-                    if !state.is_privacy_paused() || last_masked_app.as_deref() != Some(&app_label)
+                    if !state.is_privacy_paused()
+                        || state.is_privacy_buffer_paused()
+                        || last_masked_app.as_deref() != Some(&app_label)
                     {
                         last_masked_app = Some(app_label.clone());
-                        state.set_privacy_paused(true, Some(app_label.clone()));
+                        state.set_privacy_mask_badge(true, Some(app_label.clone()));
                         crate::logger::info(&format!(
                             "Privacy window mask active (buffer kept running): {app_label}"
                         ));
@@ -2691,7 +2735,7 @@ pub fn spawn_privacy_watcher(app: AppHandle) {
                     pm_state.clear();
                     if state.is_privacy_paused() {
                         last_masked_app = None;
-                        state.set_privacy_paused(false, None);
+                        state.set_privacy_mask_badge(false, None);
                         if let Ok(snapshot) = state.snapshot(&app) {
                             let _ = app.emit(APP_STATE_CHANGED_EVENT, snapshot);
                         }
@@ -3090,6 +3134,13 @@ mod tests {
             decide_privacy_action(true, true, false, None),
             PrivacyAction::UnmaskManual
         );
+        // Stopping manual recording while a Mask-mode badge is visible (`is_privacy_buffer_paused=false`)
+        // MUST restart buffer; only explicit user pause or true Privacy Pause mode keeps it stopped.
+        assert!(should_restart_buffer_after_manual_stop(false, false, true, false));
+        assert!(should_restart_buffer_after_manual_stop(false, false, false, false));
+        assert!(!should_restart_buffer_after_manual_stop(false, true, true, false));
+        assert!(!should_restart_buffer_after_manual_stop(false, false, false, true));
+        assert!(!should_restart_buffer_after_manual_stop(true, false, true, false));
 
         #[cfg(windows)]
         {

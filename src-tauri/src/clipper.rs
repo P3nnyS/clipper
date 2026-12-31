@@ -2989,6 +2989,10 @@ fn freeze_segment_snapshot(
 /// capture-excluded Win32 corner badge, emits an `isProcessing: true` placeholder card via
 /// `clip-saved` in milliseconds, then performs numeric duration-exact lossless concat (or
 /// mixed-res GPU normalize) and async thumbnail generation.
+pub fn should_allow_instant_clip_trigger(is_running: bool, paused_tail_saved: bool) -> bool {
+    is_running || !paused_tail_saved
+}
+
 pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, String> {
     let state = app.state::<AppState>();
     if state
@@ -3029,10 +3033,25 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
     let started = std::time::Instant::now();
     let app_prefix = foreground_app_prefix();
 
-    // Step 0: Post-trigger force-IDR flush so the active segment right up to `F9` closes onto
+    // Step 0: Guard against repeatedly saving the same frozen buffer while Paused.
+    // Allows 1 rescue clip from a paused buffer, then warns clearly on subsequent F9 presses.
+    let recorder_state = app.state::<RecorderManager>();
+    let was_running_at_trigger = recorder_state.is_running();
+    if !should_allow_instant_clip_trigger(was_running_at_trigger, recorder_state.is_paused_tail_saved()) {
+        clear_saving_flag(app);
+        let notice = recorder::build_recorder_notice(
+            "buffer_paused",
+            "Buffer is paused",
+            "Resume recording to save new clips.",
+        );
+        let _ = app.emit(recorder::RECORDER_NOTICE_EVENT, notice);
+        return Err("Buffer is paused — resume recording to save new clips.".to_string());
+    }
+
+    // Post-trigger force-IDR flush so the active segment right up to `F9` closes onto
     // disk (bounded to 1400 ms, polling every 40 ms without holding op_lock).
     let flush_started = std::time::Instant::now();
-    if app.state::<RecorderManager>().is_running() {
+    if was_running_at_trigger {
         let initial_segs = recorder::list_segments_sorted(&buffer_dir);
         let initial_last_idx = initial_segs
             .last()
@@ -3094,6 +3113,9 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
                 "No completed recording segments yet. Wait a few seconds and try again."
                     .to_string(),
             );
+        }
+        if !is_recording {
+            recorder.set_paused_tail_saved(true);
         }
         let guard = recorder.acquire_snapshot_guard();
         let (dir, frozen) = match freeze_segment_snapshot(&selected, &buffer_dir) {
@@ -4735,5 +4757,13 @@ mod tests {
         assert!(!segment_starts_with_h264_idr(&p_ts));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn guards_against_repeated_stale_clips_when_buffer_is_paused() {
+        assert!(should_allow_instant_clip_trigger(true, false));
+        assert!(should_allow_instant_clip_trigger(true, true));
+        assert!(should_allow_instant_clip_trigger(false, false)); // 1st rescue clip allowed
+        assert!(!should_allow_instant_clip_trigger(false, true)); // 2nd+ blocked with notice
     }
 }

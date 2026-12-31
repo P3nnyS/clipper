@@ -40,11 +40,16 @@ pub async fn set_recording_status(
 ) -> Result<AppSnapshot, AppError> {
     match status {
         RecordingStatus::Active | RecordingStatus::Starting => {
+            app.state::<recorder::RecorderManager>().set_user_paused(false);
+            app.state::<recorder::RecorderManager>().set_paused_tail_saved(false);
             if let Err(err) = recorder::start_recording(&app).await {
                 return Err(AppError::Recorder(err));
             }
         }
         RecordingStatus::Paused | RecordingStatus::Error => {
+            if status == RecordingStatus::Paused {
+                app.state::<recorder::RecorderManager>().set_user_paused(true);
+            }
             recorder::pause_recording(&app, false).await;
         }
     }
@@ -233,6 +238,11 @@ pub async fn update_settings(
         }
     }
 
+    let new_privacy_mode = patch.privacy_blacklist_mode;
+    let new_privacy_blacklist_empty = patch
+        .privacy_blacklist
+        .as_ref()
+        .is_some_and(|list| list.iter().all(|s| s.trim().is_empty()));
     let fallback = settings::default_clips_dir(&app);
     let (status, updated) = match app.state::<AppState>().apply_settings_patch(patch, &fallback) {
         Ok(res) => res,
@@ -269,6 +279,20 @@ pub async fn update_settings(
         let _ = reset_buffer;
         if let Err(err) = recorder::restart_if_running(&app).await {
             return Err(AppError::Recorder(err));
+        }
+    }
+
+    // Switching Privacy Blacklist from `pause` -> `mask` or clearing the list immediately resumes
+    // a privacy-paused buffer instead of leaving it stuck until the next watcher cycle.
+    let switched_to_mask = new_privacy_mode == Some(settings::PrivacyBlacklistMode::Mask);
+    if switched_to_mask || new_privacy_blacklist_empty {
+        let st = app.state::<AppState>();
+        let rec = app.state::<recorder::RecorderManager>();
+        if st.is_privacy_buffer_paused() {
+            st.set_privacy_mask_badge(false, None);
+            if !rec.is_manual_recording() && !rec.is_running() && !rec.is_user_paused() {
+                let _ = recorder::start_recording(&app).await;
+            }
         }
     }
 
