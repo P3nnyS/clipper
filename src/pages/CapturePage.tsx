@@ -76,6 +76,9 @@ export function CapturePage({
   const manualDisplayNum =
     (snapshot?.manualRecordingOutputIdx ?? snapshot?.recorder.activeOutputIdx ?? 0) + 1;
   const isPrivacyPaused = Boolean(snapshot?.privacyPaused);
+  const isPrivacyMaskMode =
+    (snapshot?.settings.privacyBlacklistMode ?? "mask") === "mask" &&
+    snapshot?.recorder.captureBackend === "native_wgc";
   const isActive = status === "active" && !isManual;
   const isStarting = status === "starting";
   const isError = status === "error";
@@ -97,11 +100,11 @@ export function CapturePage({
           <div className="flex items-center gap-2.5">
             <h1 className="text-xl font-bold tracking-tight text-ink">{t("title.capture")}</h1>
             <StatusBadge
-              tone={isManual ? "rec" : isPrivacyPaused ? "amber" : isActive ? "rec" : isStarting ? "amber" : isError ? "rec" : "neutral"}
+              tone={isManual ? "rec" : isPrivacyPaused && !isPrivacyMaskMode ? "amber" : isActive ? "rec" : isStarting ? "amber" : isError ? "rec" : "neutral"}
               label={
                 isManual
                   ? t("capture.manualRecordingActive")
-                  : isPrivacyPaused
+                  : isPrivacyPaused && !isPrivacyMaskMode
                     ? t("capture.privacyPauseBadge")
                     : isActive
                       ? t("status.ringBufferActive")
@@ -113,7 +116,7 @@ export function CapturePage({
               }
               pulse={isActive || isManual}
             />
-            {isManual && isPrivacyPaused && (
+            {(isManual || isPrivacyMaskMode) && isPrivacyPaused && (
               <StatusBadge
                 tone="amber"
                 label={t("capture.privacyMaskBadge", {

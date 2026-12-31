@@ -405,6 +405,7 @@ pub struct RecorderManager {
     recovery_count: AtomicU32,
     consecutive_empty_failures: AtomicU32,
     privacy_masked: Arc<AtomicBool>,
+    privacy_mask_state: Arc<crate::privacy_mask::PrivacyMaskState>,
     op_lock: tokio::sync::Mutex<()>,
     snapshot_state: Arc<(Mutex<u32>, Condvar)>,
 }
@@ -419,6 +420,7 @@ impl RecorderManager {
             recovery_count: AtomicU32::new(0),
             consecutive_empty_failures: AtomicU32::new(0),
             privacy_masked: Arc::new(AtomicBool::new(false)),
+            privacy_mask_state: Arc::new(crate::privacy_mask::PrivacyMaskState::new()),
             op_lock: tokio::sync::Mutex::new(()),
             snapshot_state: Arc::new((Mutex::new(0), Condvar::new())),
         }
@@ -426,6 +428,24 @@ impl RecorderManager {
 
     pub fn privacy_masked_flag(&self) -> Arc<AtomicBool> {
         Arc::clone(&self.privacy_masked)
+    }
+
+    pub fn privacy_mask_state(&self) -> Arc<crate::privacy_mask::PrivacyMaskState> {
+        Arc::clone(&self.privacy_mask_state)
+    }
+
+    pub fn active_backend(&self) -> Option<CaptureBackend> {
+        if let Ok(guard) = self.manual_session.lock() {
+            if let Some(ref m) = *guard {
+                return Some(m.session.backend);
+            }
+        }
+        if let Ok(guard) = self.session.lock() {
+            if let Some(ref s) = *guard {
+                return Some(s.backend);
+            }
+        }
+        None
     }
 
     pub fn set_privacy_masked(&self, masked: bool) {
@@ -696,6 +716,23 @@ fn find_uwp_child_pid(hwnd: windows::Win32::Foundation::HWND, host_pid: u32) -> 
 }
 
 #[cfg(windows)]
+pub(crate) fn resolve_window_exe_name(
+    hwnd: windows::Win32::Foundation::HWND,
+    pid: u32,
+) -> Option<String> {
+    let exe = query_process_exe_name(pid)?;
+    // Unwrap UWP host frames so blacklisted Store/UWP apps match their real process name.
+    if exe.eq_ignore_ascii_case("ApplicationFrameHost.exe") {
+        if let Some(child_pid) = find_uwp_child_pid(hwnd, pid) {
+            if let Some(real_exe) = query_process_exe_name(child_pid) {
+                return Some(real_exe);
+            }
+        }
+    }
+    Some(exe)
+}
+
+#[cfg(windows)]
 pub fn foreground_exe_name() -> Option<String> {
     use std::ffi::OsString;
     use std::os::windows::ffi::OsStringExt;
@@ -726,16 +763,7 @@ pub fn foreground_exe_name() -> Option<String> {
         if pid == 0 {
             return None;
         }
-        let exe = query_process_exe_name(pid)?;
-        // Unwrap UWP host frames so blacklisted Store/UWP apps match their real process name.
-        if exe.eq_ignore_ascii_case("ApplicationFrameHost.exe") {
-            if let Some(child_pid) = find_uwp_child_pid(hwnd, pid) {
-                if let Some(real_exe) = query_process_exe_name(child_pid) {
-                    return Some(real_exe);
-                }
-            }
-        }
-        Some(exe)
+        resolve_window_exe_name(hwnd, pid)
     }
 }
 
@@ -1301,6 +1329,7 @@ fn spawn_session_target(
         manual_mp4_path,
         None,
         None,
+        None,
     )
 }
 
@@ -1319,6 +1348,7 @@ fn spawn_session_target_with_canvas(
     manual_mp4_path: Option<&Path>,
     overlay_source: Option<Arc<crate::input_overlay::InputOverlayFrameSource>>,
     privacy_masked: Option<Arc<AtomicBool>>,
+    privacy_mask_state: Option<Arc<crate::privacy_mask::PrivacyMaskState>>,
 ) -> Result<RunningSession, String> {
     if manual_mp4_path.is_none() {
         std::fs::create_dir_all(temp_buffer_dir)
@@ -1349,6 +1379,7 @@ fn spawn_session_target_with_canvas(
                 draw_mouse: true,
                 overlay_source,
                 privacy_masked,
+                privacy_mask_state,
             },
             Arc::clone(&video_stop),
             Arc::clone(&session_t0_100ns),
@@ -1869,6 +1900,7 @@ async fn start_recording_internal_locked(
     let overlay_source = app
         .try_state::<crate::input_overlay::InputOverlayManager>()
         .map(|m| m.frame_source());
+    let privacy_mask_state = Some(recorder.privacy_mask_state());
 
     let start_result = tokio::task::spawn_blocking(move || -> Result<RunningSession, String> {
         let mut attempts: Vec<(CaptureBackend, EncoderKind)> = vec![
@@ -1897,6 +1929,7 @@ async fn start_recording_internal_locked(
                 None,
                 overlay_source.clone(),
                 None,
+                privacy_mask_state.clone(),
             ) {
                 Ok(mut session) => {
                     thread::sleep(STARTUP_HEALTH_CHECK);
@@ -2188,6 +2221,7 @@ pub async fn start_manual_recording(app: &AppHandle) -> Result<(), String> {
         .try_state::<crate::input_overlay::InputOverlayManager>()
         .map(|m| m.frame_source());
     let privacy_masked = Some(recorder.privacy_masked_flag());
+    let privacy_mask_state = Some(recorder.privacy_mask_state());
     recorder.set_privacy_masked(false);
     let start_result = tokio::task::spawn_blocking(move || -> Result<RunningSession, String> {
         let mut attempts: Vec<(CaptureBackend, EncoderKind)> = vec![
@@ -2215,6 +2249,7 @@ pub async fn start_manual_recording(app: &AppHandle) -> Result<(), String> {
                 Some(&part_clone),
                 overlay_source.clone(),
                 privacy_masked.clone(),
+                privacy_mask_state.clone(),
             ) {
                 Ok(mut session) => {
                     thread::sleep(STARTUP_HEALTH_CHECK);
@@ -2524,11 +2559,17 @@ fn decide_privacy_action(
 /// - In Manual mode (`NativeWgc`): masks the video stream to solid black frames (zero pixel &
 ///   keystroke leak) while keeping single-MP4 timeline and audio continuity intact.
 pub fn spawn_privacy_watcher(app: AppHandle) {
+    use crate::settings::PrivacyBlacklistMode;
+
     tauri::async_runtime::spawn(async move {
         let mut resume_on_leave = false;
         let mut last_masked_app: Option<String> = None;
+        let mut cached_monitors: Vec<monitor::MonitorInfo> = Vec::new();
+        let mut last_mon_refresh: Option<Instant> = None;
+        let mut sleep_ms: u64 = 400;
+
         loop {
-            tokio::time::sleep(Duration::from_millis(400)).await;
+            tokio::time::sleep(Duration::from_millis(sleep_ms)).await;
             let state = app.state::<AppState>();
             if state.is_quitting() {
                 break;
@@ -2537,15 +2578,114 @@ pub fn spawn_privacy_watcher(app: AppHandle) {
             let is_manual = recorder.is_manual_recording();
             let settings = state.current_settings();
 
-            let matched = if settings.privacy_blacklist.is_empty() {
-                None
-            } else {
-                tokio::task::spawn_blocking(foreground_exe_name)
-                    .await
-                    .ok()
-                    .flatten()
-                    .filter(|exe| is_process_blacklisted(exe, &settings.privacy_blacklist))
-            };
+            if settings.privacy_blacklist.is_empty() {
+                sleep_ms = 400;
+                recorder.privacy_mask_state().clear();
+                recorder.set_privacy_masked(false);
+                if state.is_privacy_paused() {
+                    let should_resume = resume_on_leave && !is_manual;
+                    resume_on_leave = false;
+                    last_masked_app = None;
+                    state.set_privacy_paused(false, None);
+                    if should_resume && !state.is_quitting() {
+                        let _ = start_recording(&app).await;
+                    } else if let Ok(snapshot) = state.snapshot(&app) {
+                        let _ = app.emit(APP_STATE_CHANGED_EVENT, snapshot);
+                    }
+                }
+                continue;
+            }
+
+            let active_backend = recorder.active_backend();
+            let use_window_mask = settings.privacy_blacklist_mode == PrivacyBlacklistMode::Mask
+                && (active_backend.is_none() || active_backend == Some(CaptureBackend::NativeWgc));
+
+            if use_window_mask {
+                // If transitioning out of Pause mode while paused, resume buffer cleanly.
+                if resume_on_leave {
+                    resume_on_leave = false;
+                    state.set_privacy_paused(false, None);
+                    last_masked_app = None;
+                    if !is_manual && !recorder.is_running() && !state.is_quitting() {
+                        let _ = start_recording(&app).await;
+                    }
+                }
+                recorder.set_privacy_masked(false);
+
+                let active_idx = state.active_output_idx();
+                if cached_monitors.is_empty()
+                    || last_mon_refresh
+                        .map_or(true, |t| t.elapsed() >= Duration::from_secs(1))
+                {
+                    cached_monitors = tokio::task::spawn_blocking(monitor::list_monitors)
+                        .await
+                        .unwrap_or_default();
+                    last_mon_refresh = Some(Instant::now());
+                }
+                let mon_bounds = cached_monitors
+                    .iter()
+                    .find(|m| m.output_idx == active_idx)
+                    .or_else(|| cached_monitors.iter().find(|m| m.is_primary))
+                    .or_else(|| cached_monitors.first())
+                    .map(|m| crate::privacy_mask::PixelRect {
+                        left: m.left,
+                        top: m.top,
+                        right: m.right,
+                        bottom: m.bottom,
+                    });
+
+                let Some(bounds) = mon_bounds else {
+                    sleep_ms = 400;
+                    recorder.privacy_mask_state().clear();
+                    continue;
+                };
+
+                let bl = settings.privacy_blacklist.clone();
+                let snap = tokio::task::spawn_blocking(move || {
+                    crate::privacy_mask::scan_blacklisted_window_masks(bounds, &bl)
+                })
+                .await
+                .unwrap_or_default();
+
+                let pm_state = recorder.privacy_mask_state();
+                pm_state.set_target_output_idx(active_idx);
+                if snap.has_visible_blacklisted {
+                    sleep_ms = 16; // ~60 Hz while blacklisted window is visible on screen
+                    pm_state.set_rects(snap.rects);
+                    let app_label = snap.matched_apps.join(", ");
+                    if !state.is_privacy_paused() || last_masked_app.as_deref() != Some(&app_label) {
+                        last_masked_app = Some(app_label.clone());
+                        state.set_privacy_paused(true, Some(app_label.clone()));
+                        crate::logger::info(&format!(
+                            "Privacy window mask active (buffer kept running): {app_label}"
+                        ));
+                        if let Ok(snapshot) = state.snapshot(&app) {
+                            let _ = app.emit(APP_STATE_CHANGED_EVENT, snapshot);
+                        }
+                    }
+                } else {
+                    sleep_ms = 400; // ~0% idle CPU when no blacklisted window is visible
+                    pm_state.clear();
+                    if state.is_privacy_paused() {
+                        last_masked_app = None;
+                        state.set_privacy_paused(false, None);
+                        if let Ok(snapshot) = state.snapshot(&app) {
+                            let _ = app.emit(APP_STATE_CHANGED_EVENT, snapshot);
+                        }
+                    }
+                }
+                continue;
+            }
+
+            // Explicit `Pause Buffer` mode (or fallback `ddagrab`/`gdigrab` backend).
+            sleep_ms = 400;
+            recorder.privacy_mask_state().clear();
+
+            let matched = tokio::task::spawn_blocking(foreground_exe_name)
+                .await
+                .ok()
+                .flatten()
+                .filter(|exe| is_process_blacklisted(exe, &settings.privacy_blacklist));
 
             let already_paused = state.is_privacy_paused();
             let action = decide_privacy_action(
@@ -3495,6 +3635,7 @@ mod tests {
                 draw_mouse: true,
                 overlay_source: None,
                 privacy_masked: None,
+                privacy_mask_state: None,
             };
             let mut video_bridge = if let Some((every_n, stall_ms)) = stall_cfg {
                 crate::native_capture::start_native_capture_bridge_with_test_stall(
@@ -4082,6 +4223,7 @@ mod tests {
                     draw_mouse: true,
                     overlay_source: None,
                     privacy_masked: None,
+                    privacy_mask_state: None,
                 },
                 Arc::clone(&video_stop),
                 Arc::clone(&session_t0),
@@ -4389,6 +4531,7 @@ mod tests {
                 &dir,
                 true,
                 is_manual.then_some(manual_part.as_path()),
+                None,
                 None,
                 None,
             )

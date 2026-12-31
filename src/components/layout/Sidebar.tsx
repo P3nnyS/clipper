@@ -79,6 +79,9 @@ export function Sidebar({
   const manualDisplayNum =
     (snapshot?.manualRecordingOutputIdx ?? snapshot?.recorder.activeOutputIdx ?? 0) + 1;
   const isPrivacyPaused = Boolean(snapshot?.privacyPaused);
+  const isPrivacyMaskMode =
+    (snapshot?.settings.privacyBlacklistMode ?? "mask") === "mask" &&
+    snapshot?.recorder.captureBackend === "native_wgc";
   const isActive = status === "active" && !isManual;
   const isStarting = status === "starting";
   const isError = status === "error";
@@ -123,7 +126,7 @@ export function Sidebar({
             <span className="truncate text-xs font-semibold text-ink">
               {isManual
                 ? t("capture.manualRecordingActive")
-                : isPrivacyPaused
+                : isPrivacyPaused && !isPrivacyMaskMode
                   ? t("capture.privacyPauseBadge")
                   : isActive
                     ? t("status.bufferRecording")
@@ -141,26 +144,30 @@ export function Sidebar({
 
         <p className="font-mono text-[11px] tabular-nums text-ink-muted">
           {isManual && isPrivacyPaused
-            ? t("capture.privacyMaskedApp", {
+            ? t("capture.privacyMaskBadge", {
                 app: snapshot?.privacyPausedApp ?? "app",
               })
             : isManual
               ? t("capture.manualMarkersCount", {
                   count: snapshot?.manualRecordingMarkersCount ?? 0,
                 })
-              : isPrivacyPaused
-                ? t("capture.privacyPausedApp", {
+              : isPrivacyPaused && isPrivacyMaskMode
+                ? t("capture.privacyMaskBadge", {
                     app: snapshot?.privacyPausedApp ?? "app",
                   })
-                : isActive
-                  ? t("sidebar.readyBytes", {
-                      count: completedCount,
-                      max: maxSegs,
-                      bytes: formatBytes(bufBytes),
+                : isPrivacyPaused
+                  ? t("capture.privacyPausedApp", {
+                      app: snapshot?.privacyPausedApp ?? "app",
                     })
-                  : isError
-                    ? t("sidebar.seeError")
-                    : t("sidebar.readyZero", { count: completedCount, max: maxSegs })}
+                  : isActive
+                    ? t("sidebar.readyBytes", {
+                        count: completedCount,
+                        max: maxSegs,
+                        bytes: formatBytes(bufBytes),
+                      })
+                    : isError
+                      ? t("sidebar.seeError")
+                      : t("sidebar.readyZero", { count: completedCount, max: maxSegs })}
         </p>
 
         {isManualAutoFocusFallbackLocked && (

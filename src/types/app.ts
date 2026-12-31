@@ -24,6 +24,7 @@ export type QualityProfile = "balanced" | "high" | "ultra";
 export type OverlayCorner = "top-right" | "top-left";
 export type InputOverlayPosition = "top-left" | "top-right" | "bottom-left" | "bottom-right";
 export type InputOverlayVisibility = "clip-only" | "screen-and-clip";
+export type PrivacyBlacklistMode = "mask" | "pause";
 
 export type MediaKind = "video" | "recording" | "screenshot" | "gif";
 export type TrimMode = "lossless_copy" | "frame_accurate";
@@ -104,6 +105,7 @@ export interface AppSettings {
   manualRecordHotkey: string;
   bookmarkHotkey: string;
   privacyBlacklist: string[];
+  privacyBlacklistMode: PrivacyBlacklistMode;
   copyScreenshotToClipboard: boolean;
   micEnabled: boolean;
   systemAudioEnabled: boolean;
@@ -142,6 +144,7 @@ export interface SettingsPatch {
   manualRecordHotkey?: string;
   bookmarkHotkey?: string;
   privacyBlacklist?: string[];
+  privacyBlacklistMode?: PrivacyBlacklistMode;
   copyScreenshotToClipboard?: boolean;
   micEnabled?: boolean;
   systemAudioEnabled?: boolean;

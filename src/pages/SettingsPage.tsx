@@ -543,6 +543,37 @@ export function SettingsPage({
                 <p className="mt-0.5 text-xs text-ink-muted">{t("settings.privacyDesc")}</p>
               </div>
             </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-medium text-ink-muted">
+                {t("settings.privacyModeLabel")}
+              </span>
+              <div className="flex flex-wrap items-center gap-1 rounded-lg border border-line bg-canvas p-1">
+                {(
+                  [
+                    { id: "mask", label: t("settings.privacyModeMask") },
+                    { id: "pause", label: t("settings.privacyModePause") },
+                  ] as const
+                ).map((mode) => (
+                  <button
+                    key={mode.id}
+                    type="button"
+                    disabled={isBusy || !snapshot}
+                    onClick={() => void onPatchSettings({ privacyBlacklistMode: mode.id })}
+                    className={cn(
+                      "rounded-md px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-50",
+                      (settings?.privacyBlacklistMode ?? "mask") === mode.id
+                        ? "bg-accent text-[#141008]"
+                        : "text-ink-muted hover:bg-elevated hover:text-ink",
+                    )}
+                  >
+                    {mode.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <p className="text-[11px] leading-relaxed text-ink-subtle">
+              {t("settings.privacyAltTabNote")}
+            </p>
             <div className="flex flex-wrap items-center gap-2">
               <input
                 type="text"

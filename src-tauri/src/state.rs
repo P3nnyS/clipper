@@ -446,6 +446,9 @@ impl AppState {
         if let Some(blacklist) = patch.privacy_blacklist {
             next.privacy_blacklist = blacklist;
         }
+        if let Some(privacy_mode) = patch.privacy_blacklist_mode {
+            next.privacy_blacklist_mode = privacy_mode;
+        }
         if let Some(copy_cb) = patch.copy_screenshot_to_clipboard {
             next.copy_screenshot_to_clipboard = copy_cb;
         }

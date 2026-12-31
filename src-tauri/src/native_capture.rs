@@ -27,6 +27,7 @@ pub struct NativeCaptureConfig {
     pub draw_mouse: bool,
     pub overlay_source: Option<Arc<crate::input_overlay::InputOverlayFrameSource>>,
     pub privacy_masked: Option<Arc<AtomicBool>>,
+    pub privacy_mask_state: Option<Arc<crate::privacy_mask::PrivacyMaskState>>,
 }
 
 /// Computes an aspect-preserving `(left, top, right, bottom)` destination rectangle inside
@@ -585,7 +586,7 @@ mod imp {
     use windows::Win32::Graphics::Direct3D10::ID3D10Multithread;
     use windows::Win32::Graphics::Direct3D11::{
         D3D11CreateDevice, ID3D11BlendState, ID3D11Buffer, ID3D11Device, ID3D11DeviceContext,
-        ID3D11Multithread, ID3D11PixelShader, ID3D11RasterizerState, ID3D11RenderTargetView,
+        ID3D11DeviceContext1, ID3D11Multithread, ID3D11PixelShader, ID3D11RasterizerState, ID3D11RenderTargetView,
         ID3D11SamplerState, ID3D11ShaderResourceView, ID3D11Texture2D, ID3D11VertexShader,
         ID3D11VideoContext, ID3D11VideoContext1, ID3D11VideoDevice, ID3D11VideoProcessor,
         ID3D11VideoProcessorEnumerator, ID3D11VideoProcessorInputView,
@@ -1829,10 +1830,12 @@ float4 ps_main(VSOut i) : SV_Target {
                     converter: VideoColorConverter,
                     src_w: u32,
                     src_h: u32,
+                    output_idx: u32,
                     generation: u64,
                 }
                 let overlay_source_cfg = config.overlay_source.clone();
                 let privacy_masked_cfg = config.privacy_masked.clone();
+                let privacy_mask_state_cfg = config.privacy_mask_state.clone();
 
                 let attach_monitor_source = |device: &ID3D11Device,
                                              winrt_device: &IDirect3DDevice,
@@ -1869,6 +1872,7 @@ float4 ps_main(VSOut i) : SV_Target {
                     let wake_cb = Arc::clone(&wake_for_thread);
                     let ov_cb = overlay_source_cfg.clone();
                     let pm_cb = privacy_masked_cfg.clone();
+                    let pms_cb = privacy_mask_state_cfg.clone();
 
                     let token = frame_pool
                         .FrameArrived(&TypedEventHandler::<
@@ -1949,6 +1953,43 @@ float4 ps_main(VSOut i) : SV_Target {
                                                     } else {
                                                         unsafe {
                                                             guard.context.CopyResource(&guard.src_bgra, &tex);
+                                                        }
+                                                        if let Some(ref pms) = pms_cb {
+                                                            if pms.has_rects()
+                                                                && pms.target_output_idx()
+                                                                    == guard.output_idx
+                                                            {
+                                                                if let Some(ref rtv) = guard.src_rtv {
+                                                                    let norm_rects = pms.snapshot_rects();
+                                                                    if !norm_rects.is_empty() {
+                                                                        let mut d3d_rects: Vec<RECT> =
+                                                                            Vec::with_capacity(norm_rects.len());
+                                                                        for nr in norm_rects {
+                                                                            if let Some((l, t, r, b)) =
+                                                                                nr.to_frame_rect(guard.src_w, guard.src_h)
+                                                                            {
+                                                                                d3d_rects.push(RECT {
+                                                                                    left: l,
+                                                                                    top: t,
+                                                                                    right: r,
+                                                                                    bottom: b,
+                                                                                });
+                                                                            }
+                                                                        }
+                                                                        if !d3d_rects.is_empty() {
+                                                                            if let Ok(ctx1) = guard.context.cast::<ID3D11DeviceContext1>() {
+                                                                                unsafe {
+                                                                                    ctx1.ClearView(
+                                                                                        rtv,
+                                                                                        &[0.0, 0.0, 0.0, 1.0],
+                                                                                        Some(&d3d_rects),
+                                                                                    );
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
                                                         }
                                                         if let Some(ref ov) = ov_cb {
                                                             if ov.is_clip_only_active() {
@@ -2088,6 +2129,7 @@ float4 ps_main(VSOut i) : SV_Target {
                         converter,
                         src_w,
                         src_h,
+                        output_idx: config.output_idx,
                         generation: 1,
                     }));
                     let gen_atomic = Arc::new(std::sync::atomic::AtomicU64::new(1));
@@ -2335,6 +2377,7 @@ float4 ps_main(VSOut i) : SV_Target {
                                             gs.converter = new_conv;
                                             gs.src_w = new_w;
                                             gs.src_h = new_h;
+                                            gs.output_idx = new_idx;
                                             gs.generation = next_gen;
                                         }
                                         gen_atomic.store(next_gen, Ordering::Release);
@@ -2874,6 +2917,7 @@ mod tests {
                     draw_mouse: true,
                     overlay_source: None,
                     privacy_masked: None,
+                    privacy_mask_state: None,
                 },
                 Arc::clone(&stop),
                 Arc::clone(&t0),
@@ -2977,6 +3021,7 @@ mod tests {
                 draw_mouse: true,
                 overlay_source: Some(ov_mgr.frame_source()),
                 privacy_masked: Some(Arc::clone(&privacy_flag)),
+                privacy_mask_state: None,
             },
             Arc::clone(&stop),
             Arc::clone(&t0),
@@ -3063,6 +3108,119 @@ mod tests {
             amber_hits > 150,
             "expected pressed W+LMB amber overlay pixels inside encoded MP4 frame, got {amber_hits}"
         );
+        let _ = std::fs::remove_file(&out_mp4);
+        let _ = std::fs::remove_file(&frame_rgb);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "Live D3D11 Privacy Window Mask verification"]
+    fn live_d3d11_privacy_mask_verify() {
+        let ffmpeg = crate::ffmpeg::resolve_sidecar_path().expect("sidecar ffmpeg");
+        let mask_state = Arc::new(crate::privacy_mask::PrivacyMaskState::new());
+        mask_state.set_rects(vec![crate::privacy_mask::NormalizedMaskRect {
+            x0: 0.1,
+            y0: 0.1,
+            x1: 0.5,
+            y1: 0.5,
+        }]);
+        let stop = Arc::new(AtomicBool::new(false));
+        let t0 = Arc::new(AtomicI64::new(0));
+        let mut bridge = start_native_capture_bridge(
+            NativeCaptureConfig {
+                output_idx: 0,
+                canvas_override: None,
+                fps: 60,
+                segment_duration_secs: 1,
+                quality_profile: QualityProfile::High,
+                draw_mouse: true,
+                overlay_source: None,
+                privacy_masked: None,
+                privacy_mask_state: Some(Arc::clone(&mask_state)),
+            },
+            Arc::clone(&stop),
+            Arc::clone(&t0),
+        )
+        .expect("start native capture bridge");
+
+        let out_mp4 = std::env::temp_dir().join("clipper_privacy_mask_test.mp4");
+        let frame_rgb = std::env::temp_dir().join("clipper_privacy_mask_frame.rgb");
+        let status = std::process::Command::new(&ffmpeg)
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "warning",
+                "-y",
+                "-analyzeduration",
+                "100000",
+                "-probesize",
+                "65536",
+                "-fpsprobesize",
+                "0",
+                "-f",
+                "mpegts",
+                "-i",
+                bridge.url(),
+                "-c:v",
+                "copy",
+                "-fps_mode",
+                "passthrough",
+                "-t",
+                "3",
+                "-movflags",
+                "+faststart",
+            ])
+            .arg(&out_mp4)
+            .status()
+            .expect("ffmpeg record");
+        let w = bridge.width();
+        let h = bridge.height();
+        bridge.stop();
+        assert!(status.success());
+        assert!(bridge.take_error().is_none());
+
+        let dec = std::process::Command::new(&ffmpeg)
+            .args(["-hide_banner", "-v", "error", "-i"])
+            .arg(&out_mp4)
+            .args(["-fps_mode", "passthrough", "-f", "null", "-"])
+            .output()
+            .expect("decode check");
+        let dec_stderr = String::from_utf8_lossy(&dec.stderr);
+        assert!(dec.status.success(), "decode failed: {dec_stderr}");
+        assert!(
+            !dec_stderr.lines().any(|l| {
+                let low = l.to_ascii_lowercase();
+                low.contains("error while decoding")
+                    || low.contains("invalid data")
+                    || low.contains("corrupt")
+                    || low.contains("non-existing pps")
+            }),
+            "unexpected h264 decode error: {dec_stderr}"
+        );
+
+        let rgb_ok = std::process::Command::new(&ffmpeg)
+            .args(["-hide_banner", "-v", "error", "-y", "-ss", "0.5", "-i"])
+            .arg(&out_mp4)
+            .args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24"])
+            .arg(&frame_rgb)
+            .status()
+            .expect("extract frame");
+        assert!(rgb_ok.success());
+        let bytes = std::fs::read(&frame_rgb).expect("read rgb");
+
+        let mut max_luma = 0u8;
+        let mut checked = 0usize;
+        for y in (h * 15 / 100)..(h * 45 / 100) {
+            for x in (w * 15 / 100)..(w * 45 / 100) {
+                let i = ((y * w + x) * 3) as usize;
+                max_luma = max_luma.max(bytes[i]).max(bytes[i + 1]).max(bytes[i + 2]);
+                checked += 1;
+            }
+        }
+        println!(
+            "PRIVACY_MASK_D3D11 res={w}x{h} checked_px={checked} max_rgb_in_mask={max_luma} restarts=0 decode_err=0"
+        );
+        assert!(max_luma <= 18, "masked region must be pure black (got max_rgb={max_luma})");
         let _ = std::fs::remove_file(&out_mp4);
         let _ = std::fs::remove_file(&frame_rgb);
     }

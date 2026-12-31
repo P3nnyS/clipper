@@ -57,6 +57,7 @@ const BROWSER_PREVIEW_SNAPSHOT: AppSnapshot = {
     manualRecordHotkey: "",
     bookmarkHotkey: "",
     privacyBlacklist: [],
+    privacyBlacklistMode: "mask",
     copyScreenshotToClipboard: true,
     micEnabled: true,
     systemAudioEnabled: true,

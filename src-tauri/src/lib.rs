@@ -14,6 +14,7 @@ mod monitor;
 mod native_capture;
 mod overlay;
 mod power;
+mod privacy_mask;
 mod recorder;
 mod screenshot;
 mod settings;

@@ -36,6 +36,15 @@ pub enum InputOverlayPosition {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum PrivacyBlacklistMode {
+    #[default]
+    #[serde(rename = "mask")]
+    Mask,
+    #[serde(rename = "pause")]
+    Pause,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum InputOverlayVisibility {
     #[default]
     #[serde(rename = "clip-only")]
@@ -88,8 +97,10 @@ pub struct AppSettings {
     pub manual_record_hotkey: String,
     /// Optional global shortcut to drop a bookmark marker during manual recording (default: "").
     pub bookmark_hotkey: String,
-    /// Process executable names that automatically trigger Privacy Pause while foreground-focused.
+    /// Process executable names that automatically trigger Privacy Mask / Pause.
     pub privacy_blacklist: Vec<String>,
+    /// `"mask"` blacks out exposed windows in NativeWgc (keeps buffer running); `"pause"` stops buffer.
+    pub privacy_blacklist_mode: PrivacyBlacklistMode,
     /// Automatically copies newly taken screenshots to the Windows clipboard (`CF_DIB`).
     pub copy_screenshot_to_clipboard: bool,
     pub mic_enabled: bool,
@@ -146,6 +157,7 @@ impl Default for AppSettings {
             manual_record_hotkey: String::new(),
             bookmark_hotkey: String::new(),
             privacy_blacklist: Vec::new(),
+            privacy_blacklist_mode: PrivacyBlacklistMode::default(),
             copy_screenshot_to_clipboard: true,
             mic_enabled: true,
             system_audio_enabled: true,
@@ -188,6 +200,7 @@ pub struct SettingsPatch {
     pub manual_record_hotkey: Option<String>,
     pub bookmark_hotkey: Option<String>,
     pub privacy_blacklist: Option<Vec<String>>,
+    pub privacy_blacklist_mode: Option<PrivacyBlacklistMode>,
     pub copy_screenshot_to_clipboard: Option<bool>,
     pub mic_enabled: Option<bool>,
     pub system_audio_enabled: Option<bool>,
@@ -487,6 +500,7 @@ mod tests {
             manual_record_hotkey: "Ctrl+Shift+F8".to_string(),
             bookmark_hotkey: "Ctrl+Shift+B".to_string(),
             privacy_blacklist: vec!["KeePass.exe".to_string(), "bitwarden".to_string()],
+            privacy_blacklist_mode: PrivacyBlacklistMode::Pause,
             copy_screenshot_to_clipboard: false,
             mic_enabled: false,
             system_audio_enabled: true,
