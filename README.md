@@ -11,20 +11,26 @@ A **100% local-first**, open-source Windows clipping studio for games and deskto
 
 ---
 
-## Highlights (v0.2.7)
+## Highlights (v0.3.0)
 
-- **Clip Anything, Anywhere:** Runs silently in the background across fullscreen games, borderless windows, and the Windows desktop.
-- **22 Built-in Languages (with RTL & Locale Formatting):** Full UI, system tray menu, and Win32 corner notification localization with live switching (no restart required):
+- **Anti-Cheat Safe, Zero-Copy Native WGC Engine:** Captures through official Windows `Windows.Graphics.Capture` + `D3D11` + hardware H.264 `Media Foundation` MFT (zero DLL injection, zero DXGI `Present` hooks, zero game memory access) with automatic `ddagrab` / `gdigrab` fallback. Uses real monotonic QPC timestamps, full **BT.709** color metadata, and locked **30 / 60 / 90 / 120 FPS** (up to **120 s** rolling ring buffer plus **Manual Recording** and **Bookmarks**).
+- **Zero-Drop In-Session `Auto Focus`:** Tracks the active monitor seamlessly during both **Buffer Recording** and **Manual Recording** without restarting FFmpeg, MFT, or WASAPI audio streams (preserving real-clock continuity and `temp_buffer` segments). Automatically falls back to the primary display if a monitor is unplugged.
+- **3-Track MP4 Audio & Pro Mic Controls:** Records **Track 1 (`Mix`)**, **Track 2 (`System`)**, and **Track 3 (`Microphone`)** simultaneously at **48 kHz stereo AAC** so Discord/Windows playback works out of the box while keeping isolated stems for editing. Includes a dedicated input device picker, live level meter, up to **400% microphone gain**, and noise-gated **Mic Boost** (with automatic fallback to single-track when only one source is enabled or toggled off).
+- **Full-Featured Video & Screenshot Editor:**
+  - Independent System & Microphone volume mixer for multi-track clips with cached **FFmpeg live preview & export** for **`2009 Headset`** and **`Dogshit Mic`** presets (zero Web Audio glitches).
+  - Frame-accurate or lossless trimming, `Split` / `Cut Out` / `Undo`, filmstrip & 120-point audio waveform cache, **`Crop`**, **`Spotlight`**, **`Focus Zoom`**, **`Target Size`** export (exact MB budget for sharing), playback **speed** export, and short **`GIF`** export.
+  - Mouse wheel (`deltaY`/`deltaX`) and drag-to-scroll bottom **`OTHER CLIPS`** / **`OTHER SCREENSHOTS`** switcher strips with RTL compatibility.
+- **Optional Clip-Only D3D11 `Input Overlay`:** Zero-hook, read-only keyboard & mouse overlay rendered in a 2× supersampled modern style. Defaults to **`Clip Only`** mode (hidden on your monitor, composited directly into the captured D3D11 frame so it appears even in Exclusive Fullscreen without distraction), with an optional `Screen & Clip` mode.
+- **Smart `Privacy Blacklist` (GPU Mask or Pause):** Add apps via `.exe` file picker or active running apps list. Choose Z-order D3D11 **Privacy Mask** (keeps buffer recording running with event-driven `SetWinEventHook` + multi-monitor mask map + PID cache) or **Pause Buffer**.
+- **Organized Library, Albums & Safe Delete:**
+  - Dedicated **`Clips | Recordings`** and **`Screenshots | GIFs`** tabs with instant Watch Mode lightbox, search, app filters, favorites, custom tags, and bulk actions.
+  - Folderless **Albums** with single/bulk add and remove.
+  - Clean root storage layout (`clips/`, `screenshots/`, `recordings/`, `exports/`, plus hidden `.thumbs/`) while remaining compatible with legacy root files.
+  - Manual deletes move media safely to the **Windows Recycle Bin** (`SHFileOperationW`).
+- **Active-Monitor Screenshots (`Ctrl+Shift+F11`):** Pure Win32 GDI `BitBlt` (`SRCCOPY`, no `CAPTUREBLT`) always captures the monitor you are currently on (cursor or foreground window excluding shell/taskbar) as lossless PNG and copies it to the clipboard (`CF_DIB`) for instant `Ctrl+V` pasting.
+- **Low Overhead, Corner Badge & `Open Logs`:** Live capture runs with Windows `timeBeginPeriod(1)` timer precision and EcoQoS opt-out; offline exports run at `BELOW_NORMAL_PRIORITY_CLASS`; hidden UI engages WebView2 `TrySuspend` + `EcoQoS`. Includes a capture-excluded (`WDA_EXCLUDEFROMCAPTURE`) Win32 corner notification, custom confirmation WAV + volume slider, auto storage cap (`10 / 25 / 50 GB`), `--minimized` autostart, and a quick **`Open Logs`** button (`clipper.log`).
+- **22 Built-in Languages (with RTL & Locale Formatting):** Live switching across UI, system tray, and Win32 corner notifications without restart:
   `English (US)`, `Español`, `Português (Brasil)`, `Deutsch`, `한국어`, `العربية` (RTL), `Français`, `Bahasa Indonesia`, `Polski`, `Tagalog`, `ไทย`, `Türkçe`, `简体中文`, `繁體中文`, `Italiano`, `Русский`, `日本語`, `Nederlands`, `Tiếng Việt`, `Română`, `Ελληνικά`, `Български`.
-- **Dedicated Screenshots Tab & Instant Clipboard Copy (`Ctrl+Shift+F11`):** Pure Win32 GDI `BitBlt` (`SRCCOPY`, no `CAPTUREBLT`) always captures the monitor you're currently on (cursor `GetCursorPos` or active window excluding shell/taskbar, falling back to primary `#0`) regardless of the video recording's fixed monitor setting — directly to lossless PNG without launching FFmpeg, and copies it as `CF_DIB` to the clipboard for instant `Ctrl+V` pasting into Discord or any app.
-- **Zero-Copy GPU Capture & Auto Bitrate Scaling:** `ddagrab` + `h264_nvenc` zero-copy pipeline (with `h264_amf`, `h264_qsv`, and `libx264` fallback), **Balanced (`CQ 24`), High (`CQ 20`, default), and Ultra (`CQ 17`)** profiles, and automatic bitrate scaling from a `2560×1440` baseline clamped to `[0.45, 2.25]`.
-- **Multi-Monitor (`ddagrab` DXGI) & Seamless `auto_focus`:** Switches in **200 ms** on mouse click / **350 ms** on Alt+Tab (**600 ms** cooldown), preserves `temp_buffer` across transitions via `-segment_start_number`, and automatically recovers to the primary display if a monitor is unplugged.
-- **Mixed-Resolution & Audio Layout Protection:** Same-resolution clips use fast lossless `-c copy -fflags +genpts -avoid_negative_ts make_zero -movflags +faststart`. Mixed-resolution clips normalize to the newest segment's native dimensions with GPU `scale`/`pad`/`setsar=1`, default `-c:a copy`, and explicit stereo `aformat` + `anullsrc` fallback.
-- **Instant Gallery (`isProcessing`) & Async Thumbnails:** Hardlink snapshots emit `clip-saved` immediately (before concat completes), `clip-ready` updates the same card ID when finished, and `clip-thumbnail-ready` patches only that card's preview. Waking from tray triggers an automatic sync.
-- **Exact Duration Guarantee:** Forced **1.0 s** IDR keyframes (`-force_key_frames "expr:gte(t,n_forced*1)"` + NVENC `-forced-idr 1`), `clipDurationSecs + 6 s` safety margin in `temp_buffer`, and descending numeric `seg_XXXXXX.ts` selection yielding chronological `t-30s → t` clips.
-- **High-Quality WASAPI Audio & Independent Gain:** System loopback + mic at **48 kHz stereo AAC 192 kbps** (**256 kbps** in Ultra) with per-channel **0%–200%** gain (zero FFmpeg filter overhead at 100%).
-- **Low-Overhead Tray Efficiency & Capture-Excluded Badge:** FFmpeg runs at `BELOW_NORMAL_PRIORITY_CLASS`; hidden UI activates WebView2 `TrySuspend` + Windows `EcoQoS`; the pure Win32 corner notification uses `WDA_EXCLUDEFROMCAPTURE` so it never leaks into recordings.
-- **Lossless Trimmer, Auto Storage Cap & Autostart:** Built-in `-c copy` trimmer, optional `10 / 25 / 50 GB` storage cap, foreground app filename prefixes, and `--minimized` autostart support.
 
 ---
 
@@ -34,19 +40,24 @@ A **100% local-first**, open-source Windows clipping studio for games and deskto
 | --- | --- |
 | **Clip Hotkey** | `Ctrl+Shift+F10` *(customizable in Settings)* |
 | **Screenshot Hotkey** | `Ctrl+Shift+F11` *(customizable in Settings)* |
+| **Manual Record / Bookmark Hotkeys** | *Optional (configurable in Settings)* |
 | **Default Language** | `en` (`English (US)`) *(22 languages available)* |
-| **Quality Profile** | `High` (`CQ 20`, `192 kbps` AAC) |
-| **Clips Directory** | `%USERPROFILE%\Videos\Clipper` *(customizable)* |
-| **Thumbnails** | `<Clips Directory>\.thumbs\` *(hidden on Windows)* |
+| **Capture Engine** | `Native WGC` (`D3D11` + HW H.264 MFT, `ddagrab` / `gdigrab` fallback) |
+| **Frame Rate / Buffer** | `30 / 60 / 90 / 120 FPS` · `10–120 s` *(default `30 FPS`, `30 s`)* |
+| **Quality Profile** | `High` (`CQ 20`, `192 kbps` AAC; `256 kbps` in Ultra) |
+| **Audio Mode** | `3-Track MP4` (`Mix`, `System`, `Microphone`) *(default enabled)* |
+| **Storage Root** | `%USERPROFILE%\Videos\Clipper` *(`clips/`, `screenshots/`, `recordings/`, `exports/`)* |
+| **Thumbnails & Caches** | `<Storage Root>\.thumbs\` *(hidden on Windows)* |
 | **Settings File** | `%APPDATA%\com.clipper.desktop\settings.json` |
-| **Ring Buffer** | `%LOCALAPPDATA%\com.clipper.desktop\temp_buffer\` *(deleted on exit)* |
+| **Logs & Ring Buffer** | `%LOCALAPPDATA%\com.clipper.desktop\logs\clipper.log` · `temp_buffer\` *(deleted on exit)* |
 
 ---
 
-## Installation & Distribution (v0.2.7)
+## Installation & Distribution (v0.3.0)
 
-1. **Installer:** `Clipper_0.2.7_x64-setup.exe` (NSIS, streamlined English setup wizard without language selector, `currentUser`, bundled `ffmpeg.exe`, automatically terminates running `clipper.exe` / `ffmpeg.exe` before upgrade; all 22 languages remain built into the app).
-2. **Portable:** `Clipper_0.2.7_x64-portable.zip` (extract and run `clipper.exe` alongside `ffmpeg.exe`).
+1. **Installer:** `Clipper_0.3.0_x64-setup.exe` (NSIS, streamlined English setup wizard, `currentUser`, bundled `ffmpeg.exe`, automatically terminates running `clipper.exe` / `ffmpeg.exe` before upgrade; all 22 languages remain built into the app).
+2. **Portable:** `Clipper_0.3.0_x64-portable.zip` (extract and run `clipper.exe` alongside `ffmpeg.exe`).
+3. **Checksums:** Verify downloads against `SHA256SUMS.txt` attached to the release.
 
 ---
 
