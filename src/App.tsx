@@ -142,7 +142,9 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
               mediaVersions={mediaVersions}
               clipsLoading={clipsLoading}
               isSavingClip={isSavingClip}
+              isBusy={isBusy}
               onCaptureClipNow={() => void captureClipNow()}
+              onToggleManualRecord={() => void toggleManualRecord()}
               onRefreshClips={() => void refreshClips()}
               onClipDeleted={removeClipLocal}
               onToggleFavorite={(id) => void toggleFavorite(id)}

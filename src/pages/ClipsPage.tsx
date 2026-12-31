@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   Check,
   CheckSquare,
+  CircleDot,
   Clapperboard,
   Film,
   FolderHeart,
@@ -36,7 +37,9 @@ interface ClipsPageProps {
   mediaVersions?: Record<string, number>;
   clipsLoading: boolean;
   isSavingClip: boolean;
+  isBusy?: boolean;
   onCaptureClipNow: () => void;
+  onToggleManualRecord?: () => void;
   onRefreshClips: () => void;
   onClipDeleted: (id: string) => void;
   onToggleFavorite: (id: string) => void;
@@ -61,7 +64,9 @@ export function ClipsPage({
   mediaVersions,
   clipsLoading,
   isSavingClip,
+  isBusy = false,
   onCaptureClipNow,
+  onToggleManualRecord,
   onRefreshClips,
   onClipDeleted,
   onToggleFavorite,
@@ -107,8 +112,27 @@ export function ClipsPage({
 
   const status = snapshot?.recordingStatus ?? "paused";
   const isActive = status === "active";
+  const isStarting = status === "starting";
+  const isManual = Boolean(snapshot?.manualRecording);
+  const hasEncoder = Boolean(snapshot?.encoderReport.active);
+  const manualHotkey = snapshot?.settings.manualRecordHotkey ?? "";
+  const manualStartedAtSecs = snapshot?.manualRecordingStartedAtSecs ?? null;
   const completedCount = snapshot?.recorder.completedSegmentCount ?? 0;
   const hotkey = snapshot?.settings.hotkey ?? "Ctrl+Shift+F10";
+  const [manualElapsedSecs, setManualElapsedSecs] = useState(0);
+
+  useEffect(() => {
+    if (!isManual || manualStartedAtSecs === null) {
+      setManualElapsedSecs(0);
+      return;
+    }
+    const update = () => {
+      setManualElapsedSecs(Math.max(0, Math.floor(Date.now() / 1000 - manualStartedAtSecs)));
+    };
+    update();
+    const timer = window.setInterval(update, 1000);
+    return () => window.clearInterval(timer);
+  }, [isManual, manualStartedAtSecs]);
 
   const clipItems = useMemo(
     () => clips.filter((c) => c.mediaKind !== "recording"),
@@ -272,22 +296,60 @@ export function ClipsPage({
             <RefreshCw className={cn("h-3.5 w-3.5", clipsLoading && "animate-spin")} />
           </button>
 
-          <button
-            type="button"
-            disabled={isSavingClip || completedCount === 0}
-            onClick={onCaptureClipNow}
-            className="inline-flex h-9 items-center gap-2 rounded-lg bg-accent px-4 text-xs font-semibold text-[#141008] transition-colors hover:bg-accent-bright disabled:cursor-not-allowed disabled:opacity-45"
-          >
-            {isSavingClip ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Clapperboard className="h-3.5 w-3.5" />
-            )}
-            <span>{isSavingClip ? t("sidebar.saving") : t("sidebar.clipNow")}</span>
-            <span className="rounded bg-[#141008]/15 px-1.5 py-0.5 font-mono text-[10px]">
-              {hotkey}
-            </span>
-          </button>
+          {activeTab === "recordings" ? (
+            <button
+              type="button"
+              disabled={isBusy || isStarting || !hasEncoder || !onToggleManualRecord}
+              onClick={onToggleManualRecord}
+              className={cn(
+                "inline-flex h-9 items-center gap-2 rounded-lg px-4 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-45",
+                isManual
+                  ? "bg-rec text-white hover:bg-[#ff5e6e]"
+                  : "bg-accent text-[#141008] hover:bg-accent-bright",
+              )}
+            >
+              {isManual ? (
+                <Square className="h-3.5 w-3.5 fill-current" />
+              ) : (
+                <CircleDot className="h-3.5 w-3.5" />
+              )}
+              <span>
+                {isManual ? t("capture.stopManualRec") : t("capture.startManualRec")}
+              </span>
+              {isManual && (
+                <span className="font-mono text-[11px] tabular-nums opacity-90">
+                  {formatDuration(manualElapsedSecs)}
+                </span>
+              )}
+              {manualHotkey && (
+                <span
+                  className={cn(
+                    "rounded px-1.5 py-0.5 font-mono text-[10px]",
+                    isManual ? "bg-black/25 text-white" : "bg-[#141008]/15",
+                  )}
+                >
+                  {manualHotkey}
+                </span>
+              )}
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={isSavingClip || completedCount === 0}
+              onClick={onCaptureClipNow}
+              className="inline-flex h-9 items-center gap-2 rounded-lg bg-accent px-4 text-xs font-semibold text-[#141008] transition-colors hover:bg-accent-bright disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              {isSavingClip ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Clapperboard className="h-3.5 w-3.5" />
+              )}
+              <span>{isSavingClip ? t("sidebar.saving") : t("sidebar.clipNow")}</span>
+              <span className="rounded bg-[#141008]/15 px-1.5 py-0.5 font-mono text-[10px]">
+                {hotkey}
+              </span>
+            </button>
+          )}
         </div>
       </div>
 
