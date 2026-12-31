@@ -42,12 +42,19 @@ import {
   exportGif,
   getEditorTimelineAssets,
   openClipsFolder,
+  prepareSingleTrackAudioPreview,
+  readAudioPreviewBytes,
   revealClipInFolder,
   saveVideoFramePng,
   toAssetUrl,
   trimClip,
 } from "../lib/ipc";
-import { applyLiveMicEffect } from "../lib/micEffectPreview";
+import {
+  applyLiveMicEffect,
+  isMicEffectAttached,
+  releaseLiveMicEffect,
+  resumeMicEffectAudio,
+} from "../lib/micEffectPreview";
 import { cn, formatBytes, formatDuration, formatTimePrecise } from "../lib/utils";
 import type {
   Album,
@@ -167,6 +174,7 @@ export function EditorPage({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const sysAudioRef = useRef<HTMLAudioElement | null>(null);
   const micAudioRef = useRef<HTMLAudioElement | null>(null);
+  const singleAudioRef = useRef<HTMLAudioElement | null>(null);
   const syncedAudioRefs = useRef<Array<HTMLAudioElement | null>>([]);
   const audioPanelRef = useRef<HTMLDivElement | null>(null);
   const timelineRef = useRef<HTMLDivElement | null>(null);
@@ -255,6 +263,8 @@ export function EditorPage({
   const [timelineAssets, setTimelineAssets] = useState<EditorTimelineAssets | null>(null);
   const [assetsLoading, setAssetsLoading] = useState(false);
   const [stripBroken, setStripBroken] = useState(false);
+  const [micBlobUrl, setMicBlobUrl] = useState<string>("");
+  const [singleAudioBlobUrl, setSingleAudioBlobUrl] = useState<string>("");
 
   const videoClips = useMemo(
     () => clips.filter((item) => item.mediaKind !== "screenshot" && !item.isProcessing),
@@ -372,8 +382,17 @@ export function EditorPage({
     }
   }, [requiresFrameAccurate, trimMode]);
 
+  const singleFxActive =
+    !isMultiTrack && audioMix.micEffect !== "off" && singleAudioBlobUrl.startsWith("blob:");
+
   useEffect(() => {
-    syncedAudioRefs.current = isMultiTrack ? [sysAudioRef.current, micAudioRef.current] : [];
+    if (isMultiTrack) {
+      syncedAudioRefs.current = [sysAudioRef.current, micAudioRef.current];
+    } else if (singleFxActive) {
+      syncedAudioRefs.current = [singleAudioRef.current];
+    } else {
+      syncedAudioRefs.current = [];
+    }
   });
 
   const constraintRef = useRef<PlaybackRangeConstraint | null>(null);
@@ -508,7 +527,87 @@ export function EditorPage({
     };
   }, [clip?.path, cacheBust, editorMode]);
 
-  // Sync volume, mute, and playback rate to <video> (and dual <audio> tracks on multi-track clips).
+  // Clean up Web Audio node only for the exact unmounting mic <audio> element.
+  useEffect(() => {
+    const el = micAudioRef.current;
+    return () => {
+      releaseLiveMicEffect(el);
+    };
+  }, [activeVideoKey, isMultiTrack]);
+
+  // Load multi-track microphone preview as a same-origin `blob:` URL so WebView2 never
+  // triggers cross-origin CORS silence when Web Audio attaches `createMediaElementSource`.
+  useEffect(() => {
+    const micPath = isMultiTrack ? timelineAssets?.micAudioPath : null;
+    if (!micPath || editorMode === "screenshot") {
+      setMicBlobUrl("");
+      return;
+    }
+    let cancelled = false;
+    let objectUrl = "";
+
+    void readAudioPreviewBytes(micPath)
+      .then((buf) => {
+        if (cancelled) return;
+        objectUrl = URL.createObjectURL(new Blob([buf], { type: "audio/mp4" }));
+        setMicBlobUrl(objectUrl);
+      })
+      .catch(() => {
+        if (!cancelled) setMicBlobUrl("");
+      });
+
+    return () => {
+      cancelled = true;
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+  }, [isMultiTrack, timelineAssets?.micAudioPath, cacheBust, editorMode]);
+
+  // Lazily extract and load a cached same-origin `blob:` audio track for single-track Mic Effects.
+  useEffect(() => {
+    if (isMultiTrack || editorMode === "screenshot" || !clip?.path || audioMix.micEffect === "off") {
+      return;
+    }
+    if (singleAudioBlobUrl.startsWith("blob:")) {
+      return;
+    }
+    let cancelled = false;
+    let objectUrl = "";
+
+    void prepareSingleTrackAudioPreview(clip.path)
+      .then((previewPath) => readAudioPreviewBytes(previewPath))
+      .then((buf) => {
+        if (cancelled) return;
+        objectUrl = URL.createObjectURL(new Blob([buf], { type: "audio/mp4" }));
+        setSingleAudioBlobUrl(objectUrl);
+      })
+      .catch(() => {
+        if (!cancelled) setSingleAudioBlobUrl("");
+      });
+
+    return () => {
+      cancelled = true;
+      if (objectUrl && cancelled) {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+  }, [isMultiTrack, editorMode, clip?.path, audioMix.micEffect, singleAudioBlobUrl]);
+
+  // Clean up single-track blob URL when clip/overwrite changes.
+  useEffect(() => {
+    return () => {
+      releaseLiveMicEffect(singleAudioRef.current);
+      setSingleAudioBlobUrl((prev) => {
+        if (prev.startsWith("blob:")) {
+          URL.revokeObjectURL(prev);
+        }
+        return "";
+      });
+    };
+  }, [clip?.path, cacheBust, editorMode]);
+
+  // Sync volume, mute, live Mic Effect bypass/wet gains, and playback handoff.
   useEffect(() => {
     const el = videoRef.current;
     if (!el) return;
@@ -521,23 +620,49 @@ export function EditorPage({
         sysEl.volume = Math.max(0, Math.min(1, volume * (audioMix.systemVolumePct / 100)));
       }
       if (micEl) {
-        micEl.muted = muted || volume === 0 || audioMix.muteMic || audioMix.micVolumePct === 0 || muteExportAudio;
-        micEl.volume = Math.max(0, Math.min(1, volume * (audioMix.micVolumePct / 100)));
-        applyLiveMicEffect(micEl, audioMix.micEffect);
+        const micLinear = volume * (audioMix.micVolumePct / 100);
+        const micMuted =
+          muted || volume === 0 || audioMix.muteMic || audioMix.micVolumePct === 0 || muteExportAudio;
+        if (micBlobUrl.startsWith("blob:") && (audioMix.micEffect !== "off" || isMicEffectAttached(micEl))) {
+          applyLiveMicEffect(micEl, audioMix.micEffect, micLinear, micMuted);
+        } else {
+          micEl.muted = micMuted;
+          micEl.volume = Math.max(0, Math.min(1, micLinear));
+        }
+      }
+    } else if (singleFxActive) {
+      el.muted = true;
+      const singleEl = singleAudioRef.current;
+      if (singleEl) {
+        const linear = volume * (audioMix.volumePct / 100);
+        const isSilenced = muted || volume === 0 || audioMix.volumePct === 0 || muteExportAudio;
+        applyLiveMicEffect(singleEl, audioMix.micEffect, linear, isSilenced);
+        if (!el.paused && singleEl.paused) {
+          singleEl.currentTime = el.currentTime;
+          singleEl.playbackRate = playbackRate;
+          void singleEl.play().catch(() => {});
+        }
       }
     } else {
+      const singleEl = singleAudioRef.current;
+      if (singleEl) {
+        if (isMicEffectAttached(singleEl)) {
+          applyLiveMicEffect(singleEl, "off", 0, true);
+        }
+        singleEl.pause();
+      }
       el.volume = Math.max(0, Math.min(1, volume * (audioMix.volumePct / 100)));
       el.muted = muted || volume === 0 || audioMix.volumePct === 0 || muteExportAudio;
-      applyLiveMicEffect(el, audioMix.micEffect);
     }
-  }, [volume, muted, audioMix, isMultiTrack, muteExportAudio, clip?.path, editorMode, cacheBust]);
+  }, [volume, muted, audioMix, isMultiTrack, singleFxActive, micBlobUrl, playbackRate, muteExportAudio, clip?.path, editorMode, cacheBust]);
 
   useEffect(() => {
     const el = videoRef.current;
     if (el) el.playbackRate = playbackRate;
     if (sysAudioRef.current) sysAudioRef.current.playbackRate = playbackRate;
     if (micAudioRef.current) micAudioRef.current.playbackRate = playbackRate;
-  }, [playbackRate, clip?.path, isMultiTrack, editorMode]);
+    if (singleAudioRef.current) singleAudioRef.current.playbackRate = playbackRate;
+  }, [playbackRate, clip?.path, isMultiTrack, singleFxActive, editorMode]);
 
   // Track fullscreen transitions (e.g. pressing Esc)
   useEffect(() => {
@@ -1135,12 +1260,6 @@ export function EditorPage({
         ? `${toAssetUrl(timelineAssets.systemAudioPath)}?v=${cacheBust}`
         : toAssetUrl(timelineAssets.systemAudioPath)
       : "";
-  const micAudioUrl =
-    isMultiTrack && timelineAssets?.micAudioPath
-      ? cacheBust > 0
-        ? `${toAssetUrl(timelineAssets.micAudioPath)}?v=${cacheBust}`
-        : toAssetUrl(timelineAssets.micAudioPath)
-      : "";
 
   const startPct = duration > 0 ? (trimStart / duration) * 100 : 0;
   const endPct = duration > 0 ? (trimEnd / duration) * 100 : 100;
@@ -1292,24 +1411,33 @@ export function EditorPage({
               }}
               onPlay={(e) => {
                 setIsPlaying(true);
+                resumeMicEffectAudio();
                 const tNow = e.currentTarget.currentTime;
-                for (const a of [sysAudioRef.current, micAudioRef.current]) {
-                  if (a && sysAudioUrl && micAudioUrl) {
-                    if (Math.abs(a.currentTime - tNow) > 0.08) a.currentTime = tNow;
-                    a.playbackRate = playbackRate;
-                    void a.play().catch(() => {});
+                if (isMultiTrack) {
+                  for (const a of [sysAudioRef.current, micAudioRef.current]) {
+                    if (a && sysAudioUrl && a.src) {
+                      if (Math.abs(a.currentTime - tNow) > 0.08) a.currentTime = tNow;
+                      a.playbackRate = playbackRate;
+                      void a.play().catch(() => {});
+                    }
                   }
+                } else if (singleFxActive && singleAudioRef.current) {
+                  const sa = singleAudioRef.current;
+                  if (Math.abs(sa.currentTime - tNow) > 0.08) sa.currentTime = tNow;
+                  sa.playbackRate = playbackRate;
+                  void sa.play().catch(() => {});
                 }
               }}
               onPause={() => {
                 setIsPlaying(false);
                 sysAudioRef.current?.pause();
                 micAudioRef.current?.pause();
+                singleAudioRef.current?.pause();
               }}
               onEnded={() => {
                 if (loopRange && videoRef.current) {
                   videoRef.current.currentTime = trimStart;
-                  for (const a of [sysAudioRef.current, micAudioRef.current]) {
+                  for (const a of [sysAudioRef.current, micAudioRef.current, singleAudioRef.current]) {
                     if (a) a.currentTime = trimStart;
                   }
                   void videoRef.current.play().catch(() => {});
@@ -1318,17 +1446,47 @@ export function EditorPage({
                   setPreviewingRange(false);
                   sysAudioRef.current?.pause();
                   micAudioRef.current?.pause();
+                  singleAudioRef.current?.pause();
                 }
               }}
               className="h-full w-full cursor-pointer object-contain"
             />
           )}
 
-          {isMultiTrack && !releaseVideoForOverwrite && sysAudioUrl && micAudioUrl && (
+          {isMultiTrack && !releaseVideoForOverwrite && sysAudioUrl && (
             <>
               <audio key={`sys:${activeVideoKey}`} ref={sysAudioRef} src={sysAudioUrl} preload="auto" />
-              <audio key={`mic:${activeVideoKey}`} ref={micAudioRef} src={micAudioUrl} preload="auto" />
+              <audio
+                key={`mic:${activeVideoKey}`}
+                ref={micAudioRef}
+                src={micBlobUrl || undefined}
+                preload="auto"
+                onCanPlay={(e) => {
+                  const vid = videoRef.current;
+                  if (vid && !vid.paused) {
+                    e.currentTarget.currentTime = vid.currentTime;
+                    e.currentTarget.playbackRate = playbackRate;
+                    void e.currentTarget.play().catch(() => {});
+                  }
+                }}
+              />
             </>
+          )}
+          {!isMultiTrack && !releaseVideoForOverwrite && singleAudioBlobUrl && (
+            <audio
+              key={`mix:${activeVideoKey}`}
+              ref={singleAudioRef}
+              src={singleAudioBlobUrl}
+              preload="auto"
+              onCanPlay={(e) => {
+                const vid = videoRef.current;
+                if (vid && !vid.paused && singleFxActive) {
+                  e.currentTarget.currentTime = vid.currentTime;
+                  e.currentTarget.playbackRate = playbackRate;
+                  void e.currentTarget.play().catch(() => {});
+                }
+              }}
+            />
           )}
 
           {!releaseVideoForOverwrite && !videoReady && !videoError && (
@@ -1713,9 +1871,10 @@ export function EditorPage({
                           <button
                             key={fx.id}
                             type="button"
-                            onClick={() =>
-                              setAudioMix((prev) => ({ ...prev, micEffect: fx.id }))
-                            }
+                            onClick={() => {
+                              resumeMicEffectAudio();
+                              setAudioMix((prev) => ({ ...prev, micEffect: fx.id }));
+                            }}
                             className={cn(
                               "rounded-md border px-1.5 py-1 text-[10px] font-medium transition-colors",
                               audioMix.micEffect === fx.id

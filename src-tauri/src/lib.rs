@@ -249,6 +249,8 @@ pub fn run() {
             commands::preview_sound,
             commands::preview_overlay,
             commands::get_editor_timeline_assets,
+            commands::prepare_single_track_audio_preview,
+            commands::read_audio_preview_bytes,
             commands::save_video_frame_png,
             commands::trim_clip,
             commands::export_gif,

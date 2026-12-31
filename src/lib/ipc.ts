@@ -480,6 +480,29 @@ export async function previewOverlay(params?: {
   await invoke("preview_overlay", params ?? {});
 }
 
+export async function prepareSingleTrackAudioPreview(sourcePath: string): Promise<string> {
+  if (!isTauriRuntime()) {
+    throw new Error("Audio preview requires desktop runtime.");
+  }
+  return invoke<string>("prepare_single_track_audio_preview", { sourcePath });
+}
+
+export async function readAudioPreviewBytes(path: string): Promise<ArrayBuffer> {
+  if (!isTauriRuntime()) {
+    throw new Error("Audio preview requires desktop runtime.");
+  }
+  const raw = await invoke<ArrayBuffer | Uint8Array | number[]>("read_audio_preview_bytes", { path });
+  if (raw instanceof ArrayBuffer) {
+    return raw;
+  }
+  if (raw instanceof Uint8Array) {
+    const copy = new Uint8Array(raw.byteLength);
+    copy.set(raw);
+    return copy.buffer;
+  }
+  return new Uint8Array(raw).buffer;
+}
+
 export async function getEditorTimelineAssets(
   sourcePath: string,
 ): Promise<EditorTimelineAssets> {

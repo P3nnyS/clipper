@@ -398,6 +398,15 @@ pub fn mic_audio_cache_path_for(clips_dir: &Path, clip_path: &Path) -> PathBuf {
     base.join(THUMBS_DIR_NAME).join(format!("{stem}_mic.m4a"))
 }
 
+pub fn mix_audio_cache_path_for(clips_dir: &Path, clip_path: &Path) -> PathBuf {
+    let base = media_base_dir(clips_dir, clip_path);
+    let stem = clip_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("clip");
+    base.join(THUMBS_DIR_NAME).join(format!("{stem}_mix.m4a"))
+}
+
 pub(crate) fn remove_cached_sidecars(clips_dir: &Path, clip_path: &Path) {
     // Only video files (.mp4) own `.thumbs/<stem>.*` sidecars; deleting `Foo.png` or `Foo.gif`
     // must never delete `Foo.mp4`'s cached thumbnail, filmstrip, or waveform files.
@@ -416,6 +425,7 @@ pub(crate) fn remove_cached_sidecars(clips_dir: &Path, clip_path: &Path) {
         mic_waveform_cache_path_for(clips_dir, clip_path),
         system_audio_cache_path_for(clips_dir, clip_path),
         mic_audio_cache_path_for(clips_dir, clip_path),
+        mix_audio_cache_path_for(clips_dir, clip_path),
     ] {
         if candidate.is_file() {
             let _ = std::fs::remove_file(candidate);
@@ -729,6 +739,82 @@ pub fn get_or_build_editor_timeline_assets(
         system_audio_path: has_split_audio.then(|| sys_audio_path.to_string_lossy().into_owned()),
         mic_audio_path: has_split_audio.then(|| mic_audio_path.to_string_lossy().into_owned()),
     })
+}
+
+/// Ensures a lightweight cached `.thumbs/<stem>_mix.m4a` exists for single-track live Web Audio
+/// previews (so `blob:` URLs avoid WebView2 `asset://` CORS silence).
+pub fn ensure_single_track_audio_preview(
+    ffmpeg_path: &Path,
+    clips_dir: &Path,
+    source_path: &Path,
+) -> Result<PathBuf, String> {
+    let canonical = ensure_path_within_dir(clips_dir, source_path)?;
+    let out_m4a = strip_verbatim_prefix(&mix_audio_cache_path_for(clips_dir, &canonical));
+    if let Some(parent) = out_m4a.parent() {
+        let _ = std::fs::create_dir_all(parent);
+        set_hidden_attribute(parent);
+    }
+    let src_mtime = std::fs::metadata(&canonical).and_then(|m| m.modified()).ok();
+    let cache_fresh = out_m4a.is_file()
+        && std::fs::metadata(&out_m4a)
+            .map(|m| {
+                m.len() > 0
+                    && src_mtime.map_or(true, |sm| m.modified().ok().is_some_and(|cm| cm >= sm))
+            })
+            .unwrap_or(false);
+    if cache_fresh {
+        return Ok(out_m4a);
+    }
+
+    let nonce = unique_temp_nonce();
+    let part_m4a = out_m4a.with_extension(format!("{nonce}.part.m4a"));
+    let mut cmd = Command::new(ffmpeg_path);
+    cmd.args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+        .arg(&canonical)
+        .args([
+            "-map",
+            "0:a:0",
+            "-vn",
+            "-c:a",
+            "copy",
+            "-movflags",
+            "+faststart",
+        ])
+        .arg(&part_m4a)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    configure_background_command(&mut cmd);
+
+    let out = cmd.output().map_err(|err| {
+        let _ = std::fs::remove_file(&part_m4a);
+        format!("Failed to extract audio preview: {err}")
+    })?;
+    if !out.status.success()
+        || !part_m4a.is_file()
+        || std::fs::metadata(&part_m4a).map(|m| m.len() == 0).unwrap_or(true)
+    {
+        let _ = std::fs::remove_file(&part_m4a);
+        return Err("Source clip has no extractable audio track.".to_string());
+    }
+    std::fs::rename(&part_m4a, &out_m4a).map_err(|err| {
+        let _ = std::fs::remove_file(&part_m4a);
+        format!("Failed to store audio preview: {err}")
+    })?;
+    Ok(out_m4a)
+}
+
+/// Reads a validated cached audio file inside `clips_dir` as raw bytes for `blob:` Web Audio playback.
+pub fn read_audio_preview_bytes(clips_dir: &Path, audio_path: &Path) -> Result<Vec<u8>, String> {
+    let canonical = ensure_path_within_dir(clips_dir, audio_path)?;
+    let ext = canonical
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase());
+    if !matches!(ext.as_deref(), Some("m4a") | Some("aac") | Some("mp4")) {
+        return Err("Unsupported audio preview format.".to_string());
+    }
+    std::fs::read(&canonical).map_err(|err| format!("Failed to read audio preview: {err}"))
 }
 
 /// Extracts a lossless PNG frame at `time_secs` from `source_path` into `clips_dir`.
