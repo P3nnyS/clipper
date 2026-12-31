@@ -82,6 +82,21 @@ pub struct AudioBridge {
 }
 
 impl AudioBridge {
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn from_parts(
+        url: String,
+        format: AudioFormat,
+        handle: JoinHandle<()>,
+        stop_flag: Arc<AtomicBool>,
+    ) -> Self {
+        Self {
+            url,
+            format,
+            handle: Some(handle),
+            stop_flag,
+        }
+    }
+
     pub fn url(&self) -> &str {
         &self.url
     }

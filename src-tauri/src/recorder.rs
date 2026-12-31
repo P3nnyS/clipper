@@ -406,6 +406,7 @@ pub struct RecorderManager {
     consecutive_empty_failures: AtomicU32,
     privacy_masked: Arc<AtomicBool>,
     privacy_mask_state: Arc<crate::privacy_mask::PrivacyMaskState>,
+    per_app_audio_state: Arc<crate::per_app_audio::PerAppAudioMixerState>,
     user_paused: AtomicBool,
     paused_tail_saved: AtomicBool,
     op_lock: tokio::sync::Mutex<()>,
@@ -423,6 +424,7 @@ impl RecorderManager {
             consecutive_empty_failures: AtomicU32::new(0),
             privacy_masked: Arc::new(AtomicBool::new(false)),
             privacy_mask_state: Arc::new(crate::privacy_mask::PrivacyMaskState::new()),
+            per_app_audio_state: Arc::new(crate::per_app_audio::PerAppAudioMixerState::default()),
             user_paused: AtomicBool::new(false),
             paused_tail_saved: AtomicBool::new(false),
             op_lock: tokio::sync::Mutex::new(()),
@@ -436,6 +438,10 @@ impl RecorderManager {
 
     pub fn privacy_mask_state(&self) -> Arc<crate::privacy_mask::PrivacyMaskState> {
         Arc::clone(&self.privacy_mask_state)
+    }
+
+    pub fn per_app_audio_state(&self) -> Arc<crate::per_app_audio::PerAppAudioMixerState> {
+        Arc::clone(&self.per_app_audio_state)
     }
 
     pub fn active_backend(&self) -> Option<CaptureBackend> {
@@ -1350,6 +1356,7 @@ fn spawn_session_target(
         None,
         None,
         None,
+        None,
     )
 }
 
@@ -1369,6 +1376,7 @@ fn spawn_session_target_with_canvas(
     overlay_source: Option<Arc<crate::input_overlay::InputOverlayFrameSource>>,
     privacy_masked: Option<Arc<AtomicBool>>,
     privacy_mask_state: Option<Arc<crate::privacy_mask::PrivacyMaskState>>,
+    per_app_audio_state: Option<Arc<crate::per_app_audio::PerAppAudioMixerState>>,
 ) -> Result<RunningSession, String> {
     if manual_mp4_path.is_none() {
         std::fs::create_dir_all(temp_buffer_dir)
@@ -1415,9 +1423,39 @@ fn spawn_session_target_with_canvas(
     let mut has_mic = false;
 
     if settings.system_audio_enabled {
-        if let Ok(bridge) =
-            audio::start_system_audio_bridge(Arc::clone(&audio_stop), Arc::clone(&session_t0_100ns))
-        {
+        let mut sys_bridge = None;
+        if settings.per_app_audio_enabled {
+            let mixer_state = per_app_audio_state.unwrap_or_else(|| {
+                Arc::new(crate::per_app_audio::PerAppAudioMixerState::new(
+                    settings.per_app_audio_rules.clone(),
+                    settings.per_app_auto_include_new_apps,
+                ))
+            });
+            mixer_state.update(
+                settings.per_app_audio_rules.clone(),
+                settings.per_app_auto_include_new_apps,
+            );
+            match crate::per_app_audio::start_per_app_audio_bridge(
+                Arc::clone(&audio_stop),
+                Arc::clone(&session_t0_100ns),
+                mixer_state,
+            ) {
+                Ok(bridge) => sys_bridge = Some(bridge),
+                Err(err) => {
+                    crate::logger::warn(&format!(
+                        "Per-App Audio unavailable ({err}); falling back to standard System Loopback."
+                    ));
+                }
+            }
+        }
+        if sys_bridge.is_none() {
+            sys_bridge = audio::start_system_audio_bridge(
+                Arc::clone(&audio_stop),
+                Arc::clone(&session_t0_100ns),
+            )
+            .ok();
+        }
+        if let Some(bridge) = sys_bridge {
             audio_bridges.push(bridge);
             audio_inputs.push(AudioInputSpec::sys(settings.system_audio_volume_pct));
             has_system = true;
@@ -1921,6 +1959,18 @@ async fn start_recording_internal_locked(
         .try_state::<crate::input_overlay::InputOverlayManager>()
         .map(|m| m.frame_source());
     let privacy_mask_state = Some(recorder.privacy_mask_state());
+    let per_app_audio_state = Some(recorder.per_app_audio_state());
+
+    if settings.per_app_audio_enabled && !recorder.per_app_audio_state().is_supported() {
+        let _ = app.emit(
+            RECORDER_NOTICE_EVENT,
+            build_recorder_notice(
+                "per_app_fallback",
+                "Per-App Audio unsupported",
+                "Windows 10 Build 19041+ required — using standard System Loopback.",
+            ),
+        );
+    }
 
     let start_result = tokio::task::spawn_blocking(move || -> Result<RunningSession, String> {
         let mut attempts: Vec<(CaptureBackend, EncoderKind)> = vec![
@@ -1950,6 +2000,7 @@ async fn start_recording_internal_locked(
                 overlay_source.clone(),
                 None,
                 privacy_mask_state.clone(),
+                per_app_audio_state.clone(),
             ) {
                 Ok(mut session) => {
                     thread::sleep(STARTUP_HEALTH_CHECK);
@@ -2246,6 +2297,7 @@ pub async fn start_manual_recording(app: &AppHandle) -> Result<(), String> {
         .map(|m| m.frame_source());
     let privacy_masked = Some(recorder.privacy_masked_flag());
     let privacy_mask_state = Some(recorder.privacy_mask_state());
+    let per_app_audio_state = Some(recorder.per_app_audio_state());
     recorder.set_privacy_masked(false);
     let start_result = tokio::task::spawn_blocking(move || -> Result<RunningSession, String> {
         let mut attempts: Vec<(CaptureBackend, EncoderKind)> = vec![
@@ -2274,6 +2326,7 @@ pub async fn start_manual_recording(app: &AppHandle) -> Result<(), String> {
                 overlay_source.clone(),
                 privacy_masked.clone(),
                 privacy_mask_state.clone(),
+                per_app_audio_state.clone(),
             ) {
                 Ok(mut session) => {
                     thread::sleep(STARTUP_HEALTH_CHECK);
@@ -4617,6 +4670,7 @@ mod tests {
                 &dir,
                 true,
                 is_manual.then_some(manual_part.as_path()),
+                None,
                 None,
                 None,
                 None,

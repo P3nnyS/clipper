@@ -13,6 +13,7 @@ mod logger;
 mod monitor;
 mod native_capture;
 mod overlay;
+mod per_app_audio;
 mod power;
 mod privacy_mask;
 mod recorder;
@@ -151,6 +152,8 @@ pub fn run() {
             let initial_screenshot_hotkey = initial_settings.screenshot_hotkey.clone();
             let initial_manual_hotkey = initial_settings.manual_record_hotkey.clone();
             let initial_bookmark_hotkey = initial_settings.bookmark_hotkey.clone();
+            let initial_per_app_rules = initial_settings.per_app_audio_rules.clone();
+            let initial_per_app_auto = initial_settings.per_app_auto_include_new_apps;
             let app_state = AppState::initialize(settings_file, initial_settings);
             app.manage(app_state);
 
@@ -158,7 +161,11 @@ pub fn run() {
             app.manage(library_meta::LibraryMetaManager::load(meta_file));
 
             let buffer_dir = recorder::resolve_temp_buffer_dir(app.handle());
-            app.manage(RecorderManager::new(buffer_dir));
+            let rec_mgr = RecorderManager::new(buffer_dir);
+            rec_mgr
+                .per_app_audio_state()
+                .update(initial_per_app_rules, initial_per_app_auto);
+            app.manage(rec_mgr);
             app.manage(audio::MicLevelMonitor::new());
             app.manage(input_overlay::InputOverlayManager::default());
 
@@ -217,6 +224,7 @@ pub fn run() {
             commands::update_settings,
             commands::list_monitors,
             commands::list_mic_devices,
+            commands::list_audio_apps,
             commands::start_mic_level_monitor,
             commands::stop_mic_level_monitor,
             commands::reprobe_encoders,

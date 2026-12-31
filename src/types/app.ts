@@ -96,6 +96,22 @@ export interface MediaMetaEntry {
 
 export type LibraryMetaMap = Record<string, MediaMetaEntry>;
 
+export interface AppAudioRule {
+  exe: string;
+  volume: number;
+  muted: boolean;
+}
+
+export interface AppAudioSessionInfo {
+  exe: string;
+  displayName: string;
+  isActive: boolean;
+  pidCount: number;
+  volume: number;
+  muted: boolean;
+  hasRule: boolean;
+}
+
 export interface AppSettings {
   language: string;
   clipDurationSecs: number;
@@ -110,6 +126,9 @@ export interface AppSettings {
   micEnabled: boolean;
   systemAudioEnabled: boolean;
   multiTrackAudio: boolean;
+  perAppAudioEnabled: boolean;
+  perAppAudioRules: AppAudioRule[];
+  perAppAutoIncludeNewApps: boolean;
   systemAudioVolumePct: number;
   micVolumePct: number;
   micBoostEnabled: boolean;
@@ -149,6 +168,9 @@ export interface SettingsPatch {
   micEnabled?: boolean;
   systemAudioEnabled?: boolean;
   multiTrackAudio?: boolean;
+  perAppAudioEnabled?: boolean;
+  perAppAudioRules?: AppAudioRule[];
+  perAppAutoIncludeNewApps?: boolean;
   systemAudioVolumePct?: number;
   micVolumePct?: number;
   micBoostEnabled?: boolean;

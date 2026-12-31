@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { ClipperLogo } from "../components/ui/ClipperLogo";
 import { HotkeyInput } from "../components/ui/HotkeyInput";
+import { PerAppAudioSection } from "../components/settings/PerAppAudioSection";
 import { StatusBadge } from "../components/ui/StatusBadge";
 import { ToggleSwitch } from "../components/ui/ToggleSwitch";
 import { SUPPORTED_LANGUAGES, useI18n } from "../i18n";
@@ -909,6 +910,15 @@ export function SettingsPage({
                 {fmtPct(draftSysVol)}
               </span>
             </div>
+
+            <PerAppAudioSection
+              enabled={settings?.perAppAudioEnabled ?? false}
+              systemAudioEnabled={settings?.systemAudioEnabled ?? true}
+              autoIncludeNewApps={settings?.perAppAutoIncludeNewApps ?? true}
+              rules={settings?.perAppAudioRules ?? []}
+              disabled={isBusy || !snapshot}
+              onPatchSettings={onPatchSettings}
+            />
           </div>
 
           <div className="space-y-3 px-5 py-4">

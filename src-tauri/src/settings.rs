@@ -62,6 +62,20 @@ pub enum OverlayCorner {
     TopLeft,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppAudioRule {
+    pub exe: String,
+    #[serde(default = "default_app_audio_volume")]
+    pub volume: u32,
+    #[serde(default)]
+    pub muted: bool,
+}
+
+fn default_app_audio_volume() -> u32 {
+    100
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum QualityProfile {
@@ -107,6 +121,12 @@ pub struct AppSettings {
     pub system_audio_enabled: bool,
     /// Records 3 separate AAC tracks when both System and Mic are active (`Mix`, `System`, `Microphone`).
     pub multi_track_audio: bool,
+    /// Isolated per-app WASAPI Process Loopback mixer (default false = standard system loopback).
+    pub per_app_audio_enabled: bool,
+    /// Per-application volume (`0..=200`) and mute rules for the Per-App Audio Mixer.
+    pub per_app_audio_rules: Vec<AppAudioRule>,
+    /// Auto-capture newly launched audio sessions not listed in `per_app_audio_rules` (default true).
+    pub per_app_auto_include_new_apps: bool,
     /// Per-channel volume gain in percent (system: 0..=200, mic: 0..=400, default 100 = zero filter overhead).
     pub system_audio_volume_pct: u32,
     pub mic_volume_pct: u32,
@@ -162,6 +182,9 @@ impl Default for AppSettings {
             mic_enabled: true,
             system_audio_enabled: true,
             multi_track_audio: true,
+            per_app_audio_enabled: false,
+            per_app_audio_rules: Vec::new(),
+            per_app_auto_include_new_apps: true,
             system_audio_volume_pct: 100,
             mic_volume_pct: 100,
             mic_boost_enabled: false,
@@ -205,6 +228,9 @@ pub struct SettingsPatch {
     pub mic_enabled: Option<bool>,
     pub system_audio_enabled: Option<bool>,
     pub multi_track_audio: Option<bool>,
+    pub per_app_audio_enabled: Option<bool>,
+    pub per_app_audio_rules: Option<Vec<AppAudioRule>>,
+    pub per_app_auto_include_new_apps: Option<bool>,
     pub system_audio_volume_pct: Option<u32>,
     pub mic_volume_pct: Option<u32>,
     pub mic_boost_enabled: Option<bool>,
@@ -241,6 +267,7 @@ impl SettingsPatch {
             || self.mic_enabled.is_some()
             || self.system_audio_enabled.is_some()
             || self.multi_track_audio.is_some()
+            || self.per_app_audio_enabled.is_some()
             || self.system_audio_volume_pct.is_some()
             || self.mic_volume_pct.is_some()
             || self.mic_boost_enabled.is_some()
@@ -343,6 +370,34 @@ pub fn sanitize_mic_volume_pct(pct: u32) -> u32 {
     pct.min(400)
 }
 
+pub fn sanitize_app_audio_rules(list: Vec<AppAudioRule>) -> Vec<AppAudioRule> {
+    let mut out: Vec<AppAudioRule> = Vec::new();
+    for rule in list {
+        let display = crate::per_app_audio::canonical_exe_name(&rule.exe);
+        let key = crate::per_app_audio::normalize_exe_key(&display);
+        if key.is_empty() {
+            continue;
+        }
+        let cleaned = AppAudioRule {
+            exe: display,
+            volume: rule.volume.min(200),
+            muted: rule.muted,
+        };
+        if let Some(existing) = out
+            .iter_mut()
+            .find(|r| crate::per_app_audio::normalize_exe_key(&r.exe) == key)
+        {
+            *existing = cleaned;
+        } else {
+            out.push(cleaned);
+            if out.len() >= 128 {
+                break;
+            }
+        }
+    }
+    out
+}
+
 pub fn sanitize_privacy_blacklist(list: Vec<String>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for raw in list {
@@ -401,6 +456,7 @@ pub fn normalize_settings(mut settings: AppSettings, fallback_clips_dir: &Path) 
     settings.manual_record_hotkey = settings.manual_record_hotkey.trim().to_string();
     settings.bookmark_hotkey = settings.bookmark_hotkey.trim().to_string();
     settings.privacy_blacklist = sanitize_privacy_blacklist(settings.privacy_blacklist);
+    settings.per_app_audio_rules = sanitize_app_audio_rules(settings.per_app_audio_rules);
     if settings.clips_dir.trim().is_empty() {
         settings.clips_dir = fallback_clips_dir.to_string_lossy().into_owned();
     } else {
@@ -505,6 +561,13 @@ mod tests {
             mic_enabled: false,
             system_audio_enabled: true,
             multi_track_audio: false,
+            per_app_audio_enabled: true,
+            per_app_audio_rules: vec![AppAudioRule {
+                exe: "chrome.exe".to_string(),
+                volume: 50,
+                muted: true,
+            }],
+            per_app_auto_include_new_apps: false,
             system_audio_volume_pct: 125,
             mic_volume_pct: 250,
             mic_boost_enabled: true,

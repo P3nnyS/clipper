@@ -479,6 +479,15 @@ impl AppState {
         if let Some(value) = patch.multi_track_audio {
             next.multi_track_audio = value;
         }
+        if let Some(value) = patch.per_app_audio_enabled {
+            next.per_app_audio_enabled = value;
+        }
+        if let Some(rules) = patch.per_app_audio_rules {
+            next.per_app_audio_rules = rules;
+        }
+        if let Some(value) = patch.per_app_auto_include_new_apps {
+            next.per_app_auto_include_new_apps = value;
+        }
         if let Some(vol) = patch.system_audio_volume_pct {
             next.system_audio_volume_pct = vol;
         }

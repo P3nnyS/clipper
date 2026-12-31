@@ -273,6 +273,14 @@ pub async fn update_settings(
 
     tray::sync_tray(&app, status, updated.show_tray_status_badge);
 
+    // Keep live Per-App Audio rules synchronized instantly with ZERO FFmpeg/WGC restart.
+    app.state::<recorder::RecorderManager>()
+        .per_app_audio_state()
+        .update(
+            updated.per_app_audio_rules.clone(),
+            updated.per_app_auto_include_new_apps,
+        );
+
     if needs_restart {
         // User-initiated settings changes (including monitorMode) always wipe temp_buffer
         // so stale SPS/PPS headers or audio layouts never bleed into the new session.
@@ -313,6 +321,16 @@ pub async fn list_monitors() -> Result<Vec<MonitorInfo>, AppError> {
 #[tauri::command]
 pub async fn list_mic_devices() -> Result<Vec<audio::AudioDeviceInfo>, AppError> {
     tokio::task::spawn_blocking(audio::list_mic_devices)
+        .await
+        .map_err(|err| AppError::Recorder(err.to_string()))
+}
+
+#[tauri::command]
+pub async fn list_audio_apps(
+    app: AppHandle,
+) -> Result<Vec<crate::per_app_audio::AppAudioSessionInfo>, AppError> {
+    let rules = app.state::<AppState>().current_settings().per_app_audio_rules;
+    tokio::task::spawn_blocking(move || crate::per_app_audio::list_audio_apps(&rules))
         .await
         .map_err(|err| AppError::Recorder(err.to_string()))
 }

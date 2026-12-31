@@ -3,6 +3,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type {
   Album,
+  AppAudioSessionInfo,
   AppSnapshot,
   AudioDeviceInfo,
   AudioMixOptions,
@@ -62,6 +63,9 @@ const BROWSER_PREVIEW_SNAPSHOT: AppSnapshot = {
     micEnabled: true,
     systemAudioEnabled: true,
     multiTrackAudio: true,
+    perAppAudioEnabled: false,
+    perAppAudioRules: [],
+    perAppAutoIncludeNewApps: true,
     systemAudioVolumePct: 100,
     micVolumePct: 100,
     micBoostEnabled: false,
@@ -216,6 +220,13 @@ export async function listMicDevices(): Promise<AudioDeviceInfo[]> {
     return [];
   }
   return invoke<AudioDeviceInfo[]>("list_mic_devices");
+}
+
+export async function listAudioApps(): Promise<AppAudioSessionInfo[]> {
+  if (!isTauriRuntime()) {
+    return [];
+  }
+  return invoke<AppAudioSessionInfo[]>("list_audio_apps");
 }
 
 export async function startMicLevelMonitor(deviceId?: string): Promise<void> {
