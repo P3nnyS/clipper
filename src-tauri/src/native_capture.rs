@@ -143,6 +143,25 @@ pub fn rel_100ns_to_pts_90k(rel_100ns: i64) -> u64 {
     ((rel_100ns.max(0) as u128) * 9 / 1_000) as u64
 }
 
+/// Normalizes a WGC `SystemRelativeTime` into session-relative `100 ns` QPC time.
+/// If a frame's timestamp drifts by more than `120 ms` from the live QPC clock
+/// (e.g. stale buffered frames across Alt-Tab / Exclusive Fullscreen transitions or
+/// long-running clock skew), clamps cleanly to `now_rel_100ns`.
+pub fn normalize_frame_rel_100ns(
+    raw_ts_100ns: i64,
+    wgc_clock_offset_100ns: i64,
+    t0_100ns: i64,
+    now_rel_100ns: i64,
+) -> i64 {
+    let rel = (raw_ts_100ns.saturating_add(wgc_clock_offset_100ns).saturating_sub(t0_100ns)).max(0);
+    let live = now_rel_100ns.max(0);
+    if (live - rel).abs() > 1_200_000 {
+        live
+    } else {
+        rel
+    }
+}
+
 /// Computes MPEG-2 CRC32 (polynomial `0x04C11DB7`) for PAT/PMT PSI tables.
 fn mpeg2_crc32(data: &[u8]) -> u32 {
     let mut crc: u32 = 0xFFFF_FFFF;
@@ -2853,8 +2872,12 @@ float4 ps_main(VSOut i) : SV_Target {
 
                         if external_idr {
                             if let Some((fresh_slot, raw_ts)) = maybe_fresh {
-                                let rel_ts =
-                                    (raw_ts + wgc_clock_offset_100ns - t0_100ns).max(0);
+                                let rel_ts = normalize_frame_rel_100ns(
+                                    raw_ts,
+                                    wgc_clock_offset_100ns,
+                                    t0_100ns,
+                                    now_rel_100ns,
+                                );
                                 if let Some((old_early, _)) = latest_early.take() {
                                     recycle_slot(old_early);
                                 }
@@ -2868,8 +2891,12 @@ float4 ps_main(VSOut i) : SV_Target {
                                 to_submit = Some((last_slot, now_rel_100ns, true, false));
                             }
                         } else if let Some((fresh_slot, raw_ts)) = maybe_fresh {
-                            let rel_ts =
-                                (raw_ts + wgc_clock_offset_100ns - t0_100ns).max(0);
+                            let rel_ts = normalize_frame_rel_100ns(
+                                raw_ts,
+                                wgc_clock_offset_100ns,
+                                t0_100ns,
+                                now_rel_100ns,
+                            );
                             if let Some(force_idr) = pacer.should_accept_frame(rel_ts) {
                                 if let Some((old_early, _)) = latest_early.take() {
                                     recycle_slot(old_early);
@@ -3918,6 +3945,191 @@ mod tests {
         assert!(probe_out.contains("hevc"), "missing hevc codec in probe: {probe_out}");
         assert!(probe_out.contains("bt709"), "missing bt709 tag in probe: {probe_out}");
         assert!(drift_ms < 80.0, "HEVC A/V drift too high: {drift_ms:.1}ms");
+
+        let _ = std::fs::remove_file(&out_mp4);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "Live 6s sparse/low-motion desktop capture test verifying 1.0x real-time speed, monotonic PTS, and 0 decode errors"]
+    fn live_sparse_static_desktop_playback_speed_verify() {
+        let ffmpeg = crate::ffmpeg::resolve_sidecar_path().expect("sidecar ffmpeg");
+        let ffprobe = ffmpeg.with_file_name(
+            ffmpeg
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .replace("ffmpeg", "ffprobe"),
+        );
+        let stop_v = Arc::new(AtomicBool::new(false));
+        let stop_a = Arc::new(AtomicBool::new(false));
+        let t0 = Arc::new(AtomicI64::new(0));
+        let mut bridge = start_native_capture_bridge(
+            NativeCaptureConfig {
+                output_idx: 0,
+                canvas_override: None,
+                fps: 60,
+                segment_duration_secs: 1,
+                quality_profile: QualityProfile::High,
+                codec: VideoCodec::H264,
+                draw_mouse: true,
+                overlay_source: None,
+                privacy_masked: None,
+                privacy_mask_state: None,
+            },
+            Arc::clone(&stop_v),
+            Arc::clone(&t0),
+        )
+        .expect("start NativeWgc H.264");
+        let mut sys = crate::audio::start_system_audio_bridge(Arc::clone(&stop_a), Arc::clone(&t0))
+            .expect("start WASAPI");
+
+        let out_mp4 = std::env::temp_dir().join("clipper_sparse_speed_live_test.mp4");
+        let _ = std::fs::remove_file(&out_mp4);
+        let mut child = std::process::Command::new(&ffmpeg)
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-analyzeduration",
+                "100000",
+                "-probesize",
+                "65536",
+                "-fpsprobesize",
+                "0",
+                "-f",
+                "mpegts",
+                "-i",
+                bridge.url(),
+                "-f",
+                sys.format().ffmpeg_sample_fmt(),
+                "-ar",
+                &sys.format().sample_rate.to_string(),
+                "-ac",
+                &sys.format().channels.to_string(),
+                "-i",
+                sys.url(),
+                "-map",
+                "0:v",
+                "-map",
+                "1:a",
+                "-c:v",
+                "copy",
+                "-fps_mode",
+                "passthrough",
+                "-bsf:v",
+                "h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1:video_full_range_flag=0:aud=insert",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "192k",
+                "-ar",
+                "48000",
+                "-ac",
+                "2",
+                "-f",
+                "mp4",
+                "-movflags",
+                "+faststart",
+            ])
+            .arg(&out_mp4)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn ffmpeg sparse");
+
+        std::thread::sleep(Duration::from_secs(6));
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = std::io::Write::write_all(&mut stdin, b"q\n");
+        }
+        stop_v.store(true, Ordering::SeqCst);
+        stop_a.store(true, Ordering::SeqCst);
+        let status = child.wait().expect("wait ffmpeg sparse");
+        bridge.stop();
+        sys.stop();
+        assert!(status.success(), "ffmpeg sparse failed: {status}");
+
+        let dec = std::process::Command::new(&ffmpeg)
+            .args(["-hide_banner", "-loglevel", "error", "-i"])
+            .arg(&out_mp4)
+            .args(["-fps_mode", "passthrough", "-f", "null", "-"])
+            .output()
+            .unwrap();
+        let dec_err_raw = String::from_utf8_lossy(&dec.stderr);
+        let dec_errs: Vec<&str> = dec_err_raw
+            .lines()
+            .filter(|l| !l.trim().is_empty() && !l.contains("non monotonically increasing dts to muxer"))
+            .collect();
+
+        assert!(ffprobe.is_file(), "ffprobe required for sparse packet check");
+        let dur_out = std::process::Command::new(&ffprobe)
+            .args([
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=codec_type,duration,avg_frame_rate,nb_frames",
+                "-of",
+                "default=noprint_wrappers=1",
+            ])
+            .arg(&out_mp4)
+            .output()
+            .unwrap();
+        let dur_text = String::from_utf8_lossy(&dur_out.stdout);
+        let durs: Vec<f64> = dur_text
+            .lines()
+            .filter_map(|l| l.strip_prefix("duration="))
+            .filter_map(|v| v.trim().parse().ok())
+            .collect();
+        assert!(durs.len() >= 2, "expected video + audio durations: {dur_text}");
+        let vid_dur = durs[0];
+        let aud_dur = durs[1];
+        let ratio = vid_dur / aud_dur.max(0.001);
+
+        let pkt_out = std::process::Command::new(&ffprobe)
+            .args([
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "packet=pts_time",
+                "-of",
+                "csv=p=0",
+            ])
+            .arg(&out_mp4)
+            .output()
+            .unwrap();
+        let mut prev_pts: Option<f64> = None;
+        let mut nonmono = 0usize;
+        let mut count = 0usize;
+        let mut max_dt = 0.0f64;
+        for line in String::from_utf8_lossy(&pkt_out.stdout).lines() {
+            if let Ok(pts) = line.trim().parse::<f64>() {
+                if let Some(prev) = prev_pts {
+                    let dt = pts - prev;
+                    if dt <= 0.0 {
+                        nonmono += 1;
+                    }
+                    if dt > max_dt {
+                        max_dt = dt;
+                    }
+                }
+                prev_pts = Some(pts);
+                count += 1;
+            }
+        }
+
+        println!(
+            "SPARSE_LIVE | vid={vid_dur:.3}s aud={aud_dur:.3}s ratio={ratio:.4} pkts={count} avg_fps={:.1} nonmono={nonmono} max_dt={max_dt:.3}s decode_err={}",
+            count as f64 / vid_dur.max(0.001),
+            dec_errs.len()
+        );
+        assert!(dec.status.success() && dec_errs.is_empty(), "decode_err: {dec_errs:?}");
+        assert_eq!(nonmono, 0, "video PTS must be strictly monotonic");
+        assert!((0.985..=1.015).contains(&ratio), "video/audio speed ratio out of range: {ratio}");
+        assert!((vid_dur - aud_dur).abs() < 0.080, "A/V drift too high: {:.1}ms", (vid_dur - aud_dur).abs() * 1000.0);
 
         let _ = std::fs::remove_file(&out_mp4);
     }

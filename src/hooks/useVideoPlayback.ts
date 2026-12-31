@@ -43,11 +43,6 @@ export function releaseVideoElement(video: HTMLVideoElement | null): void {
   }
 }
 
-type OptionalRvfcVideo = HTMLVideoElement & {
-  requestVideoFrameCallback?: (cb: (now: number, meta: { mediaTime: number }) => void) => number;
-  cancelVideoFrameCallback?: (handle: number) => void;
-};
-
 export interface PlaybackRangeConstraint {
   start: number;
   end: number;
@@ -172,20 +167,18 @@ export function useVideoPlayback(
     [flushPendingSeek],
   );
 
-  // Drive UI timecode, loop range, and skipped-segment jumping smoothly via rVFC / rAF.
+  // Drive UI timecode, loop range, and skipped-segment jumping smoothly via rAF so
+  // sparse/low-FPS desktop clips never freeze or skip seconds between decoded video frames.
   useEffect(() => {
-    const el = videoRef.current as OptionalRvfcVideo | null;
+    const el = videoRef.current;
     if (!el || !isPlaying) return;
 
     let cancelled = false;
-    let rvfcId: number | null = null;
     let rafId: number | null = null;
 
-    const tick = (mediaTime?: number) => {
+    const tick = () => {
       if (cancelled) return;
-      const now = typeof mediaTime === "number" && Number.isFinite(mediaTime)
-        ? mediaTime
-        : el.currentTime;
+      const now = Number.isFinite(el.currentTime) ? el.currentTime : 0;
 
       const c = constraintRef?.current;
       if (c && !el.paused && !el.seeking) {
@@ -249,20 +242,13 @@ export function useVideoPlayback(
 
     const schedule = () => {
       if (cancelled) return;
-      if (typeof el.requestVideoFrameCallback === "function") {
-        rvfcId = el.requestVideoFrameCallback((_now, meta) => tick(meta.mediaTime));
-      } else {
-        rafId = window.requestAnimationFrame(() => tick());
-      }
+      rafId = window.requestAnimationFrame(tick);
     };
 
     schedule();
 
     return () => {
       cancelled = true;
-      if (rvfcId !== null && typeof el.cancelVideoFrameCallback === "function") {
-        el.cancelVideoFrameCallback(rvfcId);
-      }
       if (rafId !== null) {
         window.cancelAnimationFrame(rafId);
       }
