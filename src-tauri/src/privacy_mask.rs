@@ -301,7 +301,9 @@ pub fn scan_all_monitors_window_masks(
     use std::sync::OnceLock;
     use windows::core::{BOOL, PCWSTR};
     use windows::Win32::Foundation::{HWND, LPARAM, RECT};
-    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    use windows::Win32::System::LibraryLoader::{
+        GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32,
+    };
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetClassNameW, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId,
         IsIconic, IsWindowVisible, GWL_EXSTYLE, WS_EX_LAYERED, WS_EX_TRANSPARENT,
@@ -321,7 +323,7 @@ pub fn scan_all_monitors_window_masks(
     static DWM_GET_ATTR: OnceLock<Option<DwmGetWindowAttributeFn>> = OnceLock::new();
     let dwm_fn = DWM_GET_ATTR.get_or_init(|| unsafe {
         let name: Vec<u16> = "dwmapi.dll\0".encode_utf16().collect();
-        let hmod = LoadLibraryW(PCWSTR(name.as_ptr())).ok()?;
+        let hmod = LoadLibraryExW(PCWSTR(name.as_ptr()), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?;
         let proc = GetProcAddress(hmod, windows::core::s!("DwmGetWindowAttribute"))?;
         Some(std::mem::transmute::<unsafe extern "system" fn() -> isize, DwmGetWindowAttributeFn>(proc))
     });
@@ -479,8 +481,10 @@ pub fn spawn_win_event_notifier(
     use std::ffi::c_void;
     use std::sync::OnceLock;
     use windows::core::PCWSTR;
-    use windows::Win32::Foundation::HWND;
-    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    use windows::Win32::Foundation::{FreeLibrary, HWND};
+    use windows::Win32::System::LibraryLoader::{
+        GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32,
+    };
     use windows::Win32::UI::WindowsAndMessaging::{
         DispatchMessageW, PeekMessageW, TranslateMessage, MSG, PM_REMOVE,
     };
@@ -548,9 +552,22 @@ pub fn spawn_win_event_notifier(
         .name("clipper-privacy-winevent".to_string())
         .spawn(move || unsafe {
             let user32: Vec<u16> = "user32.dll\0".encode_utf16().collect();
-            let Ok(hmod) = LoadLibraryW(PCWSTR(user32.as_ptr())) else {
+            let Ok(hmod) = LoadLibraryExW(
+                PCWSTR(user32.as_ptr()),
+                None,
+                LOAD_LIBRARY_SEARCH_SYSTEM32,
+            ) else {
                 return;
             };
+            struct LibGuard(windows::Win32::Foundation::HMODULE);
+            impl Drop for LibGuard {
+                fn drop(&mut self) {
+                    unsafe {
+                        let _ = FreeLibrary(self.0);
+                    }
+                }
+            }
+            let _lib_guard = LibGuard(hmod);
             let Some(set_proc) = GetProcAddress(hmod, windows::core::s!("SetWinEventHook")) else {
                 return;
             };

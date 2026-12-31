@@ -249,7 +249,7 @@
   "settings.version": "الإصدار",
   "settings.activeEncoder": "المرمّز النشط",
   "settings.stage": "النسخة",
-  "settings.releaseLabel": "v0.3.0 · رسمية",
+  "settings.releaseLabel": "v0.3.1 · رسمية",
   "hotkey.press": "اضغط المفاتيح…",
   "hotkey.hint": "Esc للإلغاء",
   "hotkey.invalid": "استخدم Ctrl/Alt/Shift + مفتاح أو F1–F12.",

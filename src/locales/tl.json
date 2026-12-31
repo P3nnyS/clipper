@@ -249,7 +249,7 @@
   "settings.version": "Bersyon",
   "settings.activeEncoder": "Aktibong Encoder",
   "settings.stage": "Release",
-  "settings.releaseLabel": "v0.3.0 · Release",
+  "settings.releaseLabel": "v0.3.1 · Release",
   "hotkey.press": "Pindutin…",
   "hotkey.hint": "Esc para kanselahin",
   "hotkey.invalid": "Gumamit ng Ctrl/Alt/Shift + key o F1–F12.",

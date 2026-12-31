@@ -11,13 +11,13 @@
 
 ---
 
-## Öne Çıkan Özellikler (v0.3.0)
+## Öne Çıkan Özellikler (v0.3.1)
 
 - **Anti-Cheat Güvenli, Sıfır-Kopya Native WGC Motoru:** Hiçbir DLL enjeksiyonu, DXGI `Present` hook'u veya oyun belleği erişimi olmadan resmi **Windows `Windows.Graphics.Capture` + `D3D11` + Donanım H.264 MFT** hattını kullanır (gerekirse otomatik `ddagrab` / `gdigrab` yedeği). Gerçek monotonic QPC zaman damgaları, tam **BT.709** renk bilgisi ve sabit **30 / 60 / 90 / 120 FPS** sunar (`120 sn`'ye kadar döngüsel tampon, **Manuel Kayıt** ve **Yer İmleri** dahil).
 - **Sıfır Kesintili Oturum İçi `Auto Focus`:** Hem **Buffer Recording** hem **Manuel Kayıt** sırasında FFmpeg, MFT kodlayıcı ve WASAPI ses akışlarını durdurmadan aktif monitöre anlık geçiş yapar (gerçek saat sürekliliği ve `temp_buffer` segmentleri korunur). Bir monitör çıkarılırsa otomatik olarak birincil ekrana düşer.
 - **3-İzli MP4 Ses & Gelişmiş Mikrofon Kontrolleri:** **Track 1 (`Mix`)**, **Track 2 (`System`)** ve **Track 3 (`Microphone`)** izlerini eşzamanlı olarak **48 kHz stereo AAC** kaydeder; Discord ve Windows oynatıcılarıyla tam uyumluyken editörde ayrı düzenleme imkânı verir. Mikrofon cihaz seçici, canlı seviye ölçer, **%400'e kadar mikrofon kazancı** ve gürültü kapılı **`Mic Boost`** içerir.
 - **Kapsamlı Video ve Ekran Görüntüsü Editörü:**
-  - Çok izli kliplerde bağımsız sistem/mikrofon ses mikseri ve önbellekli FFmpeg filtre zinciriyle **`2009 Headset`** & **`Dogshit Mic`** canlı önizleme ve dışa aktarım (Web Audio takılmaları olmadan).
+  - Çok izli kliplerde bağımsız sistem/mikrofon ses mikseri ve önbellekli FFmpeg filtre zinciriyle **`2009 Headset`** & **`Bozuk Mikrofon`** canlı önizleme ve dışa aktarım (Web Audio takılmaları olmadan).
   - Kayıpsız (`-c copy`) veya kare hassasiyetli kırpma, `Split` / `Cut Out` / `Undo`, film şeridi + 120 noktalı dalga formu önbelleği, **`Crop`**, **`Spotlight`**, **`Focus Zoom`**, paylaşım için hedef dosya boyutu (**`Target Size`**), oynatma **hızı** dışa aktarımı ve kısa **`GIF`** dışa aktarımı.
   - RTL uyumlu **`OTHER CLIPS`** ve **`OTHER SCREENSHOTS`** alt şeritlerinde **fare tekerleği (`deltaY`/`deltaX`)** ve **tutup sürükleyerek kaydırma** desteği.
 - **İsteğe Bağlı `Clip-Only` D3D11 `Input Overlay`:** Hook'suz, salt-okunur klavye & fare katmanı (2× supersampled modern tasarım). Varsayılan **`Clip Only`** modunda kendi monitörünüzde gizlidir ve doğrudan D3D11 karesine işlendiği için Exclusive Fullscreen oyunlarda dahi yalnızca klipte görünür (isteğe bağlı `Screen & Clip` modu da vardır).
@@ -44,19 +44,19 @@
 | **Varsayılan Dil** | `en` (`English (US)`) *(22 dil desteklenir)* |
 | **Kayıt Motoru** | `Native WGC` (`D3D11` + HW H.264 MFT, `ddagrab` / `gdigrab` yedeği) |
 | **Kare Hızı / Tampon** | `30 / 60 / 90 / 120 FPS` · `10–120 sn` *(varsayılan `30 FPS`, `30 sn`)* |
-| **Kalite Profili** | `Yüksek` (`CQ 20`, `192 kbps` AAC; Ultra'da `256 kbps`) |
+| **Kalite Profili** | `Yüksek` (canlı `CQ 23` / dışa aktarım `CQ 22`, `192 kbps` AAC; Ultra'da `256 kbps`) |
 | **Ses Modu** | `3-İzli MP4` (`Mix`, `System`, `Microphone`) *(varsayılan açık)* |
 | **Depolama Ana Klasörü** | `%USERPROFILE%\Videos\Clipper` *(`clips/`, `screenshots/`, `recordings/`, `exports/`)* |
-| **Küçük Resimler & Önbellekler** | `<Ana Klasör>\.thumbs\` *(Windows'ta gizli)* |
+| **Küçük Resimler & Önbellekler** | İlgili alt klasör içinde `.thumbs\` *(ör. `clips\.thumbs\`, `recordings\.thumbs\`, Windows'ta gizli)* |
 | **Kalıcı Ayarlar** | `%APPDATA%\com.clipper.desktop\settings.json` |
 | **Günlükler & Ring Buffer** | `%LOCALAPPDATA%\com.clipper.desktop\logs\clipper.log` · `temp_buffer\` *(çıkışta silinir)* |
 
 ---
 
-## Kurulum ve Dağıtım (v0.3.0)
+## Kurulum ve Dağıtım (v0.3.1)
 
-1. **Kurulum paketi:** `Clipper_0.3.0_x64-setup.exe` (NSIS, doğrudan İngilizce kurulum sihirbazı, `currentUser`, masaüstü ve Başlat Menüsü kısayolu, gömülü `ffmpeg.exe`, kurulum öncesi otomatik `clipper.exe` / `ffmpeg.exe` kapatma; uygulama içi 22 dil desteği aynen korunur).
-2. **Taşınabilir paket:** `Clipper_0.3.0_x64-portable.zip` (kurulumsuz `clipper.exe` + `ffmpeg.exe` aynı klasörde).
+1. **Kurulum paketi:** `Clipper_0.3.1_x64-setup.exe` (NSIS, doğrudan İngilizce kurulum sihirbazı, `currentUser`, masaüstü ve Başlat Menüsü kısayolu, gömülü `ffmpeg.exe`, lisans dosyaları dahil, kurulum öncesi `taskkill /F /IM clipper.exe /T` ile çalışan `clipper.exe` süreç ağacını kapatma; uygulama içi 22 dil desteği aynen korunur).
+2. **Taşınabilir paket:** `Clipper_0.3.1_x64-portable.zip` (kurulumsuz `clipper.exe` + `ffmpeg.exe` + `LICENSE` + `LICENSES/GPL-3.0.txt` + `THIRD_PARTY_NOTICES.txt` aynı klasörde).
 3. **Doğrulama özetleri:** Release ekindeki `SHA256SUMS.txt` dosyası ile dosya bütünlüğünü doğrulayabilirsiniz.
 
 ---
@@ -94,6 +94,6 @@ npm run tauri build
 
 ## Lisans
 
-Bu proje [MIT Lisansı](LICENSE) ile lisanslanmıştır.
+Clipper'ın kendi kaynak kodu [MIT Lisansı](LICENSE) ile lisanslanmıştır.
 
-> **Not:** `ffmpeg.exe` ikilisi GPLv3/LGPLv3 koşullarına tabidir ve bu depoda barındırılmaz; derleme sırasında ayrı olarak indirilir.
+> **Üçüncü Parti / FFmpeg Bildirimi:** Yayın paketleri gyan.dev tarafından `--enable-gpl --enable-version3` ile derlenen statik `ffmpeg.exe` ikilisini içerir ve **GNU GPL v3** (`LICENSES/GPL-3.0.txt`) koşullarıyla yeniden dağıtılır. Ayrıntılar ve kaynak kodu bağlantıları için [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) dosyasına bakın. Bu Git deposunda `ffmpeg.exe` 100 MB sınırı nedeniyle `.gitignore` altındadır ve derleme sırasında ayrı indirilir.

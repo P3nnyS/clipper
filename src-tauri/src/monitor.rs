@@ -432,7 +432,8 @@ mod imp {
         unsafe {
             let left = GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16;
             let right = GetAsyncKeyState(VK_RBUTTON.0 as i32) as u16;
-            (left & 0x8001) != 0 || (right & 0x8001) != 0
+            // Read only MSB (0x8000 = currently pressed); avoid LSB (0x0001) so games never drop clicks.
+            (left & 0x8000) != 0 || (right & 0x8000) != 0
         }
     }
 
@@ -599,7 +600,7 @@ mod tests {
             MonitorInfo {
                 output_idx: 0,
                 device_name: "\\\\.\\DISPLAY1".to_string(),
-                display_name: "VG27AQ3A".to_string(),
+                display_name: "Monitor A".to_string(),
                 width: 2560,
                 height: 1440,
                 refresh_hz: 180,
@@ -612,7 +613,7 @@ mod tests {
             MonitorInfo {
                 output_idx: 1,
                 device_name: "\\\\.\\DISPLAY2".to_string(),
-                display_name: "PHL 223V5".to_string(),
+                display_name: "Monitor B".to_string(),
                 width: 1920,
                 height: 1080,
                 refresh_hz: 60,

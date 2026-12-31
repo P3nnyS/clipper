@@ -423,6 +423,17 @@ fn decode_png_pixels(path: &Path) -> Result<(u32, u32, png::ColorType, Vec<u8>),
     let mut reader = decoder
         .read_info()
         .map_err(|err| format!("Failed to read PNG header: {err}"))?;
+    let header_info = reader.info();
+    if header_info.width == 0
+        || header_info.height == 0
+        || header_info.width > 4096
+        || header_info.height > 4096
+    {
+        return Err(format!(
+            "Unsupported PNG dimensions ({}x{}, max 4096x4096).",
+            header_info.width, header_info.height
+        ));
+    }
     let buf_size = reader
         .output_buffer_size()
         .ok_or_else(|| "Failed to determine PNG buffer size.".to_string())?;

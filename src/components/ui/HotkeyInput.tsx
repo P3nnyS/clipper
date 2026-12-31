@@ -60,6 +60,11 @@ function normalizeKeyToken(event: KeyboardEvent): string | null {
   return parts.join("+");
 }
 
+// Coordinate capture mode globally so two HotkeyInput instances can never race on
+// `suspendHotkey()` / `resumeHotkey()` or capture the same keystroke simultaneously.
+let activeCaptureToken: symbol | null = null;
+let activeCancelFn: (() => void) | null = null;
+
 export function HotkeyInput({
   value,
   disabled = false,
@@ -71,12 +76,16 @@ export function HotkeyInput({
   const [recording, setRecording] = useState(false);
   const recordingRef = useRef(false);
   recordingRef.current = recording;
+  const instanceTokenRef = useRef<symbol>(Symbol("hotkey-input"));
   const [preview, setPreview] = useState<string | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
 
   useEffect(() => {
+    const token = instanceTokenRef.current;
     return () => {
-      if (recordingRef.current) {
+      if (recordingRef.current && activeCaptureToken === token) {
+        activeCaptureToken = null;
+        activeCancelFn = null;
         void resumeHotkey();
       }
     };
@@ -87,6 +96,7 @@ export function HotkeyInput({
       return;
     }
 
+    const token = instanceTokenRef.current;
     const handleKeyDown = (event: KeyboardEvent) => {
       event.preventDefault();
       event.stopPropagation();
@@ -95,7 +105,11 @@ export function HotkeyInput({
         setRecording(false);
         setPreview(null);
         setLocalError(null);
-        void resumeHotkey();
+        if (activeCaptureToken === token) {
+          activeCaptureToken = null;
+          activeCancelFn = null;
+          void resumeHotkey();
+        }
         return;
       }
 
@@ -112,10 +126,16 @@ export function HotkeyInput({
       setRecording(false);
 
       void (async () => {
-        const ok = await onSave(combo);
-        setPreview(null);
-        if (!ok) {
-          void resumeHotkey();
+        try {
+          await onSave(combo);
+        } finally {
+          setPreview(null);
+          // Always restore all 4 shortcuts after a capture cycle completes (success or failure).
+          if (activeCaptureToken === token) {
+            activeCaptureToken = null;
+            activeCancelFn = null;
+            void resumeHotkey();
+          }
         }
       })();
     };
@@ -126,19 +146,41 @@ export function HotkeyInput({
     };
   }, [recording, onSave, t]);
 
-  const startCapture = () => {
-    if (disabled) return;
-    setLocalError(null);
-    setPreview(null);
-    setRecording(true);
-    void suspendHotkey();
-  };
-
   const cancelCapture = () => {
+    const token = instanceTokenRef.current;
     setRecording(false);
     setPreview(null);
     setLocalError(null);
-    void resumeHotkey();
+    if (activeCaptureToken === token) {
+      activeCaptureToken = null;
+      activeCancelFn = null;
+      void resumeHotkey();
+    }
+  };
+
+  const startCapture = () => {
+    if (disabled) return;
+    const token = instanceTokenRef.current;
+    const hadOtherActive = activeCaptureToken !== null && activeCaptureToken !== token;
+    if (hadOtherActive) {
+      // Take over capture ownership BEFORE cancelling the previous instance so it won't resume.
+      const prevCancel = activeCancelFn;
+      activeCaptureToken = token;
+      activeCancelFn = null;
+      prevCancel?.();
+    }
+    activeCaptureToken = token;
+    activeCancelFn = () => {
+      setRecording(false);
+      setPreview(null);
+      setLocalError(null);
+    };
+    setLocalError(null);
+    setPreview(null);
+    setRecording(true);
+    if (!hadOtherActive) {
+      void suspendHotkey();
+    }
   };
 
   return (

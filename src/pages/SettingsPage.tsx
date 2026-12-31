@@ -1988,7 +1988,7 @@ export function SettingsPage({
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <InfoRow
               label={t("settings.version")}
-              value={`Clipper v${snapshot?.appVersion ?? "0.3.0"}`}
+              value={`Clipper v${snapshot?.appVersion ?? "0.3.1"}`}
             />
             <InfoRow
               label={t("settings.activeEncoder")}
