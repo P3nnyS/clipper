@@ -48,6 +48,37 @@ pub fn compute_aspect_fit_rect(src_w: u32, src_h: u32, dst_w: u32, dst_h: u32) -
     (left, top, left + fit_w, top + fit_h)
 }
 
+/// Computes `(source_rect, dest_rect)` as `(left, top, right, bottom)` for D3D11
+/// `VideoProcessorBlt`.
+///
+/// - When `fill_canvas` is `true` (same monitor entered an Exclusive Fullscreen mode such as
+///   `1280×1024` 4:3 Stretched on a `2560×1440` or `1920×1080` monitor), crops `source_rect`
+///   to `(0, 0, active_w, active_h)` (dropping stale desktop pixels outside the game) and
+///   scales `dest_rect` to the full `(0, 0, canvas_w, canvas_h)` canvas.
+/// - When `fill_canvas` is `false` (initial desktop or `Auto Focus` switch to a different
+///   monitor), preserves aspect ratio via `compute_aspect_fit_rect`.
+pub type RectI32 = (i32, i32, i32, i32);
+
+pub fn compute_video_processor_rects(
+    tex_w: u32,
+    tex_h: u32,
+    content_w: u32,
+    content_h: u32,
+    canvas_w: u32,
+    canvas_h: u32,
+    fill_canvas: bool,
+) -> (RectI32, RectI32) {
+    let aw = content_w.clamp(2, tex_w.max(2)) & !1;
+    let ah = content_h.clamp(2, tex_h.max(2)) & !1;
+    let src_rect = (0, 0, aw as i32, ah as i32);
+    let dst_rect = if fill_canvas || (aw == canvas_w && ah == canvas_h) {
+        (0, 0, canvas_w as i32, canvas_h as i32)
+    } else {
+        compute_aspect_fit_rect(aw, ah, canvas_w, canvas_h)
+    };
+    (src_rect, dst_rect)
+}
+
 pub struct NativeVideoBridge {
     url: String,
     width: u32,
@@ -837,6 +868,7 @@ mod imp {
         latest: Option<(usize, i64)>,
         wgc_events: u64,
         wgc_dropped_stale: u64,
+        mode_changed: bool,
     }
 
     impl MailboxState {
@@ -847,6 +879,7 @@ mod imp {
                 latest: None,
                 wgc_events: 0,
                 wgc_dropped_stale: 0,
+                mode_changed: false,
             }
         }
     }
@@ -898,6 +931,49 @@ mod imp {
         find_adapter_and_monitor(output_idx)
             .ok()
             .map(|(_, _, w, h, _, _)| (w, h))
+    }
+
+    fn query_display_mode_size(device_name: &[u16; 32]) -> Option<(u32, u32)> {
+        unsafe {
+            let mut dm = DEVMODEW {
+                dmSize: std::mem::size_of::<DEVMODEW>() as u16,
+                ..Default::default()
+            };
+            if EnumDisplaySettingsW(
+                windows::core::PCWSTR(device_name.as_ptr()),
+                ENUM_CURRENT_SETTINGS,
+                &mut dm,
+            )
+            .as_bool()
+                && dm.dmPelsWidth >= 64
+                && dm.dmPelsHeight >= 64
+            {
+                Some((dm.dmPelsWidth & !1, dm.dmPelsHeight & !1))
+            } else {
+                None
+            }
+        }
+    }
+
+    fn find_monitor_device_name(output_idx: u32) -> Option<[u16; 32]> {
+        unsafe {
+            let factory: IDXGIFactory1 = CreateDXGIFactory1().ok()?;
+            let mut global_idx: u32 = 0;
+            let mut adapter_idx: u32 = 0;
+            while let Ok(adapter) = factory.EnumAdapters1(adapter_idx) {
+                let mut local_idx: u32 = 0;
+                while let Ok(output) = adapter.EnumOutputs(local_idx) {
+                    if global_idx == output_idx {
+                        let desc = output.GetDesc().ok()?;
+                        return Some(desc.DeviceName);
+                    }
+                    global_idx += 1;
+                    local_idx += 1;
+                }
+                adapter_idx += 1;
+            }
+            None
+        }
     }
 
     fn find_adapter_and_monitor(
@@ -1118,18 +1194,26 @@ mod imp {
                     .CreateVideoProcessor(&enumerator, 0)
                     .map_err(|e| format!("CreateVideoProcessor failed: {e}"))?;
 
+                let (src_t, dst_t) = compute_video_processor_rects(
+                    src_w,
+                    src_h,
+                    src_w,
+                    src_h,
+                    dst_w,
+                    dst_h,
+                    false,
+                );
                 let src_rect = RECT {
-                    left: 0,
-                    top: 0,
-                    right: src_w as i32,
-                    bottom: src_h as i32,
+                    left: src_t.0,
+                    top: src_t.1,
+                    right: src_t.2,
+                    bottom: src_t.3,
                 };
-                let (fl, ft, fr, fb) = compute_aspect_fit_rect(src_w, src_h, dst_w, dst_h);
                 let dst_rect = RECT {
-                    left: fl,
-                    top: ft,
-                    right: fr,
-                    bottom: fb,
+                    left: dst_t.0,
+                    top: dst_t.1,
+                    right: dst_t.2,
+                    bottom: dst_t.3,
                 };
                 let target_rect = RECT {
                     left: 0,
@@ -1214,14 +1298,99 @@ mod imp {
                         .push(ov.ok_or_else(|| "VideoProcessorOutputView null".to_string())?);
                 }
 
-                Ok(Self {
+                let conv = Self {
                     video_context,
                     processor,
                     input_view,
                     output_views,
                     bt709_configured,
-                })
+                };
+                conv.clear_output_views();
+                Ok(conv)
             }
+        }
+
+        fn clear_output_views(&self) {
+            unsafe {
+                let bg = D3D11_VIDEO_COLOR {
+                    Anonymous: D3D11_VIDEO_COLOR_0 {
+                        RGBA: D3D11_VIDEO_COLOR_RGBA {
+                            R: 0.0,
+                            G: 0.0,
+                            B: 0.0,
+                            A: 1.0,
+                        },
+                    },
+                };
+                self.video_context
+                    .VideoProcessorSetOutputBackgroundColor(&self.processor, false, &bg);
+                for ov in &self.output_views {
+                    let stream = D3D11_VIDEO_PROCESSOR_STREAM {
+                        Enable: false.into(),
+                        pInputSurface: core::mem::ManuallyDrop::new(Some(self.input_view.clone())),
+                        ..Default::default()
+                    };
+                    let streams = [stream];
+                    let _ = self.video_context.VideoProcessorBlt(
+                        &self.processor,
+                        ov,
+                        0,
+                        &streams,
+                    );
+                    let _ = core::mem::ManuallyDrop::into_inner(
+                        std::ptr::read(&streams[0].pInputSurface),
+                    );
+                }
+            }
+        }
+
+        #[allow(clippy::too_many_arguments)]
+        fn update_rects(
+            &self,
+            tex_w: u32,
+            tex_h: u32,
+            content_w: u32,
+            content_h: u32,
+            canvas_w: u32,
+            canvas_h: u32,
+            fill_canvas: bool,
+        ) {
+            let (src_t, dst_t) = compute_video_processor_rects(
+                tex_w,
+                tex_h,
+                content_w,
+                content_h,
+                canvas_w,
+                canvas_h,
+                fill_canvas,
+            );
+            let src_rect = RECT {
+                left: src_t.0,
+                top: src_t.1,
+                right: src_t.2,
+                bottom: src_t.3,
+            };
+            let dst_rect = RECT {
+                left: dst_t.0,
+                top: dst_t.1,
+                right: dst_t.2,
+                bottom: dst_t.3,
+            };
+            let target_rect = RECT {
+                left: 0,
+                top: 0,
+                right: canvas_w as i32,
+                bottom: canvas_h as i32,
+            };
+            unsafe {
+                self.video_context
+                    .VideoProcessorSetStreamSourceRect(&self.processor, 0, true, Some(&src_rect));
+                self.video_context
+                    .VideoProcessorSetStreamDestRect(&self.processor, 0, true, Some(&dst_rect));
+                self.video_context
+                    .VideoProcessorSetOutputTargetRect(&self.processor, true, Some(&target_rect));
+            }
+            self.clear_output_views();
         }
 
         fn convert_to_slot(&self, slot: usize) -> Result<(), String> {
@@ -2074,6 +2243,13 @@ float4 ps_main(VSOut i) : SV_Target {
                     converter: VideoColorConverter,
                     src_w: u32,
                     src_h: u32,
+                    desktop_w: u32,
+                    desktop_h: u32,
+                    content_w: u32,
+                    content_h: u32,
+                    device_name: Option<[u16; 32]>,
+                    last_mode_poll: Instant,
+                    cached_mode_dims: Option<(u32, u32)>,
                     output_idx: u32,
                     generation: u64,
                 }
@@ -2147,6 +2323,11 @@ float4 ps_main(VSOut i) : SV_Target {
                                 .SystemRelativeTime()
                                 .map(|t| t.Duration)
                                 .unwrap_or_else(|_| qpc_now_100ns());
+                            let frame_content_dims = frame
+                                .ContentSize()
+                                .ok()
+                                .filter(|cs| cs.Width >= 64 && cs.Height >= 64)
+                                .map(|cs| ((cs.Width as u32) & !1, (cs.Height as u32) & !1));
 
                             if let Ok(surface) = frame.Surface() {
                                 if let Ok(access) = surface.cast::<IDirect3DDxgiInterfaceAccess>() {
@@ -2156,12 +2337,23 @@ float4 ps_main(VSOut i) : SV_Target {
                                         let mut td = D3D11_TEXTURE2D_DESC::default();
                                         unsafe { tex.GetDesc(&mut td) };
 
+                                        let mut mode_switched = false;
                                         let converted = if let Ok(mut guard) = gpu_cb.lock() {
                                             if guard.generation != new_gen || td.Width < 2 || td.Height < 2 {
                                                 None
                                             } else {
-                                                // Mid-session resolution change (e.g. Exclusive Fullscreen 1280x960 <-> 2560x1440):
-                                                // recreate staging textures, VideoProcessor, and WGC frame pool cleanly.
+                                                // Periodically poll EnumDisplaySettingsW(ENUM_CURRENT_SETTINGS)
+                                                // because Exclusive Fullscreen (e.g. CS2 1280x1024 on 1920x1080 / 2560x1440)
+                                                // often keeps both WGC texture Desc and ContentSize stuck at desktop size.
+                                                if guard.last_mode_poll.elapsed() >= Duration::from_millis(100) {
+                                                    guard.last_mode_poll = Instant::now();
+                                                    if let Some(ref dev_name) = guard.device_name {
+                                                        guard.cached_mode_dims = query_display_mode_size(dev_name);
+                                                    }
+                                                }
+
+                                                // Mid-session texture pool resolution change: recreate staging textures,
+                                                // VideoProcessor, and WGC frame pool cleanly.
                                                 let mut size_ok = true;
                                                 if td.Width != guard.src_w || td.Height != guard.src_h {
                                                     let new_w = td.Width & !1;
@@ -2197,6 +2389,9 @@ float4 ps_main(VSOut i) : SV_Target {
                                                             guard.converter = new_conv;
                                                             guard.src_w = new_w;
                                                             guard.src_h = new_h;
+                                                            guard.content_w = new_w;
+                                                            guard.content_h = new_h;
+                                                            mode_switched = true;
                                                             if let Some(winrt_dev) = guard
                                                                 .winrt_device
                                                                 .as_ref()
@@ -2228,6 +2423,41 @@ float4 ps_main(VSOut i) : SV_Target {
                                                 if !size_ok {
                                                     None
                                                 } else {
+                                                    // Resolve active fullscreen region inside the texture pool.
+                                                    let mut active_w = guard.src_w;
+                                                    let mut active_h = guard.src_h;
+                                                    if let Some((cw, ch)) = frame_content_dims {
+                                                        active_w = active_w.min(cw);
+                                                        active_h = active_h.min(ch);
+                                                    }
+                                                    if let Some((mw, mh)) = guard.cached_mode_dims {
+                                                        if mw <= guard.src_w && mh <= guard.src_h {
+                                                            active_w = active_w.min(mw);
+                                                            active_h = active_h.min(mh);
+                                                        }
+                                                    }
+                                                    active_w = active_w.max(2) & !1;
+                                                    active_h = active_h.max(2) & !1;
+                                                    if active_w != guard.content_w || active_h != guard.content_h || mode_switched {
+                                                        let fill_canvas =
+                                                            active_w != guard.desktop_w || active_h != guard.desktop_h;
+                                                        guard.converter.update_rects(
+                                                            guard.src_w,
+                                                            guard.src_h,
+                                                            active_w,
+                                                            active_h,
+                                                            guard.canvas_w,
+                                                            guard.canvas_h,
+                                                            fill_canvas,
+                                                        );
+                                                        crate::logger::info(&format!(
+                                                            "Native WGC updated active region {active_w}x{active_h} inside {}x{} (fill_canvas={fill_canvas} -> {}x{}).",
+                                                            guard.src_w, guard.src_h, guard.canvas_w, guard.canvas_h
+                                                        ));
+                                                        guard.content_w = active_w;
+                                                        guard.content_h = active_h;
+                                                        mode_switched = true;
+                                                    }
                                                     if pms_cb.is_some() || pm_cb.is_some() {
                                                         if guard.raw_bgra.is_none() {
                                                             guard.raw_bgra = create_bgra_texture(
@@ -2290,7 +2520,7 @@ float4 ps_main(VSOut i) : SV_Target {
                                                                             Vec::with_capacity(norm_rects.len());
                                                                         for nr in norm_rects {
                                                                             if let Some((l, t, r, b)) =
-                                                                                nr.to_frame_rect(guard.src_w, guard.src_h)
+                                                                                nr.to_frame_rect(guard.content_w, guard.content_h)
                                                                             {
                                                                                 d3d_rects.push(RECT {
                                                                                     left: l,
@@ -2332,7 +2562,7 @@ float4 ps_main(VSOut i) : SV_Target {
                                                                         }
                                                                     }
                                                                 }
-                                                                let (sw, sh) = (guard.src_w, guard.src_h);
+                                                                let (sw, sh) = (guard.content_w, guard.content_h);
                                                                 let dev = guard.device.clone();
                                                                 let ctx = guard.context.clone();
                                                                 let rtv_opt = guard.src_rtv.clone();
@@ -2358,6 +2588,9 @@ float4 ps_main(VSOut i) : SV_Target {
                                         if let Some((dst_slot, ok)) = converted {
                                             if let Ok(mut mb) = mb_cb.0.lock() {
                                                 if ok {
+                                                    if mode_switched {
+                                                        mb.mode_changed = true;
+                                                    }
                                                     if let Some((prev_s, _)) = mb
                                                         .latest
                                                         .replace((dst_slot, frame_ts_100ns))
@@ -2445,6 +2678,7 @@ float4 ps_main(VSOut i) : SV_Target {
                     let _ = unsafe {
                         device.CreateRenderTargetView(&shared_bgra, None, Some(&mut src_rtv))
                     };
+                    let init_dev_name = find_monitor_device_name(config.output_idx);
                     let gpu_state = Arc::new(Mutex::new(ActiveGpuSource {
                         device: device.clone(),
                         context: context.clone(),
@@ -2461,6 +2695,13 @@ float4 ps_main(VSOut i) : SV_Target {
                         converter,
                         src_w,
                         src_h,
+                        desktop_w: src_w,
+                        desktop_h: src_h,
+                        content_w: src_w,
+                        content_h: src_h,
+                        device_name: init_dev_name,
+                        last_mode_poll: Instant::now(),
+                        cached_mode_dims: Some((src_w, src_h)),
                         output_idx: config.output_idx,
                         generation: 1,
                     }));
@@ -2701,10 +2942,18 @@ float4 ps_main(VSOut i) : SV_Target {
                                                 )
                                             };
                                             gs.src_bgra = new_bgra;
+                                            gs.raw_bgra = None;
                                             gs.src_rtv = new_rtv;
                                             gs.converter = new_conv;
                                             gs.src_w = new_w;
                                             gs.src_h = new_h;
+                                            gs.desktop_w = new_w;
+                                            gs.desktop_h = new_h;
+                                            gs.content_w = new_w;
+                                            gs.content_h = new_h;
+                                            gs.device_name = find_monitor_device_name(new_idx);
+                                            gs.cached_mode_dims = Some((new_w, new_h));
+                                            gs.last_mode_poll = Instant::now();
                                             gs.output_idx = new_idx;
                                             gs.generation = next_gen;
                                         }
@@ -2865,8 +3114,24 @@ float4 ps_main(VSOut i) : SV_Target {
                         if external_idr {
                             pending_force_idr = true;
                         }
-                        let maybe_fresh = mailbox.0.lock().ok().and_then(|mut mb| mb.latest.take());
+                        let (maybe_fresh, mode_changed) = mailbox
+                            .0
+                            .lock()
+                            .ok()
+                            .map(|mut mb| {
+                                let mc = mb.mode_changed;
+                                mb.mode_changed = false;
+                                (mb.latest.take(), mc)
+                            })
+                            .unwrap_or((None, false));
                         let now_rel_100ns = (qpc_now_100ns() - t0_100ns).max(0);
+                        if mode_changed {
+                            if let Some((old_early, _)) = latest_early.take() {
+                                recycle_slot(old_early);
+                            }
+                            pending_force_idr = true;
+                            pacer.mark_forced_idr(now_rel_100ns);
+                        }
 
                         let mut to_submit: Option<(usize, i64, bool, bool)> = None; // (slot, rel_ts, force_idr, is_new_slot)
 
@@ -2966,7 +3231,7 @@ float4 ps_main(VSOut i) : SV_Target {
                                                         Vec::with_capacity(norm_rects.len());
                                                     for nr in norm_rects {
                                                         if let Some((l, t, r, b)) =
-                                                            nr.to_frame_rect(guard.src_w, guard.src_h)
+                                                            nr.to_frame_rect(guard.content_w, guard.content_h)
                                                         {
                                                             d3d_rects.push(RECT {
                                                                 left: l,
@@ -2992,7 +3257,7 @@ float4 ps_main(VSOut i) : SV_Target {
                                         }
                                         if let Some(ref ov) = overlay_source_cfg {
                                             if ov.is_clip_only_active() {
-                                                let (sw, sh) = (guard.src_w, guard.src_h);
+                                                let (sw, sh) = (guard.content_w, guard.content_h);
                                                 let dev = guard.device.clone();
                                                 let ctx = guard.context.clone();
                                                 let rtv_opt = guard.src_rtv.clone();
@@ -3779,6 +4044,32 @@ mod tests {
             .filter(|w| *w == aud)
             .count();
         assert_eq!(aud_count, 1);
+    }
+
+    #[test]
+    fn same_monitor_fullscreen_res_change_crops_and_fills_canvas() {
+        // CS2 1280x1024 4:3 Stretched inside a 1920x1080 texture pool on a 2560x1440 canvas.
+        let (src, dst) = compute_video_processor_rects(1920, 1080, 1280, 1024, 2560, 1440, true);
+        assert_eq!(src, (0, 0, 1280, 1024));
+        assert_eq!(dst, (0, 0, 2560, 1440));
+
+        // CS2 1280x1024 inside a 2560x1440 texture pool on a 2560x1440 canvas.
+        let (src2, dst2) = compute_video_processor_rects(2560, 1440, 1280, 1024, 2560, 1440, true);
+        assert_eq!(src2, (0, 0, 1280, 1024));
+        assert_eq!(dst2, (0, 0, 2560, 1440));
+
+        // Restored native 2560x1440 desktop.
+        let (src3, dst3) = compute_video_processor_rects(2560, 1440, 2560, 1440, 2560, 1440, false);
+        assert_eq!(src3, (0, 0, 2560, 1440));
+        assert_eq!(dst3, (0, 0, 2560, 1440));
+
+        // Different-aspect monitor hot-swap (3440x1440 ultrawide -> 2560x1440 canvas, fill_canvas=false)
+        // must remain aspect-preserving (letterboxed vertically) instead of stretching.
+        let (src4, dst4) = compute_video_processor_rects(3440, 1440, 3440, 1440, 2560, 1440, false);
+        assert_eq!(src4, (0, 0, 3440, 1440));
+        assert_eq!(dst4.0, 0);
+        assert_eq!(dst4.2, 2560);
+        assert!(dst4.1 > 0 && dst4.3 < 1440, "ultrawide hot-swap must letterbox: {dst4:?}");
     }
 
     #[cfg(windows)]
