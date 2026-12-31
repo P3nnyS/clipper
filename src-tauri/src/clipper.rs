@@ -494,6 +494,26 @@ pub fn build_gif_export_ffmpeg_args(
     let safe_speed = sanitize_export_speed(speed);
     let custom_speed = is_custom_export_speed(safe_speed);
 
+    let validate_range = |s: f64, e: f64, label: &str| -> Result<(), String> {
+        if !s.is_finite() || !e.is_finite() || s < 0.0 || e < 0.0 || e <= s {
+            return Err(format!("Invalid {label} range ({s}..{e})."));
+        }
+        Ok(())
+    };
+    if let Some(segs) = segments {
+        for seg in segs {
+            validate_range(seg.start_secs, seg.end_secs, "GIF segment")?;
+        }
+    } else {
+        validate_range(start_secs, end_secs, "GIF")?;
+    }
+
+    let (eff_start, eff_end) = if let Some([single]) = segments {
+        (single.start_secs, single.end_secs)
+    } else {
+        (start_secs, end_secs)
+    };
+
     let mut filter_parts = Vec::new();
     let mut current_v = if let Some(segs) = segments.filter(|s| s.len() > 1) {
         let mut concat_in = String::new();
@@ -518,7 +538,10 @@ pub fn build_gif_export_ffmpeg_args(
             if let (Some(rs), Some(re)) = (region.range_start_secs, region.range_end_secs) {
                 let kept: Vec<TimeRange> = match segments {
                     Some(list) if !list.is_empty() => list.to_vec(),
-                    _ => vec![TimeRange { start_secs, end_secs }],
+                    _ => vec![TimeRange {
+                        start_secs: eff_start,
+                        end_secs: eff_end,
+                    }],
                 };
                 Some(map_source_range_to_output_timeline(&kept, rs, re))
             } else {
@@ -560,10 +583,10 @@ pub fn build_gif_export_ffmpeg_args(
     ];
 
     if segments.map_or(true, |s| s.len() <= 1) {
-        let clip_len = (end_secs - start_secs).max(0.2);
+        let clip_len = (eff_end - eff_start).max(0.2);
         args.extend([
             "-ss".to_string(),
-            format!("{start_secs:.3}"),
+            format!("{eff_start:.3}"),
             "-t".to_string(),
             format!("{clip_len:.3}"),
         ]);
@@ -1352,9 +1375,14 @@ pub fn build_trim_ffmpeg_args_full(
                 }
             }
 
-            let target_plan = target_size_mb.and_then(|mb| {
-                calculate_target_video_bitrate_kbps(mb, out_clip_len, !effective_mute).ok()
-            });
+            let target_plan = match target_size_mb {
+                Some(mb) => Some(calculate_target_video_bitrate_kbps(
+                    mb,
+                    out_clip_len,
+                    !effective_mute,
+                )?),
+                None => None,
+            };
             if let Some(plan) = target_plan {
                 args.extend(build_target_size_encoder_args(
                     encoder_kind,
@@ -1732,9 +1760,14 @@ pub fn build_multi_segment_trim_ffmpeg_args_full(
         args.extend(["-map", "[aout]"].into_iter().map(str::to_string));
     }
 
-    let target_plan = target_size_mb.and_then(|mb| {
-        calculate_target_video_bitrate_kbps(mb, total_out_dur, include_audio).ok()
-    });
+    let target_plan = match target_size_mb {
+        Some(mb) => Some(calculate_target_video_bitrate_kbps(
+            mb,
+            total_out_dur,
+            include_audio,
+        )?),
+        None => None,
+    };
     if let Some(plan) = target_plan {
         args.extend(build_target_size_encoder_args(
             encoder_kind,
@@ -3032,7 +3065,9 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
     let max_storage_gb = settings.max_storage_gb;
     let include_screenshots = settings.storage_limit_include_screenshots;
     let started = std::time::Instant::now();
-    let app_prefix = foreground_app_prefix();
+    let app_prefix = tokio::task::spawn_blocking(foreground_app_prefix)
+        .await
+        .unwrap_or_else(|_| "Desktop".to_string());
 
     // Step 0: Guard against repeatedly saving the same frozen buffer while Paused.
     // Allows 1 rescue clip from a paused buffer, then warns clearly on subsequent F9 presses.
@@ -3050,13 +3085,18 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
     }
 
     // Post-trigger force-IDR flush so the active segment right up to `F9` closes onto
-    // disk (bounded to 1400 ms, polling every 40 ms without holding op_lock).
+    // disk (bounded to 1400 ms, polling every 40 ms without holding op_lock or blocking async workers).
     let flush_started = std::time::Instant::now();
     if was_running_at_trigger {
-        let initial_segs = recorder::list_segments_sorted(&buffer_dir);
-        let initial_last_idx = initial_segs
-            .last()
-            .and_then(|(p, _)| recorder::parse_segment_index(p));
+        let buf_init = buffer_dir.clone();
+        let initial_last_idx = tokio::task::spawn_blocking(move || {
+            recorder::list_segments_sorted(&buf_init)
+                .last()
+                .and_then(|(p, _)| recorder::parse_segment_index(p))
+        })
+        .await
+        .ok()
+        .flatten();
         app.state::<RecorderManager>().request_force_idr();
 
         let flush_deadline = flush_started + std::time::Duration::from_millis(1400);
@@ -3070,18 +3110,24 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
                 retries_left -= 1;
                 next_retry_at = now + std::time::Duration::from_millis(380);
             }
-            let cur = recorder::list_segments_sorted(&buffer_dir);
-            let advanced = match initial_last_idx {
-                Some(init_idx) => {
-                    let newest_idx = cur.last().and_then(|(p, _)| recorder::parse_segment_index(p));
-                    let init_nonempty = cur
-                        .iter()
-                        .find(|(p, _)| recorder::parse_segment_index(p) == Some(init_idx))
-                        .is_some_and(|(_, sz)| *sz > 0);
-                    newest_idx.is_some_and(|n| n > init_idx) && init_nonempty
+            let buf_poll = buffer_dir.clone();
+            let advanced = tokio::task::spawn_blocking(move || {
+                let cur = recorder::list_segments_sorted(&buf_poll);
+                match initial_last_idx {
+                    Some(init_idx) => {
+                        let newest_idx =
+                            cur.last().and_then(|(p, _)| recorder::parse_segment_index(p));
+                        let init_nonempty = cur
+                            .iter()
+                            .find(|(p, _)| recorder::parse_segment_index(p) == Some(init_idx))
+                            .is_some_and(|(_, sz)| *sz > 0);
+                        newest_idx.is_some_and(|n| n > init_idx) && init_nonempty
+                    }
+                    None => cur.len() >= 2 && cur[0].1 > 0,
                 }
-                None => cur.len() >= 2 && cur[0].1 > 0,
-            };
+            })
+            .await
+            .unwrap_or(false);
             if advanced {
                 break;
             }
@@ -3090,37 +3136,55 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
     let flush_ms = flush_started.elapsed().as_millis();
 
     // Step 1: Under RecorderManager's op_lock, freeze ALL completed valid MPEG-TS segments
-    // preserving original `seg_XXXXXX.ts` names for exact descending numeric selection.
-    let (snap_dir, frozen_segments, snapshot_guard) = {
+    // inside `spawn_blocking` so async workers never block on disk/hardlink I/O.
+    let (snap_dir, frozen_segments, snapshot_guard, output_path) = {
         let recorder = app.state::<RecorderManager>();
         let op_guard = recorder.lock_op().await;
         let is_recording = recorder.is_running();
-        let raw_segments = recorder::list_segments_sorted(&buffer_dir);
-        let selected: Vec<PathBuf> = select_completed_segments(raw_segments, is_recording, 0)
-            .into_iter()
-            .filter(|p| {
-                std::fs::metadata(p).map(|m| m.len() > 0).unwrap_or(false)
-                    && has_mpegts_sync_byte(p)
-            })
-            .collect();
-        crate::logger::info(&format!(
-            "Instant clip snapshot: flush_ms={flush_ms} completed_candidates={}",
-            selected.len()
-        ));
-        if selected.is_empty() {
-            drop(op_guard);
-            clear_saving_flag(app);
-            return Err(
-                "No completed recording segments yet. Wait a few seconds and try again."
-                    .to_string(),
-            );
-        }
-        if !is_recording {
-            recorder.set_paused_tail_saved(true);
-        }
+        let buf_snap = buffer_dir.clone();
+        let clips_root_for_path = clips_dir.clone();
+        let prefix_for_path = app_prefix.clone();
         let guard = recorder.acquire_snapshot_guard();
-        let (dir, frozen) = match freeze_segment_snapshot(&selected, &buffer_dir) {
-            Ok(pair) => pair,
+
+        let snap_res = tokio::task::spawn_blocking(move || -> Result<(PathBuf, Vec<PathBuf>, PathBuf), String> {
+            let raw_segments = recorder::list_segments_sorted(&buf_snap);
+            let selected: Vec<PathBuf> = select_completed_segments(raw_segments, is_recording, 0)
+                .into_iter()
+                .filter(|p| {
+                    std::fs::metadata(p).map(|m| m.len() > 0).unwrap_or(false)
+                        && has_mpegts_sync_byte(p)
+                })
+                .collect();
+            crate::logger::info(&format!(
+                "Instant clip snapshot: flush_ms={flush_ms} completed_candidates={}",
+                selected.len()
+            ));
+            if selected.is_empty() {
+                return Err(
+                    "No completed recording segments yet. Wait a few seconds and try again."
+                        .to_string(),
+                );
+            }
+            let (dir, frozen) = freeze_segment_snapshot(&selected, &buf_snap)?;
+            let clips_target_dir = library::clips_subdir(&clips_root_for_path);
+            if let Err(err) = std::fs::create_dir_all(&clips_target_dir) {
+                let _ = std::fs::remove_dir_all(&dir);
+                return Err(format!("Failed to create clips folder: {err}"));
+            }
+            let out_path = generate_unique_clip_path(&clips_target_dir, &prefix_for_path);
+            Ok((dir, frozen, out_path))
+        })
+        .await
+        .map_err(|err| format!("Snapshot task failed: {err}"));
+
+        let (dir, frozen, out_path) = match snap_res {
+            Ok(Ok(triple)) => triple,
+            Ok(Err(err)) => {
+                drop(guard);
+                drop(op_guard);
+                clear_saving_flag(app);
+                return Err(err);
+            }
             Err(err) => {
                 drop(guard);
                 drop(op_guard);
@@ -3128,18 +3192,13 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
                 return Err(err);
             }
         };
+        if !is_recording {
+            recorder.set_paused_tail_saved(true);
+        }
         drop(op_guard);
-        (dir, frozen, guard)
+        (dir, frozen, guard, out_path)
     };
 
-    // Reserve unique output filename inside `<root>/clips/` immediately so placeholder and final card match.
-    let clips_target_dir = library::clips_subdir(&clips_dir);
-    if let Err(err) = std::fs::create_dir_all(&clips_target_dir) {
-        let _ = std::fs::remove_dir_all(&snap_dir);
-        clear_saving_flag(app);
-        return Err(format!("Failed to create clips folder: {err}"));
-    }
-    let output_path = generate_unique_clip_path(&clips_target_dir, &app_prefix);
     let file_name = output_path
         .file_name()
         .and_then(|n| n.to_str())
@@ -3195,6 +3254,9 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
         let clips_dir_for_concat = clips_dir.clone();
         let output_for_concat = output_path.clone();
 
+        let favorite_ids = app_bg
+            .try_state::<crate::library_meta::LibraryMetaManager>()
+            .map(|m| m.favorite_ids());
         let result = tokio::task::spawn_blocking(move || -> Result<(ClipItem, usize, Vec<String>), String> {
             let work = (|| -> Result<(ClipItem, usize, Vec<String>), String> {
                 let all_infos = probe_segments_info(&ffmpeg_for_concat, &frozen_segments);
@@ -3262,11 +3324,12 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
                     &clips_dir_for_concat,
                     &output_for_concat,
                 )?;
-                let pruned_ids = library::enforce_storage_limit_with_options(
+                let pruned_ids = library::enforce_storage_limit_with_favorites(
                     &clips_dir_for_concat,
                     max_storage_gb,
                     include_screenshots,
                     Some(&output_for_concat),
+                    favorite_ids.as_ref(),
                 );
                 Ok((item, segs_used, pruned_ids))
             })();
@@ -4767,5 +4830,152 @@ mod tests {
         assert!(should_allow_instant_clip_trigger(true, true));
         assert!(should_allow_instant_clip_trigger(false, false)); // 1st rescue clip allowed
         assert!(!should_allow_instant_clip_trigger(false, true)); // 2nd+ blocked with notice
+    }
+
+    #[test]
+    fn rejects_invalid_target_size_mb_explicitly() {
+        let src = Path::new("C:\\clips\\in.mp4");
+        let dst = Path::new("C:\\clips\\out.mp4");
+        let err_low = build_trim_ffmpeg_args_full(
+            src,
+            dst,
+            0.0,
+            10.0,
+            TrimMode::FrameAccurate,
+            false,
+            EncoderKind::Libx264,
+            60,
+            crate::settings::QualityProfile::High,
+            Some((1920, 1080)),
+            None,
+            None,
+            FilterAccel::Cpu,
+            1,
+            None,
+            1.0,
+            Some(0.1),
+            false,
+        )
+        .unwrap_err();
+        assert!(err_low.contains("0.5 MB"), "unexpected error: {err_low}");
+
+        let err_nan = build_trim_ffmpeg_args_full(
+            src,
+            dst,
+            0.0,
+            10.0,
+            TrimMode::FrameAccurate,
+            false,
+            EncoderKind::Libx264,
+            60,
+            crate::settings::QualityProfile::High,
+            Some((1920, 1080)),
+            None,
+            None,
+            FilterAccel::Cpu,
+            1,
+            None,
+            1.0,
+            Some(f64::NAN),
+            false,
+        )
+        .unwrap_err();
+        assert!(err_nan.contains("0.5 MB"), "unexpected error: {err_nan}");
+
+        let segs = [TimeRange {
+            start_secs: 1.0,
+            end_secs: 5.0,
+        }];
+        let err_segs = build_multi_segment_trim_ffmpeg_args_full(
+            src,
+            dst,
+            &segs,
+            true,
+            false,
+            EncoderKind::Libx264,
+            60,
+            crate::settings::QualityProfile::High,
+            Some((1920, 1080)),
+            None,
+            None,
+            1,
+            None,
+            1.0,
+            Some(9999.0),
+            false,
+        )
+        .unwrap_err();
+        assert!(err_segs.contains("2048 MB"), "unexpected error: {err_segs}");
+    }
+
+    #[test]
+    fn gif_export_handles_single_segment_and_rejects_nan_or_negative() {
+        let src = Path::new("C:\\clips\\in.mp4");
+        let dst = Path::new("C:\\clips\\out.gif");
+
+        let single = [TimeRange {
+            start_secs: 4.5,
+            end_secs: 8.0,
+        }];
+        let args = build_gif_export_ffmpeg_args(
+            src,
+            dst,
+            0.0,
+            30.0,
+            Some(&single),
+            Some((1920, 1080)),
+            None,
+            1.0,
+            480,
+            15,
+        )
+        .unwrap();
+        let ss_pos = args.iter().position(|a| a == "-ss").unwrap();
+        let t_pos = args.iter().position(|a| a == "-t").unwrap();
+        assert_eq!(args[ss_pos + 1], "4.500");
+        assert_eq!(args[t_pos + 1], "3.500");
+
+        assert!(build_gif_export_ffmpeg_args(
+            src,
+            dst,
+            f64::NAN,
+            5.0,
+            None,
+            None,
+            None,
+            1.0,
+            480,
+            15
+        )
+        .is_err());
+        assert!(build_gif_export_ffmpeg_args(
+            src,
+            dst,
+            -1.0,
+            5.0,
+            None,
+            None,
+            None,
+            1.0,
+            480,
+            15
+        )
+        .is_err());
+        assert!(build_gif_export_ffmpeg_args(
+            src,
+            dst,
+            0.0,
+            10.0,
+            Some(&[TimeRange {
+                start_secs: 5.0,
+                end_secs: 5.0
+            }]),
+            None,
+            None,
+            1.0,
+            480,
+            15
+        )
+        .is_err());
     }
 }

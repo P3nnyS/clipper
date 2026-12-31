@@ -93,7 +93,11 @@ pub(crate) fn build_cf_dib_bytes(bgra: &[u8], width: u32, height: u32) -> Result
 }
 
 fn write_png_atomic(path: &Path, png_bytes: &[u8]) -> Result<(), String> {
-    let part = path.with_extension("part.png");
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let part = path.with_extension(format!("{nonce}.part.png"));
     std::fs::write(&part, png_bytes)
         .map_err(|err| format!("Failed to write screenshot file: {err}"))?;
     if let Err(err) = std::fs::rename(&part, path) {
@@ -101,6 +105,36 @@ fn write_png_atomic(path: &Path, png_bytes: &[u8]) -> Result<(), String> {
         return Err(format!("Failed to move screenshot to final location: {err}"));
     }
     Ok(())
+}
+
+fn paint_black_mask_rects_bgra(
+    bgra: &mut [u8],
+    width: u32,
+    height: u32,
+    rects: &[crate::privacy_mask::NormalizedMaskRect],
+) {
+    let row_stride = (width as usize) * 4;
+    for rect in rects {
+        let Some((x0, y0, x1, y1)) = rect.to_frame_rect(width, height) else {
+            continue;
+        };
+        let sx0 = (x0.max(0) as usize).min(width as usize);
+        let sy0 = (y0.max(0) as usize).min(height as usize);
+        let sx1 = (x1.max(0) as usize).min(width as usize);
+        let sy1 = (y1.max(0) as usize).min(height as usize);
+        for y in sy0..sy1 {
+            let row_base = y * row_stride;
+            for x in sx0..sx1 {
+                let off = row_base + x * 4;
+                if off + 3 < bgra.len() {
+                    bgra[off] = 0;
+                    bgra[off + 1] = 0;
+                    bgra[off + 2] = 0;
+                    bgra[off + 3] = 255;
+                }
+            }
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -156,7 +190,11 @@ mod imp {
             core::ptr::copy_nonoverlapping(dib.as_ptr(), dst.cast::<u8>(), dib.len());
             let _ = GlobalUnlock(hmem);
 
-            let _ = EmptyClipboard();
+            if EmptyClipboard().is_err() {
+                let _ = GlobalFree(Some(hmem));
+                let _ = CloseClipboard();
+                return Err("Failed to clear Windows clipboard.".to_string());
+            }
             let set_res = SetClipboardData(CF_DIB_FORMAT, Some(HANDLE(hmem.0)));
             let _ = CloseClipboard();
 
@@ -321,7 +359,18 @@ pub async fn capture_screenshot(app: &AppHandle) -> Result<ClipSavePayload, Stri
     let clips_dir_task = clips_dir.clone();
     let copy_to_clipboard = settings.copy_screenshot_to_clipboard;
     let started = Instant::now();
-    let app_prefix = clipper::foreground_app_prefix();
+    let app_prefix = tokio::task::spawn_blocking(clipper::foreground_app_prefix)
+        .await
+        .unwrap_or_else(|_| "Desktop".to_string());
+    let app_prefix_for_task = app_prefix.clone();
+    let privacy_mask_blacklist = if settings.privacy_blacklist_mode
+        == crate::settings::PrivacyBlacklistMode::Mask
+        && !settings.privacy_blacklist.is_empty()
+    {
+        settings.privacy_blacklist.clone()
+    } else {
+        Vec::new()
+    };
 
     let (target_idx, width, height, output_path) =
         tokio::task::spawn_blocking(move || -> Result<(u32, u32, u32, PathBuf), String> {
@@ -333,7 +382,20 @@ pub async fn capture_screenshot(app: &AppHandle) -> Result<ClipSavePayload, Stri
             let w = (mon.right - mon.left).max(1);
             let h = (mon.bottom - mon.top).max(1);
 
-            let bgra = imp::capture_rect_bgra(mon.left, mon.top, w, h)?;
+            let mut bgra = imp::capture_rect_bgra(mon.left, mon.top, w, h)?;
+            if !privacy_mask_blacklist.is_empty() {
+                let mut pid_cache = crate::privacy_mask::PidExeCache::new();
+                let snap = crate::privacy_mask::scan_all_monitors_window_masks(
+                    &monitors,
+                    &privacy_mask_blacklist,
+                    &mut pid_cache,
+                );
+                if let Some(rects) = snap.masks_by_monitor.get(&mon.output_idx) {
+                    if !rects.is_empty() {
+                        paint_black_mask_rects_bgra(&mut bgra, w as u32, h as u32, rects);
+                    }
+                }
+            }
             if copy_to_clipboard {
                 if let Ok(dib) = build_cf_dib_bytes(&bgra, w as u32, h as u32) {
                     let _ = imp::copy_dib_to_clipboard(&dib);
@@ -344,7 +406,8 @@ pub async fn capture_screenshot(app: &AppHandle) -> Result<ClipSavePayload, Stri
             let shots_dir = library::screenshots_subdir(&clips_dir_task);
             std::fs::create_dir_all(&shots_dir)
                 .map_err(|err| format!("Failed to create screenshots folder: {err}"))?;
-            let output_path = clipper::generate_unique_media_path(&shots_dir, &app_prefix, "png");
+            let output_path =
+                clipper::generate_unique_media_path(&shots_dir, &app_prefix_for_task, "png");
             write_png_atomic(&output_path, &png_bytes)?;
 
             Ok((mon.output_idx, w as u32, h as u32, output_path))
@@ -353,7 +416,7 @@ pub async fn capture_screenshot(app: &AppHandle) -> Result<ClipSavePayload, Stri
         .map_err(|err| format!("Screenshot task error: {err}"))??;
 
     // Trigger instant audio + capture-excluded corner badge (`WDA_EXCLUDEFROMCAPTURE` prevents leaks).
-    let label_prefix = clipper::foreground_app_prefix();
+    let label_prefix = app_prefix;
     if settings.sound_enabled {
         sound::play_clip_saved_chime(settings.sound_volume_pct, &settings.custom_sound_path);
     }
@@ -373,11 +436,15 @@ pub async fn capture_screenshot(app: &AppHandle) -> Result<ClipSavePayload, Stri
     let item = library::build_screenshot_item_in_root(&clips_dir, &output_path, width, height)?;
     let mut pruned_count = 0usize;
     if settings.storage_limit_include_screenshots && settings.max_storage_gb > 0 {
-        let pruned_ids = library::enforce_storage_limit_with_options(
+        let fav_ids = app
+            .try_state::<crate::library_meta::LibraryMetaManager>()
+            .map(|m| m.favorite_ids());
+        let pruned_ids = library::enforce_storage_limit_with_favorites(
             &clips_dir,
             settings.max_storage_gb,
             true,
             Some(&output_path),
+            fav_ids.as_ref(),
         );
         pruned_count = pruned_ids.len();
         if !pruned_ids.is_empty() {

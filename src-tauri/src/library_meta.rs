@@ -51,6 +51,30 @@ pub struct LibraryMetaStore {
     pub albums: Vec<Album>,
 }
 
+pub fn normalize_media_id_key(id: &str) -> String {
+    let norm = id.trim().replace('\\', "/");
+    #[cfg(windows)]
+    {
+        norm.to_ascii_lowercase()
+    }
+    #[cfg(not(windows))]
+    {
+        norm
+    }
+}
+
+fn find_entry_key(entries: &HashMap<String, MediaMetaEntry>, id: &str) -> Option<String> {
+    let trimmed = id.trim();
+    if entries.contains_key(trimmed) {
+        return Some(trimmed.to_string());
+    }
+    let needle = normalize_media_id_key(trimmed);
+    entries
+        .keys()
+        .find(|k| normalize_media_id_key(k) == needle)
+        .cloned()
+}
+
 pub struct LibraryMetaManager {
     path: PathBuf,
     store: Mutex<LibraryMetaStore>,
@@ -69,6 +93,19 @@ impl LibraryMetaManager {
         self.store
             .lock()
             .map(|g| g.entries.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn favorite_ids(&self) -> std::collections::HashSet<String> {
+        self.store
+            .lock()
+            .map(|g| {
+                g.entries
+                    .iter()
+                    .filter(|(_, entry)| entry.favorite)
+                    .map(|(k, _)| normalize_media_id_key(k))
+                    .collect()
+            })
             .unwrap_or_default()
     }
 
@@ -178,13 +215,13 @@ impl LibraryMetaManager {
             return;
         }
         if let Ok(mut guard) = self.store.lock() {
-            let mut changed = false;
-            for id in ids {
-                if guard.entries.remove(id).is_some() {
-                    changed = true;
-                }
-            }
-            if changed {
+            let needles: std::collections::HashSet<String> =
+                ids.iter().map(|id| normalize_media_id_key(id)).collect();
+            let before = guard.entries.len();
+            guard
+                .entries
+                .retain(|k, _| !needles.contains(&normalize_media_id_key(k)));
+            if guard.entries.len() != before {
                 let _ = save_library_meta(&self.path, &guard);
             }
         }
@@ -229,39 +266,42 @@ pub fn sanitize_tags(raw_tags: Vec<String>) -> Vec<String> {
 }
 
 pub fn set_favorite_in_store(store: &mut LibraryMetaStore, id: &str, favorite: bool) {
-    let key = id.trim();
-    if key.is_empty() {
+    let trimmed = id.trim();
+    if trimmed.is_empty() {
         return;
     }
-    let entry = store.entries.entry(key.to_string()).or_default();
+    let key = find_entry_key(&store.entries, trimmed).unwrap_or_else(|| trimmed.to_string());
+    let entry = store.entries.entry(key.clone()).or_default();
     entry.favorite = favorite;
     if entry.is_empty() {
-        store.entries.remove(key);
+        store.entries.remove(&key);
     }
 }
 
 pub fn set_tags_in_store(store: &mut LibraryMetaStore, id: &str, raw_tags: Vec<String>) {
-    let key = id.trim();
-    if key.is_empty() {
+    let trimmed = id.trim();
+    if trimmed.is_empty() {
         return;
     }
     let cleaned = sanitize_tags(raw_tags);
-    let entry = store.entries.entry(key.to_string()).or_default();
+    let key = find_entry_key(&store.entries, trimmed).unwrap_or_else(|| trimmed.to_string());
+    let entry = store.entries.entry(key.clone()).or_default();
     entry.tags = cleaned;
     if entry.is_empty() {
-        store.entries.remove(key);
+        store.entries.remove(&key);
     }
 }
 
 pub fn add_tag_in_store(store: &mut LibraryMetaStore, id: &str, raw_tag: &str) {
-    let key = id.trim();
+    let trimmed = id.trim();
     let Some(clean) = sanitize_tag(raw_tag) else {
         return;
     };
-    if key.is_empty() {
+    if trimmed.is_empty() {
         return;
     }
-    let entry = store.entries.entry(key.to_string()).or_default();
+    let key = find_entry_key(&store.entries, trimmed).unwrap_or_else(|| trimmed.to_string());
+    let entry = store.entries.entry(key).or_default();
     if entry.tags.len() >= MAX_TAGS_PER_ITEM {
         return;
     }
@@ -271,8 +311,8 @@ pub fn add_tag_in_store(store: &mut LibraryMetaStore, id: &str, raw_tag: &str) {
 }
 
 pub fn add_markers_in_store(store: &mut LibraryMetaStore, id: &str, raw_markers: Vec<f64>) {
-    let key = id.trim();
-    if key.is_empty() {
+    let trimmed = id.trim();
+    if trimmed.is_empty() {
         return;
     }
     let mut valid: Vec<f64> = raw_markers
@@ -283,7 +323,8 @@ pub fn add_markers_in_store(store: &mut LibraryMetaStore, id: &str, raw_markers:
     if valid.is_empty() {
         return;
     }
-    let entry = store.entries.entry(key.to_string()).or_default();
+    let key = find_entry_key(&store.entries, trimmed).unwrap_or_else(|| trimmed.to_string());
+    let entry = store.entries.entry(key).or_default();
     entry.markers.append(&mut valid);
     entry.markers.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     entry.markers.dedup_by(|a, b| (*a - *b).abs() < 0.05);
@@ -372,8 +413,8 @@ pub fn set_media_albums_in_store(
     id: &str,
     raw_album_ids: Vec<String>,
 ) {
-    let key = id.trim();
-    if key.is_empty() {
+    let trimmed = id.trim();
+    if trimmed.is_empty() {
         return;
     }
     let mut valid_ids: Vec<String> = Vec::new();
@@ -386,10 +427,11 @@ pub fn set_media_albums_in_store(
             valid_ids.push(aid.to_string());
         }
     }
-    let entry = store.entries.entry(key.to_string()).or_default();
+    let key = find_entry_key(&store.entries, trimmed).unwrap_or_else(|| trimmed.to_string());
+    let entry = store.entries.entry(key.clone()).or_default();
     entry.album_ids = valid_ids;
     if entry.is_empty() {
-        store.entries.remove(key);
+        store.entries.remove(&key);
     }
 }
 
@@ -403,11 +445,12 @@ pub fn bulk_add_to_album_in_store(
         return Err("Album not found.".to_string());
     }
     for raw_id in ids {
-        let key = raw_id.trim();
-        if key.is_empty() {
+        let trimmed = raw_id.trim();
+        if trimmed.is_empty() {
             continue;
         }
-        let entry = store.entries.entry(key.to_string()).or_default();
+        let key = find_entry_key(&store.entries, trimmed).unwrap_or_else(|| trimmed.to_string());
+        let entry = store.entries.entry(key).or_default();
         if !entry.album_ids.iter().any(|existing| existing == aid) {
             entry.album_ids.push(aid.to_string());
         }
@@ -425,30 +468,73 @@ pub fn bulk_remove_from_album_in_store(
         return Err("Album not found.".to_string());
     }
     for raw_id in ids {
-        let key = raw_id.trim();
-        if key.is_empty() {
+        let trimmed = raw_id.trim();
+        if trimmed.is_empty() {
             continue;
         }
-        let should_drop = if let Some(entry) = store.entries.get_mut(key) {
+        let Some(key) = find_entry_key(&store.entries, trimmed) else {
+            continue;
+        };
+        let should_drop = if let Some(entry) = store.entries.get_mut(&key) {
             entry.album_ids.retain(|existing| existing != aid);
             entry.is_empty()
         } else {
             false
         };
         if should_drop {
-            store.entries.remove(key);
+            store.entries.remove(&key);
         }
     }
     Ok(())
 }
 
+fn backup_corrupt_meta_file(path: &Path, reason: &str) {
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let fname = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(LIBRARY_META_FILE_NAME);
+    let mut backup = path.with_file_name(format!("{fname}.corrupt.{ts}.bak"));
+    if backup.exists() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        backup = path.with_file_name(format!("{fname}.corrupt.{ts}_{nanos}.bak"));
+    }
+    let res = std::fs::rename(path, &backup).or_else(|_| std::fs::copy(path, &backup).map(|_| ()));
+    match res {
+        Ok(()) => crate::logger::warn(&format!(
+            "Corrupt {fname} ({reason}); backed up to {}",
+            backup.display()
+        )),
+        Err(err) => crate::logger::warn(&format!(
+            "Corrupt {fname} ({reason}); backup failed: {err}"
+        )),
+    }
+}
+
 pub fn load_library_meta(path: &Path) -> LibraryMetaStore {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|raw| {
-            serde_json::from_str::<LibraryMetaStore>(raw.trim_start_matches('\u{feff}')).ok()
-        })
-        .unwrap_or_default()
+    if !path.is_file() {
+        return LibraryMetaStore::default();
+    }
+    let raw = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(err) => {
+            backup_corrupt_meta_file(path, &format!("read error: {err}"));
+            return LibraryMetaStore::default();
+        }
+    };
+    match serde_json::from_str::<LibraryMetaStore>(raw.trim_start_matches('\u{feff}')) {
+        Ok(store) => store,
+        Err(err) => {
+            backup_corrupt_meta_file(path, &format!("parse error: {err}"));
+            LibraryMetaStore::default()
+        }
+    }
 }
 
 pub fn save_library_meta(path: &Path, store: &LibraryMetaStore) -> Result<(), String> {
@@ -531,7 +617,7 @@ mod tests {
     }
 
     #[test]
-    fn falls_back_safely_when_library_meta_corrupt_or_missing() {
+    fn falls_back_safely_and_backs_up_when_library_meta_corrupt() {
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -544,6 +630,46 @@ mod tests {
         let store = load_library_meta(&file);
         assert!(store.entries.is_empty());
         assert!(store.albums.is_empty());
+
+        let backups: Vec<PathBuf> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("library_meta.json.corrupt.") && n.ends_with(".bak"))
+            })
+            .collect();
+        assert_eq!(backups.len(), 1, "corrupt metadata must be backed up to .bak");
+        assert_eq!(std::fs::read_to_string(&backups[0]).unwrap(), "{broken");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn cleans_and_updates_entries_case_insensitively_on_windows() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("clipper_libmeta_ci_{nonce}"));
+        let file = dir.join("library_meta.json");
+
+        let manager = LibraryMetaManager::load(file.clone());
+        let orig = "clips/Valorant_Ace.mp4";
+        let _ = manager.set_favorite(orig, true).unwrap();
+        let updated = manager
+            .set_tags("CLIPS\\VALORANT_ACE.MP4", vec!["Clutch".to_string()])
+            .unwrap();
+        assert_eq!(updated.len(), 1, "case-variant must reuse existing entry");
+        assert!(updated[orig].favorite);
+        assert_eq!(updated[orig].tags, vec!["Clutch"]);
+        assert!(manager.favorite_ids().contains("clips/valorant_ace.mp4"));
+
+        manager.remove_ids(&["clips/valorant_ace.mp4".to_string()]);
+        assert!(manager.snapshot().is_empty());
 
         let _ = std::fs::remove_dir_all(&dir);
     }
