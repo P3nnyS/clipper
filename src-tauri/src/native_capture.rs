@@ -1305,48 +1305,82 @@ mod imp {
                     output_views,
                     bt709_configured,
                 };
-                conv.clear_output_views();
+                // Clear all NV12 ring surfaces to TV-range BT.709 black via a safe Enable=true
+                // blit from a temporarily cleared src_bgra (zero Enable=false driver quirks).
+                let mut tmp_rtv: Option<ID3D11RenderTargetView> = None;
+                let _ = device.CreateRenderTargetView(src_bgra, None, Some(&mut tmp_rtv));
+                conv.clear_output_views(
+                    context,
+                    tmp_rtv.as_ref(),
+                    &src_rect,
+                    &dst_rect,
+                    src_w,
+                    src_h,
+                    dst_w,
+                    dst_h,
+                );
                 Ok(conv)
             }
         }
 
-        fn clear_output_views(&self) {
+        #[allow(clippy::too_many_arguments)]
+        fn clear_output_views(
+            &self,
+            context: &ID3D11DeviceContext,
+            src_rtv: Option<&ID3D11RenderTargetView>,
+            restore_src_rect: &RECT,
+            restore_dst_rect: &RECT,
+            tex_w: u32,
+            tex_h: u32,
+            canvas_w: u32,
+            canvas_h: u32,
+        ) {
+            let Some(rtv) = src_rtv else {
+                return;
+            };
+            let full_src = RECT {
+                left: 0,
+                top: 0,
+                right: tex_w as i32,
+                bottom: tex_h as i32,
+            };
+            let full_dst = RECT {
+                left: 0,
+                top: 0,
+                right: canvas_w as i32,
+                bottom: canvas_h as i32,
+            };
             unsafe {
-                let bg = D3D11_VIDEO_COLOR {
-                    Anonymous: D3D11_VIDEO_COLOR_0 {
-                        RGBA: D3D11_VIDEO_COLOR_RGBA {
-                            R: 0.0,
-                            G: 0.0,
-                            B: 0.0,
-                            A: 1.0,
-                        },
-                    },
-                };
+                context.ClearRenderTargetView(rtv, &[0.0, 0.0, 0.0, 1.0]);
                 self.video_context
-                    .VideoProcessorSetOutputBackgroundColor(&self.processor, false, &bg);
-                for ov in &self.output_views {
-                    let stream = D3D11_VIDEO_PROCESSOR_STREAM {
-                        Enable: false.into(),
-                        pInputSurface: core::mem::ManuallyDrop::new(Some(self.input_view.clone())),
-                        ..Default::default()
-                    };
-                    let streams = [stream];
-                    let _ = self.video_context.VideoProcessorBlt(
-                        &self.processor,
-                        ov,
-                        0,
-                        &streams,
-                    );
-                    let _ = core::mem::ManuallyDrop::into_inner(
-                        std::ptr::read(&streams[0].pInputSurface),
-                    );
+                    .VideoProcessorSetStreamSourceRect(&self.processor, 0, true, Some(&full_src));
+                self.video_context
+                    .VideoProcessorSetStreamDestRect(&self.processor, 0, true, Some(&full_dst));
+                self.video_context
+                    .VideoProcessorSetOutputTargetRect(&self.processor, true, Some(&full_dst));
+                for slot in 0..self.output_views.len() {
+                    let _ = self.convert_to_slot(slot);
                 }
+                self.video_context.VideoProcessorSetStreamSourceRect(
+                    &self.processor,
+                    0,
+                    true,
+                    Some(restore_src_rect),
+                );
+                self.video_context.VideoProcessorSetStreamDestRect(
+                    &self.processor,
+                    0,
+                    true,
+                    Some(restore_dst_rect),
+                );
             }
         }
 
         #[allow(clippy::too_many_arguments)]
         fn update_rects(
             &self,
+            context: &ID3D11DeviceContext,
+            src_rtv: Option<&ID3D11RenderTargetView>,
             tex_w: u32,
             tex_h: u32,
             content_w: u32,
@@ -1384,13 +1418,18 @@ mod imp {
             };
             unsafe {
                 self.video_context
-                    .VideoProcessorSetStreamSourceRect(&self.processor, 0, true, Some(&src_rect));
-                self.video_context
-                    .VideoProcessorSetStreamDestRect(&self.processor, 0, true, Some(&dst_rect));
-                self.video_context
                     .VideoProcessorSetOutputTargetRect(&self.processor, true, Some(&target_rect));
             }
-            self.clear_output_views();
+            self.clear_output_views(
+                context,
+                src_rtv,
+                &src_rect,
+                &dst_rect,
+                tex_w,
+                tex_h,
+                canvas_w,
+                canvas_h,
+            );
         }
 
         fn convert_to_slot(&self, slot: usize) -> Result<(), String> {
@@ -2442,6 +2481,8 @@ float4 ps_main(VSOut i) : SV_Target {
                                                         let fill_canvas =
                                                             active_w != guard.desktop_w || active_h != guard.desktop_h;
                                                         guard.converter.update_rects(
+                                                            &guard.context,
+                                                            guard.src_rtv.as_ref(),
                                                             guard.src_w,
                                                             guard.src_h,
                                                             active_w,
@@ -4354,8 +4395,12 @@ mod tests {
             .filter(|l| !l.trim().is_empty() && !l.contains("non monotonically increasing dts to muxer"))
             .collect();
 
-        assert!(ffprobe.is_file(), "ffprobe required for sparse packet check");
-        let dur_out = std::process::Command::new(&ffprobe)
+        let ffprobe_bin = if ffprobe.is_file() {
+            ffprobe
+        } else {
+            std::path::PathBuf::from("ffprobe")
+        };
+        let dur_out = std::process::Command::new(&ffprobe_bin)
             .args([
                 "-v",
                 "error",
@@ -4378,7 +4423,7 @@ mod tests {
         let aud_dur = durs[1];
         let ratio = vid_dur / aud_dur.max(0.001);
 
-        let pkt_out = std::process::Command::new(&ffprobe)
+        let pkt_out = std::process::Command::new(&ffprobe_bin)
             .args([
                 "-v",
                 "error",
