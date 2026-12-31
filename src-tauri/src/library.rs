@@ -1556,8 +1556,32 @@ pub fn move_to_recycle_bin(target: &Path) -> Result<(), String> {
     std::fs::remove_file(target).map_err(|err| format!("Failed to delete clip: {err}"))
 }
 
+pub fn is_allowed_media_delete_path(clips_dir: &Path, canonical_path: &Path) -> Result<(), String> {
+    if !canonical_path.is_file() {
+        return Err("Refusing to delete a directory or non-file path.".to_string());
+    }
+    let ext = canonical_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase());
+    if !matches!(ext.as_deref(), Some("mp4" | "png" | "gif")) {
+        return Err("Refusing to delete unsupported file type (only .mp4, .png, .gif allowed).".to_string());
+    }
+    if let Ok(canon_root) = clips_dir.canonicalize() {
+        if let Ok(rel) = canonical_path.strip_prefix(&canon_root) {
+            if let Some(first) = rel.components().next() {
+                if first.as_os_str().to_string_lossy().eq_ignore_ascii_case(THUMBS_DIR_NAME) {
+                    return Err("Refusing to delete files inside .thumbs cache.".to_string());
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn delete_clip(clips_dir: &Path, target_path: &Path) -> Result<(), String> {
     let canonical = ensure_path_within_dir(clips_dir, target_path)?;
+    is_allowed_media_delete_path(clips_dir, &canonical)?;
     move_to_recycle_bin(&canonical)?;
     remove_cached_sidecars(clips_dir, &canonical);
     if let Ok(mut cache) = metadata_cache().lock() {
@@ -3187,6 +3211,32 @@ mod tests {
         assert!(!old_shot.exists());
         assert!(!old_gif.exists());
         assert!(new_mp4.is_file());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn delete_clip_rejects_directories_non_media_and_thumbs() {
+        let nonce = unique_temp_nonce();
+        let root = std::env::temp_dir().join(format!("clipper_delete_guard_{nonce}"));
+        let clips = clips_subdir(&root);
+        let thumbs = root.join(THUMBS_DIR_NAME);
+        std::fs::create_dir_all(&clips).unwrap();
+        std::fs::create_dir_all(&thumbs).unwrap();
+
+        let txt = clips.join("notes.txt");
+        let thumb_png = thumbs.join("shot.png");
+        let valid_mp4 = clips.join("clip.mp4");
+        std::fs::write(&txt, b"hello").unwrap();
+        std::fs::write(&thumb_png, b"png").unwrap();
+        std::fs::write(&valid_mp4, b"mp4").unwrap();
+
+        assert!(delete_clip(&root, &root).is_err());
+        assert!(delete_clip(&root, &clips).is_err());
+        assert!(delete_clip(&root, &thumbs).is_err());
+        assert!(delete_clip(&root, &txt).is_err());
+        assert!(delete_clip(&root, &thumb_png).is_err());
+        assert!(is_allowed_media_delete_path(&root, &valid_mp4.canonicalize().unwrap()).is_ok());
 
         let _ = std::fs::remove_dir_all(&root);
     }

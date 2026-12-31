@@ -1,0 +1,68 @@
+THIRD-PARTY NOTICES
+===================
+
+This distribution of Clipper includes third-party open-source software components.
+Clipper's own source code is licensed under the MIT License (see LICENSE).
+
+
+1. Clipper
+----------
+License: MIT License (see LICENSE)
+Copyright (c) 2026 Clipper Contributors
+Source: https://github.com/P3nnyS/clipper
+
+
+2. FFmpeg (bundled sidecar: ffmpeg.exe)
+---------------------------------------
+Version: ffmpeg version 9.1-essentials_build-www.gyan.dev
+Copyright (c) 2000-2026 the FFmpeg developers
+Built with: gcc 16.2.0 (Rev6, Built by MSYS2 project)
+License: GNU General Public License v3.0 (GPLv3) — see LICENSES/GPL-3.0.txt
+
+Because this FFmpeg binary is compiled with `--enable-gpl --enable-version3`
+(including GPL components such as libx264, libx265, and libxvid), the FFmpeg
+binary itself is redistributed under the terms of the GNU General Public License
+version 3 (GPLv3). Clipper invokes FFmpeg solely as a separate external process
+(sidecar executable) via command-line arguments and local pipes/sockets.
+
+Configuration summary:
+  --enable-gpl --enable-version3 --enable-static --disable-w32threads
+  --disable-autodetect --enable-libx264 --enable-libx265 --enable-libxvid
+  --enable-libaom --enable-libvpx --enable-libopus --enable-libmp3lame
+  --enable-libvorbis --enable-libwebp --enable-libfreetype --enable-libass
+  --enable-mediafoundation --enable-amf --enable-nvenc --enable-nvdec
+  --enable-d3d11va --enable-d3d12va --enable-dxva2 --enable-libvpl
+  (Full exact build flags are printed by running: ffmpeg.exe -version)
+
+Corresponding source code & build scripts:
+  - Official FFmpeg source code: https://ffmpeg.org/download.html
+  - Official FFmpeg repository:  https://github.com/FFmpeg/FFmpeg
+  - gyan.dev Windows builds:     https://www.gyan.dev/ffmpeg/builds/
+  - gyan.dev build repository:   https://github.com/GyanD/codexffmpeg
+
+Written offer / GPLv3 compliance:
+The complete corresponding source code for the bundled FFmpeg build is available
+from the official FFmpeg and gyan.dev links listed above and is governed by
+LICENSES/GPL-3.0.txt.
+
+
+3. Frontend & Desktop Framework Dependencies
+--------------------------------------------
+- Tauri v2 (@tauri-apps/api, tauri, tauri-plugin-*): MIT / Apache-2.0
+  https://github.com/tauri-apps/tauri
+- React / React DOM: MIT
+  https://github.com/facebook/react
+- Lucide Icons (lucide-react): ISC
+  https://github.com/lucide-icons/lucide
+- Tailwind CSS: MIT
+  https://github.com/tailwindlabs/tailwindcss
+
+
+4. Key Rust Dependencies
+------------------------
+- windows / windows-core (Microsoft): MIT / Apache-2.0
+- webview2-com: MIT
+- tokio: MIT
+- serde / serde_json: MIT / Apache-2.0
+- thiserror: MIT / Apache-2.0
+- png: MIT / Apache-2.0

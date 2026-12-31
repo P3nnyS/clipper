@@ -218,6 +218,25 @@ pub fn scale_wav_volume(raw_wav: &[u8], volume_pct: u32) -> Result<Vec<u8>, Stri
     Ok(out)
 }
 
+pub fn validate_custom_sound_path(raw: &str) -> Result<(), String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    if crate::settings::is_unc_path(trimmed) {
+        return Err("Network UNC paths are not allowed for custom sound files.".to_string());
+    }
+    let path = Path::new(trimmed);
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase());
+    if ext.as_deref() != Some("wav") {
+        return Err("Only .wav files are supported for custom confirmation sounds.".to_string());
+    }
+    Ok(())
+}
+
 fn load_wav_bytes(custom_path: &str) -> Result<Vec<u8>, String> {
     let trimmed = custom_path.trim();
     if trimmed.is_empty() {
@@ -225,12 +244,13 @@ fn load_wav_bytes(custom_path: &str) -> Result<Vec<u8>, String> {
         return Ok(DEFAULT_WAV.get_or_init(build_default_chime_wav).clone());
     }
 
+    validate_custom_sound_path(trimmed)?;
     let path = Path::new(trimmed);
-    if !path.is_file() {
+    let meta = std::fs::metadata(path)
+        .map_err(|_| format!("Custom sound file not found: {trimmed}"))?;
+    if !meta.is_file() {
         return Err(format!("Custom sound file not found: {trimmed}"));
     }
-    let meta = std::fs::metadata(path)
-        .map_err(|err| format!("Failed to read sound file metadata: {err}"))?;
     if meta.len() > 10 * 1024 * 1024 {
         return Err("Custom WAV file is too large (max 10 MB).".to_string());
     }

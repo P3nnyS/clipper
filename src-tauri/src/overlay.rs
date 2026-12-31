@@ -48,14 +48,23 @@ pub fn compute_overlay_origin(
 }
 
 /// Decodes a PNG byte slice into tightly-packed 8-bit RGBA pixels using the existing `png` crate.
+/// Validates `width`/`height` (`1..=4096`) strictly BEFORE allocating the pixel buffer.
 pub fn decode_png_rgba_bytes(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut reader = decoder.read_info().ok()?;
+    let header_info = reader.info();
+    if header_info.width == 0
+        || header_info.height == 0
+        || header_info.width > 4096
+        || header_info.height > 4096
+    {
+        return None;
+    }
     let buf_size = reader.output_buffer_size()?;
     let mut raw = vec![0u8; buf_size];
     let info = reader.next_frame(&mut raw).ok()?;
-    if info.width == 0 || info.height == 0 {
+    if info.width == 0 || info.height == 0 || info.width > 4096 || info.height > 4096 {
         return None;
     }
     let slice = &raw[..info.buffer_size()];
@@ -83,9 +92,43 @@ pub fn decode_png_rgba_bytes(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     Some((info.width, info.height, rgba))
 }
 
+const MAX_OVERLAY_FILE_BYTES: u64 = 16 * 1024 * 1024;
+
+pub fn validate_overlay_image_path(raw: &str, allowed_exts: &[&str]) -> Result<(), String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    if crate::settings::is_unc_path(trimmed) {
+        return Err("Network UNC paths are not allowed for overlay images.".to_string());
+    }
+    let path = Path::new(trimmed);
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase());
+    if !ext
+        .as_deref()
+        .is_some_and(|e| allowed_exts.contains(&e))
+    {
+        return Err("Unsupported image extension for overlay icon.".to_string());
+    }
+    let meta = std::fs::metadata(path)
+        .map_err(|_| "Selected image file was not found.".to_string())?;
+    if !meta.is_file() {
+        return Err("Selected image file was not found.".to_string());
+    }
+    if meta.len() > MAX_OVERLAY_FILE_BYTES {
+        return Err("Selected image file is too large (max 16 MB).".to_string());
+    }
+    Ok(())
+}
+
 fn load_overlay_icon(custom_image_path: &str) -> Option<(u32, u32, Vec<u8>)> {
     let trimmed = custom_image_path.trim();
-    if !trimmed.is_empty() {
+    if !trimmed.is_empty()
+        && validate_overlay_image_path(trimmed, &["png"]).is_ok()
+    {
         if let Ok(bytes) = std::fs::read(trimmed) {
             if let Some(decoded) = decode_png_rgba_bytes(&bytes) {
                 return Some(decoded);
@@ -167,9 +210,10 @@ pub fn import_overlay_image_to_png(
     source_path: &Path,
     icons_dir: &Path,
 ) -> Result<PathBuf, String> {
-    if !source_path.is_file() {
-        return Err("Selected image file was not found.".to_string());
-    }
+    validate_overlay_image_path(
+        &source_path.to_string_lossy(),
+        &["png", "jpg", "jpeg", "webp", "bmp"],
+    )?;
     std::fs::create_dir_all(icons_dir)
         .map_err(|err| format!("Failed to create overlay icons folder: {err}"))?;
 
@@ -856,7 +900,7 @@ mod tests {
         MonitorInfo {
             output_idx: 1,
             device_name: "\\\\.\\DISPLAY2".to_string(),
-            display_name: "PHL 223V5".to_string(),
+            display_name: "Monitor B".to_string(),
             width: 1920,
             height: 1080,
             refresh_hz: 60,

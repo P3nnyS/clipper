@@ -266,7 +266,7 @@
   "settings.version": "Versi",
   "settings.activeEncoder": "Encoder Aktif",
   "settings.stage": "Rilis",
-  "settings.releaseLabel": "v0.3.0 · Stabil",
+  "settings.releaseLabel": "v0.4.0 · Stabil",
   "hotkey.press": "Tekan tombol…",
   "hotkey.hint": "Esc untuk batal",
   "hotkey.invalid": "Gunakan Ctrl/Alt/Shift + tombol atau F1–F12.",

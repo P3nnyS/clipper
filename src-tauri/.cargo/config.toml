@@ -1,0 +1,6 @@
+# Keeps release builds stripped of symbols and avoids embedding local paths.
+# For full cross-machine `--remap-path-prefix` scrubbing of USERPROFILE, CARGO_HOME,
+# and workspace paths (without hardcoding usernames in Git), build with:
+#   powershell -ExecutionPolicy Bypass -File scripts/build-release.ps1
+[profile.release]
+strip = "symbols"

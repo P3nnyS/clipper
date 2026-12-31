@@ -11,13 +11,13 @@ A **100% local-first**, open-source Windows clipping studio for games and deskto
 
 ---
 
-## Highlights (v0.3.0)
+## Highlights (v0.3.1)
 
 - **Anti-Cheat Safe, Zero-Copy Native WGC Engine:** Captures through official Windows `Windows.Graphics.Capture` + `D3D11` + hardware H.264 `Media Foundation` MFT (zero DLL injection, zero DXGI `Present` hooks, zero game memory access) with automatic `ddagrab` / `gdigrab` fallback. Uses real monotonic QPC timestamps, full **BT.709** color metadata, and locked **30 / 60 / 90 / 120 FPS** (up to **120 s** rolling ring buffer plus **Manual Recording** and **Bookmarks**).
 - **Zero-Drop In-Session `Auto Focus`:** Tracks the active monitor seamlessly during both **Buffer Recording** and **Manual Recording** without restarting FFmpeg, MFT, or WASAPI audio streams (preserving real-clock continuity and `temp_buffer` segments). Automatically falls back to the primary display if a monitor is unplugged.
 - **3-Track MP4 Audio & Pro Mic Controls:** Records **Track 1 (`Mix`)**, **Track 2 (`System`)**, and **Track 3 (`Microphone`)** simultaneously at **48 kHz stereo AAC** so Discord/Windows playback works out of the box while keeping isolated stems for editing. Includes a dedicated input device picker, live level meter, up to **400% microphone gain**, and noise-gated **Mic Boost** (with automatic fallback to single-track when only one source is enabled or toggled off).
 - **Full-Featured Video & Screenshot Editor:**
-  - Independent System & Microphone volume mixer for multi-track clips with cached **FFmpeg live preview & export** for **`2009 Headset`** and **`Dogshit Mic`** presets (zero Web Audio glitches).
+  - Independent System & Microphone volume mixer for multi-track clips with cached **FFmpeg live preview & export** for **`2009 Headset`** and **`Crunchy Mic`** presets (zero Web Audio glitches).
   - Frame-accurate or lossless trimming, `Split` / `Cut Out` / `Undo`, filmstrip & 120-point audio waveform cache, **`Crop`**, **`Spotlight`**, **`Focus Zoom`**, **`Target Size`** export (exact MB budget for sharing), playback **speed** export, and short **`GIF`** export.
   - Mouse wheel (`deltaY`/`deltaX`) and drag-to-scroll bottom **`OTHER CLIPS`** / **`OTHER SCREENSHOTS`** switcher strips with RTL compatibility.
 - **Optional Clip-Only D3D11 `Input Overlay`:** Zero-hook, read-only keyboard & mouse overlay rendered in a 2× supersampled modern style. Defaults to **`Clip Only`** mode (hidden on your monitor, composited directly into the captured D3D11 frame so it appears even in Exclusive Fullscreen without distraction), with an optional `Screen & Clip` mode.
@@ -44,19 +44,19 @@ A **100% local-first**, open-source Windows clipping studio for games and deskto
 | **Default Language** | `en` (`English (US)`) *(22 languages available)* |
 | **Capture Engine** | `Native WGC` (`D3D11` + HW H.264 MFT, `ddagrab` / `gdigrab` fallback) |
 | **Frame Rate / Buffer** | `30 / 60 / 90 / 120 FPS` · `10–120 s` *(default `30 FPS`, `30 s`)* |
-| **Quality Profile** | `High` (`CQ 20`, `192 kbps` AAC; `256 kbps` in Ultra) |
+| **Quality Profile** | `High` (`CQ 23` live / `CQ 22` export, `192 kbps` AAC; `256 kbps` in Ultra) |
 | **Audio Mode** | `3-Track MP4` (`Mix`, `System`, `Microphone`) *(default enabled)* |
 | **Storage Root** | `%USERPROFILE%\Videos\Clipper` *(`clips/`, `screenshots/`, `recordings/`, `exports/`)* |
-| **Thumbnails & Caches** | `<Storage Root>\.thumbs\` *(hidden on Windows)* |
+| **Thumbnails & Caches** | Per-subfolder `.thumbs\` *(e.g. `clips\.thumbs\`, `recordings\.thumbs\`, hidden on Windows)* |
 | **Settings File** | `%APPDATA%\com.clipper.desktop\settings.json` |
 | **Logs & Ring Buffer** | `%LOCALAPPDATA%\com.clipper.desktop\logs\clipper.log` · `temp_buffer\` *(deleted on exit)* |
 
 ---
 
-## Installation & Distribution (v0.3.0)
+## Installation & Distribution (v0.3.1)
 
-1. **Installer:** `Clipper_0.3.0_x64-setup.exe` (NSIS, streamlined English setup wizard, `currentUser`, bundled `ffmpeg.exe`, automatically terminates running `clipper.exe` / `ffmpeg.exe` before upgrade; all 22 languages remain built into the app).
-2. **Portable:** `Clipper_0.3.0_x64-portable.zip` (extract and run `clipper.exe` alongside `ffmpeg.exe`).
+1. **Installer:** `Clipper_0.3.1_x64-setup.exe` (NSIS, streamlined English setup wizard, `currentUser`, bundled `ffmpeg.exe`, license notices included, automatically terminates the running `clipper.exe` process tree via `taskkill /F /IM clipper.exe /T` before upgrade; all 22 languages remain built into the app).
+2. **Portable:** `Clipper_0.3.1_x64-portable.zip` (extract and run `clipper.exe` alongside `ffmpeg.exe`, `LICENSE`, `LICENSES/GPL-3.0.txt`, and `THIRD_PARTY_NOTICES.txt`).
 3. **Checksums:** Verify downloads against `SHA256SUMS.txt` attached to the release.
 
 ---
@@ -94,6 +94,6 @@ npm run tauri build
 
 ## License
 
-Licensed under the [MIT License](LICENSE).
+Clipper's own source code is licensed under the [MIT License](LICENSE).
 
-> **Note:** The `ffmpeg.exe` binary is governed by GPLv3/LGPLv3 and is not hosted in this repository; download it separately when building from source.
+> **Third-Party / FFmpeg Notice:** Release packages bundle a static Windows **essentials** build of `ffmpeg.exe` (compiled with `--enable-gpl --enable-version3` by gyan.dev), which is redistributed under **GNU GPL v3** (`LICENSES/GPL-3.0.txt`). See [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) for full details and corresponding source links. In this Git repository, `ffmpeg.exe` is excluded via `.gitignore` due to GitHub's 100 MB limit and downloaded separately when building from source.

@@ -545,9 +545,83 @@ pub fn save_settings(path: &Path, settings: &AppSettings) -> Result<(), String> 
     Ok(())
 }
 
+/// Returns true for UNC network paths (`\\server\share`, `//server/share`, `\\?\UNC\...`).
+/// Local verbatim paths (`\\?\C:\...`) return false.
+pub fn is_unc_path(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let normalized = trimmed.replace('/', "\\");
+    let upper = normalized.to_ascii_uppercase();
+    if upper.starts_with("\\\\?\\UNC\\") {
+        return true;
+    }
+    if upper.starts_with("\\\\?\\") || upper.starts_with("\\\\.\\") {
+        return false;
+    }
+    normalized.starts_with("\\\\")
+}
+
+/// Validates a user-selected `clipsDir`, rejecting UNC shares, drive roots (`C:\`),
+/// and sensitive Windows system directories (`Windows`, `System32`, `Program Files`, `ProgramData`).
+pub fn validate_clips_dir_path(raw: &str) -> Result<(), String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Storage directory cannot be empty.".to_string());
+    }
+    if is_unc_path(trimmed) {
+        return Err("Network UNC paths are not allowed for the storage folder.".to_string());
+    }
+    let cleaned = trimmed.strip_prefix("\\\\?\\").unwrap_or(trimmed);
+    let path = Path::new(cleaned);
+    let has_normal_segment = path
+        .components()
+        .any(|c| matches!(c, std::path::Component::Normal(_)));
+    if !has_normal_segment {
+        return Err("Drive root directories (e.g. C:\\) cannot be used as the storage folder.".to_string());
+    }
+
+    let norm = cleaned
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_ascii_lowercase();
+    let mut forbidden_prefixes: Vec<String> = vec![
+        "c:\\windows".to_string(),
+        "c:\\program files".to_string(),
+        "c:\\program files (x86)".to_string(),
+        "c:\\programdata".to_string(),
+    ];
+    for var in ["WINDIR", "SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramData"] {
+        if let Ok(val) = std::env::var(var) {
+            let v = val
+                .replace('/', "\\")
+                .trim_end_matches('\\')
+                .to_ascii_lowercase();
+            if !v.is_empty() && !forbidden_prefixes.contains(&v) {
+                forbidden_prefixes.push(v);
+            }
+        }
+    }
+    for prefix in forbidden_prefixes {
+        if norm == prefix || norm.starts_with(&format!("{prefix}\\")) {
+            return Err("System directories cannot be used as the storage folder.".to_string());
+        }
+    }
+    Ok(())
+}
+
 /// Ensures the configured clips directory is allowed by Tauri's asset protocol for video playback.
 pub fn grant_clips_dir_asset_scope(app: &AppHandle, clips_dir: &Path) {
     let _ = app.asset_protocol_scope().allow_directory(clips_dir, true);
+}
+
+/// Revokes a previously granted clips directory unless it is identical to or an ancestor of `new_dir`.
+pub fn revoke_old_clips_dir_asset_scope(app: &AppHandle, old_dir: &Path, new_dir: &Path) {
+    if old_dir == new_dir || new_dir.starts_with(old_dir) {
+        return;
+    }
+    let _ = app.asset_protocol_scope().forbid_directory(old_dir, true);
 }
 
 #[cfg(test)]
@@ -728,5 +802,25 @@ mod tests {
         assert!(!is_non_divisor_fps(90, 180));
         assert!(is_non_divisor_fps(120, 180));
         assert!(!is_non_divisor_fps(120, 60)); // exceeds Hz (handled by separate cap warning)
+    }
+
+    #[test]
+    fn rejects_unc_drive_root_and_system_dirs_for_clips_dir_and_sound() {
+        assert!(is_unc_path("\\\\server\\share\\clips"));
+        assert!(is_unc_path("//server/share/clips"));
+        assert!(is_unc_path("\\\\?\\UNC\\server\\share\\clips"));
+        assert!(!is_unc_path("\\\\?\\C:\\Videos\\Clipper"));
+
+        assert!(validate_clips_dir_path("\\\\server\\share\\clips").is_err());
+        assert!(validate_clips_dir_path("C:\\").is_err());
+        assert!(validate_clips_dir_path("D:\\").is_err());
+        assert!(validate_clips_dir_path("C:\\Windows\\System32").is_err());
+        assert!(validate_clips_dir_path("C:\\Program Files\\Clipper").is_err());
+        assert!(validate_clips_dir_path("C:\\Users\\Demo\\Videos\\Clipper").is_ok());
+
+        assert!(crate::sound::validate_custom_sound_path("\\\\server\\share\\chime.wav").is_err());
+        assert!(crate::sound::validate_custom_sound_path("C:\\Sounds\\not_wav.exe").is_err());
+        assert!(crate::sound::validate_custom_sound_path("C:\\Sounds\\chime.wav").is_ok());
+        assert!(crate::sound::validate_custom_sound_path("").is_ok());
     }
 }

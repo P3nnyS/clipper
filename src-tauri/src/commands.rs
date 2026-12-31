@@ -97,6 +97,19 @@ pub async fn update_settings(
     let new_manual_hotkey = patch.manual_record_hotkey.clone();
     let new_bookmark_hotkey = patch.bookmark_hotkey.clone();
     let new_clips_dir = patch.clips_dir.clone();
+    if let Some(ref dir_str) = new_clips_dir {
+        settings::validate_clips_dir_path(dir_str).map_err(AppError::Settings)?;
+    }
+    if let Some(ref snd) = patch.custom_sound_path {
+        if !snd.trim().is_empty() {
+            sound::validate_custom_sound_path(snd).map_err(AppError::Settings)?;
+        }
+    }
+    if let Some(ref img) = patch.overlay_custom_image_path {
+        if !img.trim().is_empty() {
+            overlay::validate_overlay_image_path(img, &["png"]).map_err(AppError::Settings)?;
+        }
+    }
     let cleared_overlay_image = patch
         .overlay_custom_image_path
         .as_deref()
@@ -259,9 +272,20 @@ pub async fn update_settings(
         }
     };
 
+    if changed_hotkey || changed_shot_hotkey || changed_manual_hotkey || changed_bookmark_hotkey {
+        let (clip_ok, shot_ok, manual_ok, bm_ok) = hotkey::ensure_all_registered(&app);
+        let st = app.state::<AppState>();
+        st.set_hotkey_registered(clip_ok);
+        st.set_screenshot_hotkey_registered(shot_ok);
+        st.set_manual_record_hotkey_registered(manual_ok);
+        st.set_bookmark_hotkey_registered(bm_ok);
+    }
+
     if new_clips_dir.is_some() {
+        let old_path = PathBuf::from(&prev.clips_dir);
         let path = PathBuf::from(&updated.clips_dir);
         let _ = library::ensure_media_subdirs(&path);
+        settings::revoke_old_clips_dir_asset_scope(&app, &old_path, &path);
         settings::grant_clips_dir_asset_scope(&app, &path);
         let _ = app.emit(CLIPS_CHANGED_EVENT, ());
     }
@@ -923,19 +947,24 @@ pub fn preview_overlay(
     app: AppHandle,
     scale_pct: Option<u32>,
     custom_image_path: Option<String>,
-) {
+) -> Result<(), AppError> {
     let state = app.state::<AppState>();
     let settings = state.current_settings();
+    let img_path = custom_image_path.unwrap_or(settings.overlay_custom_image_path);
+    if !img_path.trim().is_empty() {
+        overlay::validate_overlay_image_path(&img_path, &["png"]).map_err(AppError::Settings)?;
+    }
     let s = crate::i18n::strings(&settings.language);
     let subtitle = format!("{} s · {}", settings.clip_duration_secs, s.preview_label);
     overlay::show_overlay_badge(
         state.active_output_idx(),
         settings.overlay_corner,
         scale_pct.unwrap_or(settings.overlay_scale_pct),
-        custom_image_path.unwrap_or(settings.overlay_custom_image_path),
+        img_path,
         s.clip_saved_title.to_string(),
         subtitle,
     );
+    Ok(())
 }
 
 #[tauri::command]

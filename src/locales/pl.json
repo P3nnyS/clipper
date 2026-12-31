@@ -266,7 +266,7 @@
   "settings.version": "Wersja",
   "settings.activeEncoder": "Aktywny koder",
   "settings.stage": "Wydanie",
-  "settings.releaseLabel": "v0.3.0 · Stabilne",
+  "settings.releaseLabel": "v0.4.0 · Stabilne",
   "hotkey.press": "Naciśnij klawisze…",
   "hotkey.hint": "Esc aby anulować",
   "hotkey.invalid": "Użyj Ctrl/Alt/Shift + klawisz lub F1–F12.",

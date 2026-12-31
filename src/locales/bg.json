@@ -266,7 +266,7 @@
   "settings.version": "Версия",
   "settings.activeEncoder": "Енкодер",
   "settings.stage": "Издание",
-  "settings.releaseLabel": "v0.3.0 · Стабилна",
+  "settings.releaseLabel": "v0.4.0 · Стабилна",
   "hotkey.press": "Натиснете клавиши…",
   "hotkey.hint": "Esc за отказ",
   "hotkey.invalid": "Ctrl/Alt/Shift + клавиш или F1–F12.",
