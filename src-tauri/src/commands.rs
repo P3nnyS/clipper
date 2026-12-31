@@ -637,9 +637,10 @@ pub async fn pick_clips_directory(app: AppHandle) -> Result<Option<String>, AppE
 }
 
 #[tauri::command]
-pub async fn prepare_single_track_audio_preview(
+pub async fn prepare_mic_effect_preview(
     app: AppHandle,
     source_path: String,
+    effect: crate::clipper::MicEffect,
 ) -> Result<String, AppError> {
     let state = app.state::<AppState>();
     let ffmpeg_path = state
@@ -648,28 +649,12 @@ pub async fn prepare_single_track_audio_preview(
     let clips_dir = PathBuf::from(state.current_settings().clips_dir);
     let source = PathBuf::from(source_path);
     let out = tokio::task::spawn_blocking(move || {
-        library::ensure_single_track_audio_preview(&ffmpeg_path, &clips_dir, &source)
+        library::ensure_mic_effect_preview(&ffmpeg_path, &clips_dir, &source, effect)
     })
     .await
     .map_err(|err| AppError::Clip(err.to_string()))?
     .map_err(AppError::Clip)?;
     Ok(out.to_string_lossy().into_owned())
-}
-
-#[tauri::command]
-pub async fn read_audio_preview_bytes(
-    app: AppHandle,
-    path: String,
-) -> Result<tauri::ipc::Response, AppError> {
-    let clips_dir = PathBuf::from(app.state::<AppState>().current_settings().clips_dir);
-    let target = PathBuf::from(path);
-    let bytes = tokio::task::spawn_blocking(move || {
-        library::read_audio_preview_bytes(&clips_dir, &target)
-    })
-    .await
-    .map_err(|err| AppError::Clip(err.to_string()))?
-    .map_err(AppError::Clip)?;
-    Ok(tauri::ipc::Response::new(bytes))
 }
 
 #[tauri::command]

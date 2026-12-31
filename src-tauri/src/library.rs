@@ -407,6 +407,24 @@ pub fn mix_audio_cache_path_for(clips_dir: &Path, clip_path: &Path) -> PathBuf {
     base.join(THUMBS_DIR_NAME).join(format!("{stem}_mix.m4a"))
 }
 
+pub fn mic_effect_audio_cache_path_for(
+    clips_dir: &Path,
+    clip_path: &Path,
+    effect: clipper::MicEffect,
+) -> Option<PathBuf> {
+    let suffix = match effect {
+        clipper::MicEffect::Off => return None,
+        clipper::MicEffect::Headset2009 => "_mic_hs2009.m4a",
+        clipper::MicEffect::DogshitMic => "_mic_dogshit.m4a",
+    };
+    let base = media_base_dir(clips_dir, clip_path);
+    let stem = clip_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("clip");
+    Some(base.join(THUMBS_DIR_NAME).join(format!("{stem}{suffix}")))
+}
+
 pub(crate) fn remove_cached_sidecars(clips_dir: &Path, clip_path: &Path) {
     // Only video files (.mp4) own `.thumbs/<stem>.*` sidecars; deleting `Foo.png` or `Foo.gif`
     // must never delete `Foo.mp4`'s cached thumbnail, filmstrip, or waveform files.
@@ -426,7 +444,16 @@ pub(crate) fn remove_cached_sidecars(clips_dir: &Path, clip_path: &Path) {
         system_audio_cache_path_for(clips_dir, clip_path),
         mic_audio_cache_path_for(clips_dir, clip_path),
         mix_audio_cache_path_for(clips_dir, clip_path),
-    ] {
+    ]
+    .into_iter()
+    .chain(
+        [
+            clipper::MicEffect::Headset2009,
+            clipper::MicEffect::DogshitMic,
+        ]
+        .into_iter()
+        .filter_map(|fx| mic_effect_audio_cache_path_for(clips_dir, clip_path, fx)),
+    ) {
         if candidate.is_file() {
             let _ = std::fs::remove_file(candidate);
         }
@@ -804,17 +831,134 @@ pub fn ensure_single_track_audio_preview(
     Ok(out_m4a)
 }
 
-/// Reads a validated cached audio file inside `clips_dir` as raw bytes for `blob:` Web Audio playback.
-pub fn read_audio_preview_bytes(clips_dir: &Path, audio_path: &Path) -> Result<Vec<u8>, String> {
-    let canonical = ensure_path_within_dir(clips_dir, audio_path)?;
-    let ext = canonical
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|s| s.to_ascii_lowercase());
-    if !matches!(ext.as_deref(), Some("m4a") | Some("aac") | Some("mp4")) {
-        return Err("Unsupported audio preview format.".to_string());
+/// Generates (or returns cached) FFmpeg-processed preview audio (`_mic_hs2009.m4a` or
+/// `_mic_dogshit.m4a`) using the exact same filter chain as MP4 export so native HTML5 `<audio>`
+/// playback matches export 100% with zero WebView2 `AudioContext` stuttering.
+pub fn ensure_mic_effect_preview(
+    ffmpeg_path: &Path,
+    clips_dir: &Path,
+    source_path: &Path,
+    effect: clipper::MicEffect,
+) -> Result<PathBuf, String> {
+    let filter_chain = clipper::mic_effect_filter_chain(effect)
+        .ok_or_else(|| "Effect is Off; use original audio track.".to_string())?;
+    let canonical = ensure_path_within_dir(clips_dir, source_path)?;
+    let out_m4a = strip_verbatim_prefix(
+        &mic_effect_audio_cache_path_for(clips_dir, &canonical, effect)
+            .ok_or_else(|| "Invalid mic effect.".to_string())?,
+    );
+    if let Some(parent) = out_m4a.parent() {
+        let _ = std::fs::create_dir_all(parent);
+        set_hidden_attribute(parent);
     }
-    std::fs::read(&canonical).map_err(|err| format!("Failed to read audio preview: {err}"))
+
+    let meta = std::fs::metadata(&canonical)
+        .map_err(|err| format!("Failed to read clip metadata: {err}"))?;
+    let src_mtime = meta.modified().ok();
+    let cache_fresh = out_m4a.is_file()
+        && std::fs::metadata(&out_m4a)
+            .map(|m| {
+                m.len() > 0
+                    && src_mtime.map_or(true, |sm| m.modified().ok().is_some_and(|cm| cm >= sm))
+            })
+            .unwrap_or(false);
+    if cache_fresh {
+        return Ok(out_m4a);
+    }
+
+    let media = probe_media_metadata_cached(
+        ffmpeg_path,
+        &canonical,
+        meta.len(),
+        file_modified_nanos(&meta),
+    );
+    let input_path = if media.audio_track_count >= 3 {
+        let cached_mic = strip_verbatim_prefix(&mic_audio_cache_path_for(clips_dir, &canonical));
+        let mic_ok = cached_mic.is_file()
+            && std::fs::metadata(&cached_mic)
+                .map(|m| {
+                    m.len() > 0
+                        && src_mtime.map_or(true, |sm| m.modified().ok().is_some_and(|cm| cm >= sm))
+                })
+                .unwrap_or(false);
+        if mic_ok {
+            cached_mic
+        } else {
+            let nonce = unique_temp_nonce();
+            let part = cached_mic.with_extension(format!("{nonce}.part.m4a"));
+            let mut extract = Command::new(ffmpeg_path);
+            extract
+                .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+                .arg(&canonical)
+                .args(["-map", "0:a:2", "-vn", "-c:a", "copy", "-movflags", "+faststart"])
+                .arg(&part)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped());
+            configure_background_command(&mut extract);
+            let ex_out = extract
+                .output()
+                .map_err(|err| format!("Failed to extract mic track: {err}"))?;
+            if !ex_out.status.success() || !part.is_file() {
+                let _ = std::fs::remove_file(&part);
+                return Err("Failed to extract Track 3 (Microphone) for preview.".to_string());
+            }
+            std::fs::rename(&part, &cached_mic).map_err(|err| {
+                let _ = std::fs::remove_file(&part);
+                format!("Failed to save cached mic track: {err}")
+            })?;
+            cached_mic
+        }
+    } else {
+        ensure_single_track_audio_preview(ffmpeg_path, clips_dir, &canonical)?
+    };
+
+    let nonce = unique_temp_nonce();
+    let part_m4a = out_m4a.with_extension(format!("{nonce}.part.m4a"));
+    let mut cmd = Command::new(ffmpeg_path);
+    cmd.args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+        .arg(&input_path)
+        .args([
+            "-vn",
+            "-af",
+            filter_chain,
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-ar",
+            "48000",
+            "-ac",
+            "2",
+            "-movflags",
+            "+faststart",
+        ])
+        .arg(&part_m4a)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    configure_background_command(&mut cmd);
+
+    let out = cmd.output().map_err(|err| {
+        let _ = std::fs::remove_file(&part_m4a);
+        format!("Failed to render mic effect preview: {err}")
+    })?;
+    if !out.status.success()
+        || !part_m4a.is_file()
+        || std::fs::metadata(&part_m4a).map(|m| m.len() == 0).unwrap_or(true)
+    {
+        let _ = std::fs::remove_file(&part_m4a);
+        let detail = String::from_utf8_lossy(&out.stderr);
+        return Err(format!(
+            "FFmpeg mic effect preview error: {}",
+            detail.trim()
+        ));
+    }
+    std::fs::rename(&part_m4a, &out_m4a).map_err(|err| {
+        let _ = std::fs::remove_file(&part_m4a);
+        format!("Failed to store mic effect preview: {err}")
+    })?;
+    Ok(out_m4a)
 }
 
 /// Extracts a lossless PNG frame at `time_secs` from `source_path` into `clips_dir`.
@@ -2828,6 +2972,74 @@ mod tests {
     }
 
     #[cfg(windows)]
+    #[test]
+    fn caches_mic_effect_previews_and_cleans_sidecars() {
+        let Some(ffmpeg) = crate::ffmpeg::resolve_sidecar_path() else {
+            return;
+        };
+        let nonce = unique_temp_nonce();
+        let root = std::env::temp_dir().join(format!("clipper_mic_fx_cache_{nonce}"));
+        let clips = clips_subdir(&root);
+        std::fs::create_dir_all(&clips).unwrap();
+        let src_mp4 = clips.join("Voice_2026-12-31_18-00-00.mp4");
+
+        let mk = Command::new(&ffmpeg)
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=size=320x180:rate=30:duration=2",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:sample_rate=48000:duration=2",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "128k",
+                "-shortest",
+            ])
+            .arg(&src_mp4)
+            .status()
+            .expect("create synthetic mp4");
+        assert!(mk.success());
+
+        for fx in [clipper::MicEffect::Headset2009, clipper::MicEffect::DogshitMic] {
+            let t0 = std::time::Instant::now();
+            let first = ensure_mic_effect_preview(&ffmpeg, &root, &src_mp4, fx)
+                .expect("render mic fx preview");
+            let cold_ms = t0.elapsed().as_millis();
+            assert!(first.is_file() && std::fs::metadata(&first).unwrap().len() > 500);
+
+            let t1 = std::time::Instant::now();
+            let second = ensure_mic_effect_preview(&ffmpeg, &root, &src_mp4, fx)
+                .expect("cache hit mic fx preview");
+            let warm_ms = t1.elapsed().as_millis();
+            assert_eq!(first, second);
+            println!("MIC_FX_PREVIEW_CACHE fx={fx:?} cold_ms={cold_ms} warm_ms={warm_ms}");
+        }
+
+        let hs_path = mic_effect_audio_cache_path_for(&root, &src_mp4, clipper::MicEffect::Headset2009).unwrap();
+        let ds_path = mic_effect_audio_cache_path_for(&root, &src_mp4, clipper::MicEffect::DogshitMic).unwrap();
+        let mix_path = mix_audio_cache_path_for(&root, &src_mp4);
+        assert!(hs_path.is_file() && ds_path.is_file() && mix_path.is_file());
+
+        remove_cached_sidecars(&root, &src_mp4);
+        assert!(!hs_path.exists() && !ds_path.exists() && !mix_path.exists());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn encodes_shfileop_path_without_verbatim_prefix_and_double_null_terminated() {
         let raw = PathBuf::from(r"\\?\E:\Clipper\clips\Test Clip.mp4");
