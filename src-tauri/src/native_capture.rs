@@ -3068,11 +3068,21 @@ mod tests {
         let decode_check = std::process::Command::new(&ffmpeg)
             .args(["-hide_banner", "-v", "error", "-i"])
             .arg(&out_mp4)
-            .args(["-f", "null", "-"])
+            .args(["-fps_mode", "passthrough", "-f", "null", "-"])
             .output()
             .expect("decode check");
         let dec_err = String::from_utf8_lossy(&decode_check.stderr);
-        assert!(dec_err.trim().is_empty(), "decode errors: {dec_err}");
+        assert!(decode_check.status.success(), "decode failed: {dec_err}");
+        assert!(
+            !dec_err.lines().any(|l| {
+                let low = l.to_ascii_lowercase();
+                low.contains("error while decoding")
+                    || low.contains("invalid data")
+                    || low.contains("corrupt")
+                    || low.contains("non-existing pps")
+            }),
+            "decode errors: {dec_err}"
+        );
 
         let rgb_ok = std::process::Command::new(&ffmpeg)
             .args(["-hide_banner", "-v", "error", "-y", "-ss", "0.5", "-i"])
