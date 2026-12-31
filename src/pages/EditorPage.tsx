@@ -37,6 +37,7 @@ import {
   releaseVideoElement,
   useVideoPlayback,
 } from "../hooks/useVideoPlayback";
+import { useHorizontalStripScroll } from "../hooks/useHorizontalStripScroll";
 import { useI18n } from "../i18n";
 import {
   exportGif,
@@ -171,7 +172,6 @@ export function EditorPage({
   const syncedAudioRefs = useRef<Array<HTMLAudioElement | null>>([]);
   const audioPanelRef = useRef<HTMLDivElement | null>(null);
   const timelineRef = useRef<HTMLDivElement | null>(null);
-  const stripScrollRef = useRef<HTMLDivElement | null>(null);
   const shortcutsRef = useRef<HTMLDivElement | null>(null);
   const activeDragRef = useRef<
     "start" | "end" | "playhead" | "effect-start" | "effect-end" | "effect-band" | null
@@ -244,8 +244,6 @@ export function EditorPage({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [releaseVideoForOverwrite, setReleaseVideoForOverwrite] = useState(false);
-  const [canScrollLeft, setCanScrollLeft] = useState(false);
-  const [canScrollRight, setCanScrollRight] = useState(false);
 
   const [segments, setSegments] = useState<EditorSegment[]>([]);
   segmentsRef.current = segments;
@@ -263,6 +261,15 @@ export function EditorPage({
     () => clips.filter((item) => item.mediaKind !== "screenshot" && !item.isProcessing),
     [clips],
   );
+  const {
+    stripRef: stripScrollRef,
+    isDragging: isStripDragging,
+    canScrollLeft,
+    canScrollRight,
+    canScroll,
+    scrollByStep: scrollStrip,
+    stripEventProps,
+  } = useHorizontalStripScroll(videoClips.length);
   const clip =
     (selectedClip && selectedClip.mediaKind !== "screenshot" && !selectedClip.isProcessing
       ? selectedClip
@@ -638,30 +645,6 @@ export function EditorPage({
       window.removeEventListener("keydown", onEsc);
     };
   }, [shortcutsOpen, audioPanelOpen]);
-
-  // Track horizontal overflow state on the OTHER CLIPS strip
-  const updateStripScrollState = useCallback(() => {
-    const el = stripScrollRef.current;
-    if (!el) {
-      setCanScrollLeft(false);
-      setCanScrollRight(false);
-      return;
-    }
-    setCanScrollLeft(el.scrollLeft > 4);
-    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
-  }, []);
-
-  useEffect(() => {
-    updateStripScrollState();
-    window.addEventListener("resize", updateStripScrollState);
-    return () => window.removeEventListener("resize", updateStripScrollState);
-  }, [videoClips.length, updateStripScrollState]);
-
-  const scrollStrip = (direction: -1 | 1) => {
-    const el = stripScrollRef.current;
-    if (!el) return;
-    el.scrollBy({ left: direction * 240, behavior: "smooth" });
-  };
 
   const handleSplitAtPlayhead = useCallback(() => {
     if (duration <= 0) return;
@@ -2918,8 +2901,13 @@ export function EditorPage({
           <div className="relative" dir="ltr">
             <div
               ref={stripScrollRef}
-              onScroll={updateStripScrollState}
-              className="flex gap-2 overflow-x-auto pb-0.5"
+              {...stripEventProps}
+              className={cn(
+                "flex gap-2 overflow-x-auto pb-1 select-none",
+                isStripDragging
+                  ? "cursor-grabbing [&>button]:cursor-grabbing"
+                  : canScroll && "cursor-grab [&>button]:cursor-grab",
+              )}
             >
               {videoClips.map((item) => {
                 const selected = item.id === clip.id;
@@ -2939,7 +2927,12 @@ export function EditorPage({
                   >
                     <div className="relative h-9 w-16 shrink-0 overflow-hidden rounded bg-[#080a0d]">
                       {thumb ? (
-                        <img src={thumb} alt="" className="h-full w-full object-cover" />
+                        <img
+                          src={thumb}
+                          alt=""
+                          draggable={false}
+                          className="h-full w-full object-cover"
+                        />
                       ) : (
                         <div className="flex h-full w-full items-center justify-center text-ink-subtle">
                           <Film className="h-3.5 w-3.5" />

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   CheckCircle2,
@@ -11,6 +11,7 @@ import {
   RotateCcw,
 } from "lucide-react";
 import { CropOverlay } from "./CropOverlay";
+import { useHorizontalStripScroll } from "../../hooks/useHorizontalStripScroll";
 import { useI18n } from "../../i18n";
 import {
   copyCroppedScreenshotToClipboard,
@@ -67,7 +68,6 @@ export function ScreenshotCropView({
 }: ScreenshotCropViewProps) {
   const { t } = useI18n();
   const imgRef = useRef<HTMLImageElement | null>(null);
-  const stripScrollRef = useRef<HTMLDivElement | null>(null);
 
   const shot = selectedScreenshot ?? screenshots[0] ?? null;
 
@@ -82,29 +82,16 @@ export function ScreenshotCropView({
   const [isCopying, setIsCopying] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [canScrollLeft, setCanScrollLeft] = useState(false);
-  const [canScrollRight, setCanScrollRight] = useState(false);
 
-  const updateStripScrollState = useCallback(() => {
-    const el = stripScrollRef.current;
-    if (!el) {
-      setCanScrollLeft(false);
-      setCanScrollRight(false);
-      return;
-    }
-    setCanScrollLeft(el.scrollLeft > 4);
-    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
-  }, []);
-
-  useEffect(() => {
-    updateStripScrollState();
-    window.addEventListener("resize", updateStripScrollState);
-    return () => window.removeEventListener("resize", updateStripScrollState);
-  }, [screenshots.length, updateStripScrollState]);
-
-  const scrollStrip = (direction: -1 | 1) => {
-    stripScrollRef.current?.scrollBy({ left: direction * 240, behavior: "smooth" });
-  };
+  const {
+    stripRef: stripScrollRef,
+    isDragging: isStripDragging,
+    canScrollLeft,
+    canScrollRight,
+    canScroll,
+    scrollByStep: scrollStrip,
+    stripEventProps,
+  } = useHorizontalStripScroll(screenshots.length);
 
   useEffect(() => {
     setRegion(DEFAULT_SHOT_CROP);
@@ -412,8 +399,13 @@ export function ScreenshotCropView({
           <div className="relative" dir="ltr">
             <div
               ref={stripScrollRef}
-              onScroll={updateStripScrollState}
-              className="flex gap-2 overflow-x-auto pb-0.5"
+              {...stripEventProps}
+              className={cn(
+                "flex gap-2 overflow-x-auto pb-1 select-none",
+                isStripDragging
+                  ? "cursor-grabbing [&>button]:cursor-grabbing"
+                  : canScroll && "cursor-grab [&>button]:cursor-grab",
+              )}
             >
               {screenshots.map((item) => {
                 const selected = item.id === shot.id;
@@ -445,7 +437,13 @@ export function ScreenshotCropView({
                     )}
                   >
                     <div className="relative h-9 w-16 shrink-0 overflow-hidden rounded bg-[#080a0d]">
-                      <img src={thumbUrl} alt="" loading="lazy" className="h-full w-full object-cover" />
+                      <img
+                        src={thumbUrl}
+                        alt=""
+                        loading="lazy"
+                        draggable={false}
+                        className="h-full w-full object-cover"
+                      />
                       <span className="absolute bottom-0.5 end-0.5 rounded bg-black/80 px-1 py-px font-mono text-[8px] font-medium tabular-nums text-white">
                         {resBadge}
                       </span>
