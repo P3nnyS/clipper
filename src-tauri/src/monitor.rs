@@ -599,7 +599,7 @@ mod tests {
             MonitorInfo {
                 output_idx: 0,
                 device_name: "\\\\.\\DISPLAY1".to_string(),
-                display_name: "VG27AQ3A".to_string(),
+                display_name: "Monitor A".to_string(),
                 width: 2560,
                 height: 1440,
                 refresh_hz: 180,
@@ -612,7 +612,7 @@ mod tests {
             MonitorInfo {
                 output_idx: 1,
                 device_name: "\\\\.\\DISPLAY2".to_string(),
-                display_name: "PHL 223V5".to_string(),
+                display_name: "Monitor B".to_string(),
                 width: 1920,
                 height: 1080,
                 refresh_hz: 60,
