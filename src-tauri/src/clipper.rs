@@ -107,6 +107,29 @@ fn parse_graph_audio_layout_error(stderr: &str) -> Vec<(usize, usize)> {
 }
 
 /// Optional per-export audio adjustments (multi-track System/Mic gains, fades, normalize).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum MicEffect {
+    #[default]
+    #[serde(rename = "off")]
+    Off,
+    #[serde(rename = "headset_2009")]
+    Headset2009,
+    #[serde(rename = "dogshit_mic")]
+    DogshitMic,
+}
+
+pub fn mic_effect_filter_chain(effect: MicEffect) -> Option<&'static str> {
+    match effect {
+        MicEffect::Off => None,
+        MicEffect::Headset2009 => Some(
+            "aresample=11025,aresample=48000,highpass=f=300,lowpass=f=3200,acompressor=threshold=-24dB:ratio=6:makeup=6dB,alimiter=limit=0.90:level=disabled",
+        ),
+        MicEffect::DogshitMic => Some(
+            "aresample=8000,aresample=48000,highpass=f=380,lowpass=f=2600,acrusher=bits=5:mode=log:aa=0,volume=14dB,alimiter=limit=0.86:level=disabled",
+        ),
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AudioMixOptions {
@@ -118,6 +141,7 @@ pub struct AudioMixOptions {
     pub fade_in_secs: f64,
     pub fade_out_secs: f64,
     pub normalize_audio: bool,
+    pub mic_effect: MicEffect,
 }
 
 impl Default for AudioMixOptions {
@@ -131,6 +155,7 @@ impl Default for AudioMixOptions {
             fade_in_secs: 0.0,
             fade_out_secs: 0.0,
             normalize_audio: false,
+            mic_effect: MicEffect::Off,
         }
     }
 }
@@ -138,7 +163,7 @@ impl Default for AudioMixOptions {
 pub fn has_custom_audio_mix(opts: AudioMixOptions, is_multi_track: bool) -> bool {
     let fade_in = opts.fade_in_secs.is_finite() && opts.fade_in_secs > 0.01;
     let fade_out = opts.fade_out_secs.is_finite() && opts.fade_out_secs > 0.01;
-    if fade_in || fade_out || opts.normalize_audio {
+    if fade_in || fade_out || opts.normalize_audio || opts.mic_effect != MicEffect::Off {
         return true;
     }
     if is_multi_track {
@@ -241,11 +266,17 @@ pub fn build_export_audio_filter_chain(
                 chains.push(format!("[{sys_in}]volume={g:.2}[as_g]"));
                 "[as_g]".to_string()
             };
-            let mic_src = if mic_pct == 100 {
+            let mut mic_parts: Vec<String> = Vec::new();
+            if let Some(fx) = mic_effect_filter_chain(opts.mic_effect) {
+                mic_parts.push(fx.to_string());
+            }
+            if mic_pct != 100 {
+                mic_parts.push(format!("volume={:.2}", mic_pct as f64 / 100.0));
+            }
+            let mic_src = if mic_parts.is_empty() {
                 format!("[{mic_in}]")
             } else {
-                let g = mic_pct as f64 / 100.0;
-                chains.push(format!("[{mic_in}]volume={g:.2}[am_g]"));
+                chains.push(format!("[{mic_in}]{}[am_g]", mic_parts.join(",")));
                 "[am_g]".to_string()
             };
             chains.push(format!(
@@ -259,6 +290,11 @@ pub fn build_export_audio_filter_chain(
                 (mic_in, mic_pct)
             };
             let mut filters = Vec::new();
+            if !sys_on && mic_on {
+                if let Some(fx) = mic_effect_filter_chain(opts.mic_effect) {
+                    filters.push(fx.to_string());
+                }
+            }
             if pct != 100 {
                 filters.push(format!("volume={:.2}", pct as f64 / 100.0));
             }
@@ -277,6 +313,9 @@ pub fn build_export_audio_filter_chain(
             needs_limiter = true;
         }
         let mut filters = Vec::new();
+        if let Some(fx) = mic_effect_filter_chain(opts.mic_effect) {
+            filters.push(fx.to_string());
+        }
         if pct != 100 {
             filters.push(format!("volume={:.2}", pct as f64 / 100.0));
         }
@@ -4241,6 +4280,7 @@ mod tests {
             fade_in_secs: 0.5,
             fade_out_secs: 1.0,
             normalize_audio: true,
+            mic_effect: MicEffect::Off,
         };
         assert!(has_custom_audio_mix(mix, true));
         let mix_args = build_trim_ffmpeg_args_full(
@@ -4286,6 +4326,78 @@ mod tests {
                 .unwrap();
         assert!(single_chain.contains("[0:a:0]volume=1.20,afade=t=in:st=0:d=0.50,alimiter=limit=0.95[aout]"));
         assert!(!single_chain.contains("amix"));
+
+        // 2009 Headset & Dogshit Mic apply ONLY to Track 3 (0:a:2) on multi-track clips.
+        let hs_mix = AudioMixOptions {
+            mic_effect: MicEffect::Headset2009,
+            ..Default::default()
+        };
+        assert!(has_custom_audio_mix(hs_mix, true));
+        let hs_chain =
+            build_export_audio_filter_chain(hs_mix, true, "0:a:1", "0:a:2", "0:a:0", 8.0, "aout")
+                .unwrap();
+        assert!(hs_chain.contains("[0:a:1][am_g]amix"));
+        assert!(hs_chain.contains("[0:a:2]aresample=11025,aresample=48000,highpass=f=300,lowpass=f=3200"));
+        assert!(hs_chain.contains("alimiter=limit=0.90:level=disabled[am_g]"));
+
+        let ds_mix = AudioMixOptions {
+            mic_effect: MicEffect::DogshitMic,
+            ..Default::default()
+        };
+        let ds_chain =
+            build_export_audio_filter_chain(ds_mix, true, "0:a:1", "0:a:2", "0:a:0", 8.0, "aout")
+                .unwrap();
+        assert!(ds_chain.contains("[0:a:2]aresample=8000,aresample=48000,highpass=f=380,lowpass=f=2600,acrusher=bits=5:mode=log:aa=0,volume=14dB,alimiter=limit=0.86:level=disabled[am_g]"));
+
+        // Single-track legacy applies mic effect to main audio track (0:a:0).
+        let ds_single =
+            build_export_audio_filter_chain(ds_mix, false, "0:a:1", "0:a:2", "0:a:0", 8.0, "aout")
+                .unwrap();
+        assert!(ds_single.contains("[0:a:0]aresample=8000,aresample=48000"));
+        assert!(ds_single.contains("acrusher=bits=5:mode=log:aa=0"));
+
+        // Execute real FFmpeg render verification on synthetic audio for both presets.
+        if let Some(ffmpeg) = crate::ffmpeg::resolve_sidecar_path() {
+            for (fx, name, limit_lin) in [
+                (MicEffect::Headset2009, "hs2009", 0.905f64),
+                (MicEffect::DogshitMic, "dogshit", 0.865f64),
+            ] {
+                let chain = mic_effect_filter_chain(fx).unwrap();
+                let out = std::process::Command::new(&ffmpeg)
+                    .args([
+                        "-hide_banner",
+                        "-nostats",
+                        "-f",
+                        "lavfi",
+                        "-i",
+                        "sine=frequency=440:sample_rate=48000:duration=1",
+                        "-af",
+                        &format!("{chain},astats=metadata=1:reset=0"),
+                        "-f",
+                        "null",
+                        "-",
+                    ])
+                    .output()
+                    .expect("run ffmpeg mic effect check");
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                assert!(out.status.success(), "{name} ffmpeg failed: {stderr}");
+                let peak_db = stderr
+                    .lines()
+                    .find(|l| l.contains("Peak level dB:"))
+                    .and_then(|l| l.split(':').nth(1))
+                    .and_then(|v| v.trim().parse::<f64>().ok())
+                    .expect("parse peak dB");
+                let rms_db = stderr
+                    .lines()
+                    .find(|l| l.contains("RMS level dB:"))
+                    .and_then(|l| l.split(':').nth(1))
+                    .and_then(|v| v.trim().parse::<f64>().ok())
+                    .expect("parse rms dB");
+                let max_db = 20.0 * limit_lin.log10();
+                println!("MIC_EFFECT_MEASURED preset={name} rms={rms_db:.2}dBFS peak={peak_db:.2}dBFS cap={max_db:.2}dBFS");
+                assert!(peak_db <= max_db + 0.15, "{name} exceeded limiter cap: {peak_db} > {max_db}");
+            }
+        }
     }
 
     #[test]

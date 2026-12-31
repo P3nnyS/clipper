@@ -47,6 +47,7 @@ import {
   toAssetUrl,
   trimClip,
 } from "../lib/ipc";
+import { applyLiveMicEffect } from "../lib/micEffectPreview";
 import { cn, formatBytes, formatDuration, formatTimePrecise } from "../lib/utils";
 import type {
   Album,
@@ -110,6 +111,7 @@ const DEFAULT_AUDIO_MIX: AudioMixOptions = {
   fadeInSecs: 0,
   fadeOutSecs: 0,
   normalizeAudio: false,
+  micEffect: "off",
 };
 const DEFAULT_CROP_REGION: CropRegion = {
   x: 0.15,
@@ -304,7 +306,12 @@ export function EditorPage({
       timelineAssets.micAudioPath,
   );
   const hasCustomAudioMix = useMemo(() => {
-    if (audioMix.fadeInSecs > 0.01 || audioMix.fadeOutSecs > 0.01 || audioMix.normalizeAudio) {
+    if (
+      audioMix.fadeInSecs > 0.01 ||
+      audioMix.fadeOutSecs > 0.01 ||
+      audioMix.normalizeAudio ||
+      audioMix.micEffect !== "off"
+    ) {
       return true;
     }
     if (isMultiTrack) {
@@ -516,12 +523,14 @@ export function EditorPage({
       if (micEl) {
         micEl.muted = muted || volume === 0 || audioMix.muteMic || audioMix.micVolumePct === 0 || muteExportAudio;
         micEl.volume = Math.max(0, Math.min(1, volume * (audioMix.micVolumePct / 100)));
+        applyLiveMicEffect(micEl, audioMix.micEffect);
       }
     } else {
       el.volume = Math.max(0, Math.min(1, volume * (audioMix.volumePct / 100)));
       el.muted = muted || volume === 0 || audioMix.volumePct === 0 || muteExportAudio;
+      applyLiveMicEffect(el, audioMix.micEffect);
     }
-  }, [volume, muted, audioMix, isMultiTrack, muteExportAudio, clip?.path, editorMode]);
+  }, [volume, muted, audioMix, isMultiTrack, muteExportAudio, clip?.path, editorMode, cacheBust]);
 
   useEffect(() => {
     const el = videoRef.current;
@@ -1686,6 +1695,46 @@ export function EditorPage({
                         />
                       </div>
                     )}
+
+                    <div className="space-y-1.5 border-t border-line pt-2">
+                      <div className="flex items-center justify-between text-[10px]">
+                        <span className="font-medium text-ink-muted">
+                          {t("editor.micEffectLabel")}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-3 gap-1">
+                        {(
+                          [
+                            { id: "off", label: t("editor.micEffectOff") },
+                            { id: "headset_2009", label: t("editor.micEffect2009") },
+                            { id: "dogshit_mic", label: t("editor.micEffectDogshit") },
+                          ] as const
+                        ).map((fx) => (
+                          <button
+                            key={fx.id}
+                            type="button"
+                            onClick={() =>
+                              setAudioMix((prev) => ({ ...prev, micEffect: fx.id }))
+                            }
+                            className={cn(
+                              "rounded-md border px-1.5 py-1 text-[10px] font-medium transition-colors",
+                              audioMix.micEffect === fx.id
+                                ? fx.id === "dogshit_mic"
+                                  ? "border-[#ff4557]/55 bg-rec-soft text-[#ff9aa4]"
+                                  : "border-accent/60 bg-accent-soft text-accent-bright"
+                                : "border-line bg-canvas text-ink-muted hover:text-ink",
+                            )}
+                          >
+                            {fx.label}
+                          </button>
+                        ))}
+                      </div>
+                      <p className="text-[9.5px] leading-snug text-ink-subtle">
+                        {isMultiTrack
+                          ? t("editor.micEffectMultiNote")
+                          : t("editor.micEffectSingleNote")}
+                      </p>
+                    </div>
 
                     <div className="space-y-1.5 border-t border-line pt-2">
                       <div className="flex items-center justify-between gap-2 text-[10px]">

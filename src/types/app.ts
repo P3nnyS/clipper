@@ -49,6 +49,8 @@ export interface TimeRange {
   endSecs: number;
 }
 
+export type MicEffect = "off" | "headset_2009" | "dogshit_mic";
+
 export interface AudioMixOptions {
   systemVolumePct: number;
   micVolumePct: number;
@@ -58,6 +60,7 @@ export interface AudioMixOptions {
   fadeInSecs: number;
   fadeOutSecs: number;
   normalizeAudio: boolean;
+  micEffect: MicEffect;
 }
 
 export interface EditorTimelineAssets {

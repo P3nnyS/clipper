@@ -960,8 +960,8 @@ impl AudioInputSpec {
 
 /// Deterministic, silence-safe microphone boost chain replacing bare `dynaudnorm`:
 /// removes sub-80 Hz rumble, gates quiet room noise below `-46 dBFS`, lifts quiet speech
-/// above `-28 dBFS` with `+10 dB` makeup compression, and clamps peaks cleanly at `0.95`.
-pub const MIC_BOOST_FILTER_CHAIN: &str = "highpass=f=80,agate=threshold=-46dB:ratio=3:attack=8:release=260:makeup=1,acompressor=threshold=-28dB:ratio=3.5:attack=5:release=160:makeup=10dB";
+/// above `-28 dBFS` with `+13 dB` makeup compression, and clamps peaks cleanly at `0.95`.
+pub const MIC_BOOST_FILTER_CHAIN: &str = "highpass=f=80,agate=threshold=-46dB:ratio=3:attack=8:release=260:makeup=1,acompressor=threshold=-28dB:ratio=3.5:attack=5:release=160:makeup=13dB";
 
 fn build_channel_gain_filters(spec: AudioInputSpec) -> String {
     let mut parts: Vec<String> = Vec::new();
@@ -2853,7 +2853,7 @@ mod tests {
         );
         assert!(chains_gain[1].contains("highpass=f=80"));
         assert!(chains_gain[1].contains("agate=threshold=-46dB:ratio=3:attack=8:release=260:makeup=1"));
-        assert!(chains_gain[1].contains("acompressor=threshold=-28dB:ratio=3.5:attack=5:release=160:makeup=10dB"));
+        assert!(chains_gain[1].contains("acompressor=threshold=-28dB:ratio=3.5:attack=5:release=160:makeup=13dB"));
         assert!(!chains_gain[1].contains("dynaudnorm="));
         assert!(chains_gain[1].contains("volume=4.00"));
         assert!(chains_gain[1].contains("alimiter=level=disabled:limit=0.95,asplit=2[mic_m][mic_t]"));
