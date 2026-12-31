@@ -173,6 +173,9 @@ export function EditorPage({
   const audioPanelRef = useRef<HTMLDivElement | null>(null);
   const timelineRef = useRef<HTMLDivElement | null>(null);
   const shortcutsRef = useRef<HTMLDivElement | null>(null);
+  const shareBtnRef = useRef<HTMLButtonElement | null>(null);
+  const shareModalRef = useRef<HTMLDivElement | null>(null);
+  const shareWasOpenRef = useRef(false);
   const activeDragRef = useRef<
     "start" | "end" | "playhead" | "effect-start" | "effect-end" | "effect-band" | null
   >(null);
@@ -647,6 +650,23 @@ export function EditorPage({
       window.removeEventListener("keydown", onEsc);
     };
   }, [shortcutsOpen, audioPanelOpen, shareOpen]);
+
+  // Move focus into the Share/Export modal on open so Space never flashes or re-triggers
+  // the background trigger button, and safely restore focus when it closes.
+  useEffect(() => {
+    if (shareOpen) {
+      shareWasOpenRef.current = true;
+      shareBtnRef.current?.blur();
+      const raf = window.requestAnimationFrame(() => {
+        shareModalRef.current?.focus({ preventScroll: true });
+      });
+      return () => window.cancelAnimationFrame(raf);
+    }
+    if (shareWasOpenRef.current) {
+      shareWasOpenRef.current = false;
+      shareBtnRef.current?.focus({ preventScroll: true });
+    }
+  }, [shareOpen]);
 
   const handleSplitAtPlayhead = useCallback(() => {
     if (duration <= 0) return;
@@ -2581,9 +2601,13 @@ export function EditorPage({
 
             <div className="flex items-center gap-2">
               <button
+                ref={shareBtnRef}
                 type="button"
                 disabled={isTrimming || isExportingGif || netKeptDuration < MIN_TRIM_GAP_SECS}
-                onClick={() => setShareOpen(true)}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  setShareOpen(true);
+                }}
                 className={cn(
                   "inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors disabled:opacity-50",
                   shareOpen || isCustomExportSpeed || effectiveTargetMb
@@ -2622,11 +2646,22 @@ export function EditorPage({
 
           {shareOpen && (
             <div
+              ref={shareModalRef}
+              tabIndex={-1}
               role="dialog"
               aria-modal="true"
               aria-labelledby="share-export-title"
               onClick={() => setShareOpen(false)}
-              className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+              onKeyDown={(e) => {
+                if (e.code === "Space") {
+                  const tag = (e.target as HTMLElement | null)?.tagName;
+                  if (tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "BUTTON" && tag !== "SELECT") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                  }
+                }
+              }}
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 outline-none"
             >
               <div
                 onClick={(e) => e.stopPropagation()}
