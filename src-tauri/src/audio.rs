@@ -664,12 +664,12 @@ mod imp {
                 let _com = ComGuard::init_mta();
                 crate::power::boost_realtime_capture_thread();
 
+                // Open and initialize IAudioClient once on the worker thread and send its format back
+                // without calling Start() yet so WASAPI does not buffer stale pre-t0 audio while FFmpeg spawns.
                 let initial = unsafe { open_client(loopback, device_id.as_deref()) }.and_then(
                     |(client, raw_fmt)| {
                         let capture: IAudioCaptureClient = unsafe { client.GetService() }
                             .map_err(|e| format!("WASAPI GetService error: {e}"))?;
-                        unsafe { client.Start() }
-                            .map_err(|e| format!("WASAPI Start error: {e}"))?;
                         Ok((client, capture, raw_fmt))
                     },
                 );
@@ -682,7 +682,6 @@ mod imp {
                 };
                 let format = init_raw_fmt.format;
                 if fmt_tx.send(Ok(format)).is_err() {
-                    let _ = unsafe { init_client.Stop() };
                     return;
                 }
                 let mut active = Some((init_client, init_capture, init_raw_fmt));
@@ -691,9 +690,6 @@ mod imp {
                 let accept_deadline = Instant::now() + Duration::from_secs(10);
                 let mut stream = loop {
                     if thread_stop.load(Ordering::Relaxed) || Instant::now() >= accept_deadline {
-                        if let Some((client, _, _)) = active.take() {
-                            let _ = unsafe { client.Stop() };
-                        }
                         return;
                     }
                     match listener.accept() {
@@ -702,9 +698,6 @@ mod imp {
                             thread::sleep(Duration::from_millis(10));
                         }
                         Err(_) => {
-                            if let Some((client, _, _)) = active.take() {
-                                let _ = unsafe { client.Stop() };
-                            }
                             return;
                         }
                     }
@@ -772,6 +765,16 @@ mod imp {
                 let mut send_buf = Vec::with_capacity(batch_bytes * 4);
                 let silence_buf = vec![0u8; max_pad_frames * frame_bytes];
                 let mut last_packet_at = Instant::now();
+                // Start the already-initialized WASAPI client right at t0 anchoring so zero stale
+                // pre-connect audio accumulates while FFmpeg initializes.
+                if let Some((ref client, _, _)) = active {
+                    if let Err(e) = unsafe { client.Start() } {
+                        crate::logger::warn(&format!(
+                            "Audio bridge ({thread_name}) failed to start client: {e}"
+                        ));
+                        active = None;
+                    }
+                }
                 let now_100ns = crate::power::qpc_now_100ns();
                 let t0_100ns = crate::power::anchor_session_t0(&session_t0_100ns, now_100ns);
                 let mut total_frames_sent: u64 = 0;
