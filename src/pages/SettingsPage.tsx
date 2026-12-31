@@ -551,10 +551,12 @@ export function SettingsPage({
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && privacyInput.trim()) {
                     e.preventDefault();
-                    const nextList = [
-                      ...(settings?.privacyBlacklist ?? []),
-                      privacyInput.trim(),
-                    ];
+                    const additions = privacyInput
+                      .split(",")
+                      .map((s) => s.trim())
+                      .filter(Boolean);
+                    if (additions.length === 0) return;
+                    const nextList = [...(settings?.privacyBlacklist ?? []), ...additions];
                     setPrivacyInput("");
                     void onPatchSettings({ privacyBlacklist: nextList });
                   }
@@ -566,10 +568,12 @@ export function SettingsPage({
                 type="button"
                 disabled={!privacyInput.trim() || isBusy}
                 onClick={() => {
-                  const nextList = [
-                    ...(settings?.privacyBlacklist ?? []),
-                    privacyInput.trim(),
-                  ];
+                  const additions = privacyInput
+                    .split(",")
+                    .map((s) => s.trim())
+                    .filter(Boolean);
+                  if (additions.length === 0) return;
+                  const nextList = [...(settings?.privacyBlacklist ?? []), ...additions];
                   setPrivacyInput("");
                   void onPatchSettings({ privacyBlacklist: nextList });
                 }}
@@ -625,8 +629,9 @@ export function SettingsPage({
                     ) : (
                       <div className="max-h-52 space-y-0.5 overflow-y-auto">
                         {runningApps.map((exe) => {
+                          const exeNorm = exe.trim().toLowerCase().replace(/\.exe$/, "");
                           const exists = (settings?.privacyBlacklist ?? []).some(
-                            (x) => x.toLowerCase() === exe.toLowerCase(),
+                            (x) => x.trim().toLowerCase().replace(/\.exe$/, "") === exeNorm,
                           );
                           return (
                             <button

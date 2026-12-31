@@ -404,6 +404,7 @@ pub struct RecorderManager {
     temp_buffer_dir: PathBuf,
     recovery_count: AtomicU32,
     consecutive_empty_failures: AtomicU32,
+    privacy_masked: Arc<AtomicBool>,
     op_lock: tokio::sync::Mutex<()>,
     snapshot_state: Arc<(Mutex<u32>, Condvar)>,
 }
@@ -417,9 +418,18 @@ impl RecorderManager {
             temp_buffer_dir,
             recovery_count: AtomicU32::new(0),
             consecutive_empty_failures: AtomicU32::new(0),
+            privacy_masked: Arc::new(AtomicBool::new(false)),
             op_lock: tokio::sync::Mutex::new(()),
             snapshot_state: Arc::new((Mutex::new(0), Condvar::new())),
         }
+    }
+
+    pub fn privacy_masked_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.privacy_masked)
+    }
+
+    pub fn set_privacy_masked(&self, masked: bool) {
+        self.privacy_masked.store(masked, Ordering::SeqCst);
     }
 
     pub async fn lock_op(&self) -> tokio::sync::MutexGuard<'_, ()> {
@@ -594,7 +604,7 @@ pub fn is_process_blacklisted(exe_name: &str, blacklist: &[String]) -> bool {
 }
 
 #[cfg(windows)]
-pub fn foreground_exe_name() -> Option<String> {
+fn query_process_exe_name(pid: u32) -> Option<String> {
     use std::ffi::OsString;
     use std::os::windows::ffi::OsStringExt;
     use windows::core::PWSTR;
@@ -603,6 +613,92 @@ pub fn foreground_exe_name() -> Option<String> {
         OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT,
         PROCESS_QUERY_LIMITED_INFORMATION,
     };
+
+    if pid == 0 {
+        return None;
+    }
+    unsafe {
+        let handle = match OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+            Ok(h) => h,
+            Err(err) => {
+                log_privacy_lookup_error(pid, &format!("OpenProcess failed: {err}"));
+                return None;
+            }
+        };
+        let mut path_buf = vec![0u16; 1024];
+        let mut path_len = path_buf.len() as u32;
+        let query_res = QueryFullProcessImageNameW(
+            handle,
+            PROCESS_NAME_FORMAT(0),
+            PWSTR(path_buf.as_mut_ptr()),
+            &mut path_len,
+        );
+        let _ = CloseHandle(handle);
+        if let Err(err) = query_res {
+            log_privacy_lookup_error(pid, &format!("QueryFullProcessImageNameW failed: {err}"));
+            return None;
+        }
+        if path_len == 0 {
+            return None;
+        }
+        let full_path = OsString::from_wide(&path_buf[..path_len as usize])
+            .to_string_lossy()
+            .into_owned();
+        Path::new(&full_path)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(str::to_string)
+    }
+}
+
+#[cfg(windows)]
+fn log_privacy_lookup_error(pid: u32, detail: &str) {
+    static LAST_ERR_PID: AtomicU32 = AtomicU32::new(0);
+    if LAST_ERR_PID.swap(pid, Ordering::Relaxed) != pid {
+        crate::logger::warn(&format!("Privacy process lookup skipped for pid={pid}: {detail}"));
+    }
+}
+
+#[cfg(windows)]
+fn find_uwp_child_pid(hwnd: windows::Win32::Foundation::HWND, host_pid: u32) -> Option<u32> {
+    use windows::core::BOOL;
+    use windows::Win32::Foundation::{HWND, LPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{EnumChildWindows, GetWindowThreadProcessId};
+
+    struct SearchState {
+        host_pid: u32,
+        found_pid: Option<u32>,
+    }
+
+    unsafe extern "system" fn enum_child(child: HWND, lparam: LPARAM) -> BOOL {
+        let st = &mut *(lparam.0 as *mut SearchState);
+        let mut child_pid: u32 = 0;
+        GetWindowThreadProcessId(child, Some(&mut child_pid));
+        if child_pid != 0 && child_pid != st.host_pid {
+            st.found_pid = Some(child_pid);
+            return BOOL(0);
+        }
+        BOOL(1)
+    }
+
+    let mut st = SearchState {
+        host_pid,
+        found_pid: None,
+    };
+    unsafe {
+        let _ = EnumChildWindows(
+            Some(hwnd),
+            Some(enum_child),
+            LPARAM((&mut st as *mut SearchState) as isize),
+        );
+    }
+    st.found_pid
+}
+
+#[cfg(windows)]
+pub fn foreground_exe_name() -> Option<String> {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
     use windows::Win32::UI::WindowsAndMessaging::{
         GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId,
     };
@@ -630,27 +726,16 @@ pub fn foreground_exe_name() -> Option<String> {
         if pid == 0 {
             return None;
         }
-        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
-        let mut path_buf = vec![0u16; 512];
-        let mut path_len = path_buf.len() as u32;
-        let ok = QueryFullProcessImageNameW(
-            handle,
-            PROCESS_NAME_FORMAT(0),
-            PWSTR(path_buf.as_mut_ptr()),
-            &mut path_len,
-        )
-        .is_ok();
-        let _ = CloseHandle(handle);
-        if !ok || path_len == 0 {
-            return None;
+        let exe = query_process_exe_name(pid)?;
+        // Unwrap UWP host frames so blacklisted Store/UWP apps match their real process name.
+        if exe.eq_ignore_ascii_case("ApplicationFrameHost.exe") {
+            if let Some(child_pid) = find_uwp_child_pid(hwnd, pid) {
+                if let Some(real_exe) = query_process_exe_name(child_pid) {
+                    return Some(real_exe);
+                }
+            }
         }
-        let full_path = OsString::from_wide(&path_buf[..path_len as usize])
-            .to_string_lossy()
-            .into_owned();
-        Path::new(&full_path)
-            .file_name()
-            .and_then(|n| n.to_str())
-            .map(str::to_string)
+        Some(exe)
     }
 }
 
@@ -2102,6 +2187,8 @@ pub async fn start_manual_recording(app: &AppHandle) -> Result<(), String> {
     let overlay_source = app
         .try_state::<crate::input_overlay::InputOverlayManager>()
         .map(|m| m.frame_source());
+    let privacy_masked = Some(recorder.privacy_masked_flag());
+    recorder.set_privacy_masked(false);
     let start_result = tokio::task::spawn_blocking(move || -> Result<RunningSession, String> {
         let mut attempts: Vec<(CaptureBackend, EncoderKind)> = vec![
             (CaptureBackend::NativeWgc, encoder_kind),
@@ -2127,7 +2214,7 @@ pub async fn start_manual_recording(app: &AppHandle) -> Result<(), String> {
                 false,
                 Some(&part_clone),
                 overlay_source.clone(),
-                None,
+                privacy_masked.clone(),
             ) {
                 Ok(mut session) => {
                     thread::sleep(STARTUP_HEALTH_CHECK);
@@ -2275,6 +2362,7 @@ pub async fn stop_manual_recording(app: &AppHandle) -> Result<Option<crate::clip
     .await
     .map_err(|err| format!("Failed to finalize manual recording: {err}"))??;
 
+    app.state::<RecorderManager>().set_privacy_masked(false);
     state.set_manual_recording_state(false, None, 0, None);
     crate::logger::info(&format!("Manual recording stopped (elapsed_ms={elapsed_ms})."));
     if let Ok((st, s)) = state.set_recording_status(RecordingStatus::Paused) {
@@ -2388,61 +2476,157 @@ pub fn add_manual_bookmark(app: &AppHandle) -> Result<f64, String> {
     Ok(secs)
 }
 
-/// Lightweight privacy watcher: pauses ring buffer whenever a blacklisted process
-/// is foreground-focused and resumes automatically when focus leaves.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PrivacyAction {
+    None,
+    PauseBuffer { app: String },
+    ResumeBuffer,
+    MaskManual { app: String },
+    UnmaskManual,
+    ClearPausedOnly,
+}
+
+fn decide_privacy_action(
+    is_manual: bool,
+    already_paused: bool,
+    resume_on_leave: bool,
+    matched_exe: Option<&str>,
+) -> PrivacyAction {
+    match matched_exe {
+        Some(exe) if is_manual => {
+            if already_paused {
+                PrivacyAction::None
+            } else {
+                PrivacyAction::MaskManual {
+                    app: exe.to_string(),
+                }
+            }
+        }
+        Some(exe) => {
+            if already_paused {
+                PrivacyAction::None
+            } else {
+                PrivacyAction::PauseBuffer {
+                    app: exe.to_string(),
+                }
+            }
+        }
+        None if !already_paused => PrivacyAction::None,
+        None if is_manual => PrivacyAction::UnmaskManual,
+        None if resume_on_leave => PrivacyAction::ResumeBuffer,
+        None => PrivacyAction::ClearPausedOnly,
+    }
+}
+
+/// Lightweight privacy watcher:
+/// - In Buffer mode: pauses capture (`Privacy Pause · <app.exe>`) while blacklisted apps are focused
+///   and resumes automatically once focus leaves.
+/// - In Manual mode (`NativeWgc`): masks the video stream to solid black frames (zero pixel &
+///   keystroke leak) while keeping single-MP4 timeline and audio continuity intact.
 pub fn spawn_privacy_watcher(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         let mut resume_on_leave = false;
+        let mut last_masked_app: Option<String> = None;
         loop {
-            tokio::time::sleep(Duration::from_millis(750)).await;
+            tokio::time::sleep(Duration::from_millis(400)).await;
             let state = app.state::<AppState>();
             if state.is_quitting() {
                 break;
             }
             let recorder = app.state::<RecorderManager>();
-            if recorder.is_manual_recording() {
-                continue;
-            }
+            let is_manual = recorder.is_manual_recording();
             let settings = state.current_settings();
-            if settings.privacy_blacklist.is_empty() {
-                if state.is_privacy_paused() {
-                    state.set_privacy_paused(false, None);
-                    if resume_on_leave {
-                        resume_on_leave = false;
-                        let _ = start_recording(&app).await;
-                    } else if let Ok(snapshot) = state.snapshot(&app) {
+
+            let matched = if settings.privacy_blacklist.is_empty() {
+                None
+            } else {
+                tokio::task::spawn_blocking(foreground_exe_name)
+                    .await
+                    .ok()
+                    .flatten()
+                    .filter(|exe| is_process_blacklisted(exe, &settings.privacy_blacklist))
+            };
+
+            let already_paused = state.is_privacy_paused();
+            let action = decide_privacy_action(
+                is_manual,
+                already_paused,
+                resume_on_leave,
+                matched.as_deref(),
+            );
+
+            // Handle live app-switch / manual<->buffer transitions while focus stays blacklisted.
+            if let Some(ref exe) = matched {
+                if already_paused
+                    && (last_masked_app.as_deref() != Some(exe.as_str())
+                        || is_manual != recorder.privacy_masked.load(Ordering::Relaxed))
+                {
+                    state.set_privacy_paused(true, Some(exe.clone()));
+                    last_masked_app = Some(exe.clone());
+                    recorder.set_privacy_masked(is_manual);
+                    if let Ok(snapshot) = state.snapshot(&app) {
+                        let _ = app.emit(APP_STATE_CHANGED_EVENT, snapshot);
+                    }
+                    continue;
+                }
+            }
+
+            match action {
+                PrivacyAction::None => {}
+                PrivacyAction::MaskManual { app: exe } => {
+                    recorder.set_privacy_masked(true);
+                    state.set_privacy_paused(true, Some(exe.clone()));
+                    last_masked_app = Some(exe.clone());
+                    crate::logger::info(&format!(
+                        "Privacy mask engaged during manual recording: {exe}"
+                    ));
+                    if let Ok(snapshot) = state.snapshot(&app) {
                         let _ = app.emit(APP_STATE_CHANGED_EVENT, snapshot);
                     }
                 }
-                continue;
-            }
-
-            let fg = tokio::task::spawn_blocking(foreground_exe_name)
-                .await
-                .ok()
-                .flatten();
-            let matched = fg
-                .as_deref()
-                .filter(|exe| is_process_blacklisted(exe, &settings.privacy_blacklist));
-
-            if let Some(exe) = matched {
-                if !state.is_privacy_paused() {
+                PrivacyAction::UnmaskManual => {
+                    recorder.set_privacy_masked(false);
+                    state.set_privacy_paused(false, None);
+                    last_masked_app = None;
+                    crate::logger::info("Privacy mask cleared during manual recording.");
+                    if let Ok(snapshot) = state.snapshot(&app) {
+                        let _ = app.emit(APP_STATE_CHANGED_EVENT, snapshot);
+                    }
+                }
+                PrivacyAction::PauseBuffer { app: exe } => {
                     resume_on_leave = recorder.is_running();
-                    state.set_privacy_paused(true, Some(exe.to_string()));
+                    recorder.set_privacy_masked(false);
+                    state.set_privacy_paused(true, Some(exe.clone()));
+                    last_masked_app = Some(exe.clone());
+                    crate::logger::info(&format!(
+                        "Privacy pause engaged: {exe} (buffer_was_running={resume_on_leave})"
+                    ));
                     if resume_on_leave {
                         pause_recording(&app, false).await;
                     } else if let Ok(snapshot) = state.snapshot(&app) {
                         let _ = app.emit(APP_STATE_CHANGED_EVENT, snapshot);
                     }
                 }
-            } else if state.is_privacy_paused() {
-                let should_resume = resume_on_leave;
-                resume_on_leave = false;
-                state.set_privacy_paused(false, None);
-                if should_resume && !state.is_quitting() {
-                    let _ = start_recording(&app).await;
-                } else if let Ok(snapshot) = state.snapshot(&app) {
-                    let _ = app.emit(APP_STATE_CHANGED_EVENT, snapshot);
+                PrivacyAction::ResumeBuffer => {
+                    resume_on_leave = false;
+                    recorder.set_privacy_masked(false);
+                    state.set_privacy_paused(false, None);
+                    last_masked_app = None;
+                    crate::logger::info("Privacy pause cleared; resuming buffer recording.");
+                    if !state.is_quitting() {
+                        let _ = start_recording(&app).await;
+                    } else if let Ok(snapshot) = state.snapshot(&app) {
+                        let _ = app.emit(APP_STATE_CHANGED_EVENT, snapshot);
+                    }
+                }
+                PrivacyAction::ClearPausedOnly => {
+                    resume_on_leave = false;
+                    recorder.set_privacy_masked(false);
+                    state.set_privacy_paused(false, None);
+                    last_masked_app = None;
+                    if let Ok(snapshot) = state.snapshot(&app) {
+                        let _ = app.emit(APP_STATE_CHANGED_EVENT, snapshot);
+                    }
                 }
             }
         }
@@ -2687,15 +2871,58 @@ mod tests {
     #[test]
     fn matches_privacy_blacklist_case_insensitively_with_optional_exe_suffix() {
         let list = vec![
+            "chrome.exe".to_string(),
+            "DLSS.S.MANAGER.1.2.2.exe".to_string(),
+            "Antigravity IDE".to_string(),
             "keepass.exe".to_string(),
             "Bitwarden".to_string(),
             "   ".to_string(),
         ];
+        assert!(is_process_blacklisted("CHROME.EXE", &list));
+        assert!(is_process_blacklisted("chrome", &list));
+        assert!(is_process_blacklisted("dlss.s.manager.1.2.2.exe", &list));
+        assert!(is_process_blacklisted("DLSS.S.MANAGER.1.2.2", &list));
+        assert!(is_process_blacklisted("Antigravity IDE.exe", &list));
+        assert!(is_process_blacklisted("  antigravity ide.exe  ", &list));
         assert!(is_process_blacklisted("KeePass.exe", &list));
         assert!(is_process_blacklisted("keepass", &list));
         assert!(is_process_blacklisted("BITWARDEN.EXE", &list));
+        assert!(!is_process_blacklisted("chrome2.exe", &list));
         assert!(!is_process_blacklisted("valorant.exe", &list));
         assert!(!is_process_blacklisted("", &list));
+
+        assert_eq!(
+            decide_privacy_action(false, false, false, Some("chrome.exe")),
+            PrivacyAction::PauseBuffer {
+                app: "chrome.exe".to_string()
+            }
+        );
+        assert_eq!(
+            decide_privacy_action(false, true, true, None),
+            PrivacyAction::ResumeBuffer
+        );
+        assert_eq!(
+            decide_privacy_action(false, true, false, None),
+            PrivacyAction::ClearPausedOnly
+        );
+        assert_eq!(
+            decide_privacy_action(true, false, false, Some("Antigravity IDE.exe")),
+            PrivacyAction::MaskManual {
+                app: "Antigravity IDE.exe".to_string()
+            }
+        );
+        assert_eq!(
+            decide_privacy_action(true, true, false, None),
+            PrivacyAction::UnmaskManual
+        );
+
+        #[cfg(windows)]
+        {
+            let self_exe = query_process_exe_name(std::process::id());
+            assert!(self_exe.is_some(), "expected current process exe basename");
+            let exe = self_exe.unwrap();
+            assert!(is_process_blacklisted(&exe, &[exe.to_ascii_uppercase()]));
+        }
     }
 
     #[test]

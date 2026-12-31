@@ -140,23 +140,27 @@ export function Sidebar({
         </div>
 
         <p className="font-mono text-[11px] tabular-nums text-ink-muted">
-          {isManual
-            ? t("capture.manualMarkersCount", {
-                count: snapshot?.manualRecordingMarkersCount ?? 0,
+          {isManual && isPrivacyPaused
+            ? t("capture.privacyMaskedApp", {
+                app: snapshot?.privacyPausedApp ?? "app",
               })
-            : isPrivacyPaused
-              ? t("capture.privacyPausedApp", {
-                  app: snapshot?.privacyPausedApp ?? "app",
+            : isManual
+              ? t("capture.manualMarkersCount", {
+                  count: snapshot?.manualRecordingMarkersCount ?? 0,
                 })
-              : isActive
-                ? t("sidebar.readyBytes", {
-                    count: completedCount,
-                    max: maxSegs,
-                    bytes: formatBytes(bufBytes),
+              : isPrivacyPaused
+                ? t("capture.privacyPausedApp", {
+                    app: snapshot?.privacyPausedApp ?? "app",
                   })
-                : isError
-                  ? t("sidebar.seeError")
-                  : t("sidebar.readyZero", { count: completedCount, max: maxSegs })}
+                : isActive
+                  ? t("sidebar.readyBytes", {
+                      count: completedCount,
+                      max: maxSegs,
+                      bytes: formatBytes(bufBytes),
+                    })
+                  : isError
+                    ? t("sidebar.seeError")
+                    : t("sidebar.readyZero", { count: completedCount, max: maxSegs })}
         </p>
 
         {isManualAutoFocusFallbackLocked && (

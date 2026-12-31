@@ -113,6 +113,14 @@ export function CapturePage({
               }
               pulse={isActive || isManual}
             />
+            {isManual && isPrivacyPaused && (
+              <StatusBadge
+                tone="amber"
+                label={t("capture.privacyMaskBadge", {
+                  app: snapshot?.privacyPausedApp ?? "app",
+                })}
+              />
+            )}
             {isManualAutoFocusFallbackLocked && (
               <span
                 title={t("capture.manualLockedDisplayTooltip")}
