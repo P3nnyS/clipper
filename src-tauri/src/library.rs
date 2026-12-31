@@ -1370,10 +1370,51 @@ pub fn list_clips(ffmpeg_path: Option<&Path>, clips_dir: &Path) -> Vec<ClipItem>
     items
 }
 
+fn encode_shfileop_path(path: &Path) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    let clean = strip_verbatim_prefix(path);
+    let mut wide: Vec<u16> = clean.as_os_str().encode_wide().collect();
+    wide.push(0);
+    wide.push(0);
+    wide
+}
+
+/// Moves a file to the Windows Recycle Bin via `SHFileOperationW` (`FO_DELETE` + `FOF_ALLOWUNDO`).
+/// Strips the `\\?\` verbatim prefix first because Shell APIs reject extended-length paths.
+#[cfg(windows)]
+pub fn move_to_recycle_bin(target: &Path) -> Result<(), String> {
+    use windows::core::PCWSTR;
+    use windows::Win32::UI::Shell::{
+        SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FO_DELETE,
+        SHFILEOPSTRUCTW,
+    };
+
+    let wide = encode_shfileop_path(target);
+    let flags = (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI).0 as u16;
+    let mut op = SHFILEOPSTRUCTW {
+        wFunc: FO_DELETE,
+        pFrom: PCWSTR(wide.as_ptr()),
+        fFlags: flags,
+        ..Default::default()
+    };
+    let rc = unsafe { SHFileOperationW(&mut op) };
+    if rc != 0 {
+        return Err(format!("Failed to move file to Recycle Bin (code {rc})."));
+    }
+    if op.fAnyOperationsAborted.as_bool() {
+        return Err("Move to Recycle Bin was aborted.".to_string());
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn move_to_recycle_bin(target: &Path) -> Result<(), String> {
+    std::fs::remove_file(target).map_err(|err| format!("Failed to delete clip: {err}"))
+}
+
 pub fn delete_clip(clips_dir: &Path, target_path: &Path) -> Result<(), String> {
     let canonical = ensure_path_within_dir(clips_dir, target_path)?;
-    std::fs::remove_file(&canonical)
-        .map_err(|err| format!("Failed to delete clip: {err}"))?;
+    move_to_recycle_bin(&canonical)?;
     remove_cached_sidecars(clips_dir, &canonical);
     if let Ok(mut cache) = metadata_cache().lock() {
         cache.remove(&strip_verbatim_prefix(&canonical));
@@ -2782,6 +2823,40 @@ mod tests {
         assert_eq!(gifs[0].file_name, exported.file_name);
         assert_eq!(gifs[0].width, Some(320));
         assert!(gifs[0].height.unwrap_or(0) > 0);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn encodes_shfileop_path_without_verbatim_prefix_and_double_null_terminated() {
+        let raw = PathBuf::from(r"\\?\E:\Clipper\clips\Test Clip.mp4");
+        let wide = encode_shfileop_path(&raw);
+        let len = wide.len();
+        assert!(len >= 2);
+        assert_eq!(wide[len - 1], 0);
+        assert_eq!(wide[len - 2], 0);
+        let decoded = String::from_utf16_lossy(&wide[..len - 2]);
+        assert_eq!(decoded, r"E:\Clipper\clips\Test Clip.mp4");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "Moves a tiny temp file to Windows Recycle Bin to verify SHFileOperationW"]
+    fn live_move_to_recycle_bin_verify() {
+        let nonce = unique_temp_nonce();
+        let root = std::env::temp_dir().join(format!("clipper_recycle_verify_{nonce}"));
+        let clips = clips_subdir(&root);
+        let thumbs = clips.join(THUMBS_DIR_NAME);
+        std::fs::create_dir_all(&thumbs).unwrap();
+        let file = clips.join(format!("clipper_recycle_test_{nonce}.mp4"));
+        let thumb = thumbs.join(format!("clipper_recycle_test_{nonce}.jpg"));
+        std::fs::write(&file, b"recycle-me").unwrap();
+        std::fs::write(&thumb, b"thumb").unwrap();
+
+        delete_clip(&root, &file).expect("delete_clip via Recycle Bin");
+        assert!(!file.exists(), "source file should be moved out to Recycle Bin");
+        assert!(!thumb.exists(), "cached sidecar thumb should be cleaned");
 
         let _ = std::fs::remove_dir_all(&root);
     }
