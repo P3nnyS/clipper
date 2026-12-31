@@ -55,6 +55,7 @@ import type {
   MonitorInfo,
   QualityProfile,
   SettingsPatch,
+  VideoCodec,
 } from "../types/app";
 
 interface SettingsPageProps {
@@ -856,6 +857,55 @@ export function SettingsPage({
                 );
               })}
             </div>
+          </div>
+
+          <div className="space-y-2 px-5 py-4">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <p className="text-sm font-medium text-ink">{t("settings.videoCodecTitle")}</p>
+                <p className="mt-0.5 text-xs text-ink-muted">{t("settings.videoCodecDesc")}</p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-line bg-canvas p-1">
+                {(
+                  [
+                    { id: "h264", label: "H.264" },
+                    { id: "hevc", label: "HEVC" },
+                    { id: "av1", label: "AV1" },
+                  ] as Array<{ id: VideoCodec; label: string }>
+                ).map((item) => {
+                  const info = encoder?.codecs?.find((c) => c.codec === item.id);
+                  const available = item.id === "h264" ? true : (info?.available ?? false);
+                  const selected = (settings?.videoCodec ?? "h264") === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      disabled={isBusy || !snapshot || !available}
+                      title={info?.reason ?? undefined}
+                      onClick={() => void onPatchSettings({ videoCodec: item.id })}
+                      className={cn(
+                        "rounded-md px-3 py-1 font-mono text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40",
+                        selected
+                          ? "bg-accent text-[#141008]"
+                          : "text-ink-muted hover:bg-elevated hover:text-ink",
+                      )}
+                    >
+                      {item.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            {(settings?.videoCodec ?? "h264") !== "h264" && (
+              <p className="text-[11px] text-amber-300/90">
+                {t("settings.videoCodecCompatNote")}
+              </p>
+            )}
+            {encoder?.codecs?.find((c) => c.codec === "av1")?.reason && (
+              <p className="text-[10px] text-ink-subtle">
+                {t("settings.videoCodecAv1Note")}
+              </p>
+            )}
           </div>
 
           <div className="space-y-3 px-5 py-4">
@@ -1806,31 +1856,51 @@ export function SettingsPage({
             <p className="text-[10px] text-ink-subtle">{t("settings.legacyRootNote")}</p>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-line bg-canvas/70 px-3.5 py-3">
-            <div>
-              <p className="text-xs font-medium text-ink">{t("settings.storageCap")}</p>
-              <p className="mt-0.5 text-[11px] text-ink-muted">{t("settings.storageCapDesc")}</p>
+          <div className="space-y-3 rounded-lg border border-line bg-canvas/70 px-3.5 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <p className="text-xs font-medium text-ink">{t("settings.storageCap")}</p>
+                <p className="mt-0.5 text-[11px] text-ink-muted">{t("settings.storageCapDesc")}</p>
+              </div>
+              <div className="flex items-center gap-1.5 rounded-lg border border-line bg-canvas p-1">
+                {STORAGE_LIMITS.map((gb) => {
+                  const selected = (settings?.maxStorageGb ?? 0) === gb;
+                  return (
+                    <button
+                      key={gb}
+                      type="button"
+                      disabled={isBusy || !snapshot}
+                      onClick={() => void onPatchSettings({ maxStorageGb: gb })}
+                      className={cn(
+                        "rounded-md px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-50",
+                        selected
+                          ? "bg-accent text-[#141008]"
+                          : "text-ink-muted hover:bg-elevated hover:text-ink",
+                      )}
+                    >
+                      {gb === 0 ? t("common.disabled") : `${gb} GB`}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-            <div className="flex items-center gap-1.5 rounded-lg border border-line bg-canvas p-1">
-              {STORAGE_LIMITS.map((gb) => {
-                const selected = (settings?.maxStorageGb ?? 0) === gb;
-                return (
-                  <button
-                    key={gb}
-                    type="button"
-                    disabled={isBusy || !snapshot}
-                    onClick={() => void onPatchSettings({ maxStorageGb: gb })}
-                    className={cn(
-                      "rounded-md px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-50",
-                      selected
-                        ? "bg-accent text-[#141008]"
-                        : "text-ink-muted hover:bg-elevated hover:text-ink",
-                    )}
-                  >
-                    {gb === 0 ? t("common.disabled") : `${gb} GB`}
-                  </button>
-                );
-              })}
+            <div className="flex items-center justify-between gap-4 border-t border-line/60 pt-2.5">
+              <div>
+                <p className="text-[11px] font-medium text-ink">
+                  {t("settings.storageIncludeShots")}
+                </p>
+                <p className="text-[10px] text-ink-muted">
+                  {t("settings.storageIncludeShotsDesc")}
+                </p>
+              </div>
+              <ToggleSwitch
+                label={t("settings.storageIncludeShots")}
+                checked={settings?.storageLimitIncludeScreenshots ?? false}
+                disabled={isBusy || !snapshot || (settings?.maxStorageGb ?? 0) === 0}
+                onChange={(next) =>
+                  void onPatchSettings({ storageLimitIncludeScreenshots: next })
+                }
+              />
             </div>
           </div>
 

@@ -371,8 +371,24 @@ pub async fn capture_screenshot(app: &AppHandle) -> Result<ClipSavePayload, Stri
     }
 
     let item = library::build_screenshot_item_in_root(&clips_dir, &output_path, width, height)?;
+    let mut pruned_count = 0usize;
+    if settings.storage_limit_include_screenshots && settings.max_storage_gb > 0 {
+        let pruned_ids = library::enforce_storage_limit_with_options(
+            &clips_dir,
+            settings.max_storage_gb,
+            true,
+            Some(&output_path),
+        );
+        pruned_count = pruned_ids.len();
+        if !pruned_ids.is_empty() {
+            if let Some(meta) = app.try_state::<crate::library_meta::LibraryMetaManager>() {
+                meta.remove_ids(&pruned_ids);
+            }
+            let _ = app.emit(crate::library_meta::LIBRARY_META_CHANGED_EVENT, ());
+        }
+    }
     let elapsed_ms = started.elapsed().as_millis() as u64;
-    let payload = clipper::build_clip_saved_payload(item, 0, elapsed_ms, 0);
+    let payload = clipper::build_clip_saved_payload(item, 0, elapsed_ms, pruned_count);
 
     let _ = app.emit(CLIP_SAVED_EVENT, &payload);
     Ok(payload)

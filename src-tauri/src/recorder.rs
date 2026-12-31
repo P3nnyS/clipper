@@ -1123,7 +1123,9 @@ fn build_ffmpeg_args_impl(
     backend: CaptureBackend,
     output_idx: u32,
     monitor_resolution: Option<(u32, u32)>,
+    monitor_rect: Option<(i32, i32, u32, u32)>,
     encoder_kind: EncoderKind,
+    video_codec: crate::settings::VideoCodec,
     settings: &AppSettings,
     capture_fps: u32,
     native_video_url: Option<&str>,
@@ -1178,9 +1180,20 @@ fn build_ffmpeg_args_impl(
                 fps.to_string(),
                 "-draw_mouse".to_string(),
                 "1".to_string(),
-                "-i".to_string(),
-                "desktop".to_string(),
             ]);
+            if let Some((ox, oy, w, h)) = monitor_rect {
+                let even_w = (w & !1).max(2);
+                let even_h = (h & !1).max(2);
+                args.extend([
+                    "-offset_x".to_string(),
+                    ox.to_string(),
+                    "-offset_y".to_string(),
+                    oy.to_string(),
+                    "-video_size".to_string(),
+                    format!("{even_w}x{even_h}"),
+                ]);
+            }
+            args.extend(["-i".to_string(), "desktop".to_string()]);
         }
     }
 
@@ -1216,7 +1229,7 @@ fn build_ffmpeg_args_impl(
                 format!("[0:v]hwdownload,format=bgra,fps={fps},format={target_pix}[vout]")
             }
             CaptureBackend::Gdigrab => {
-                format!("[0:v]scale='min(1920,iw)':-2,fps={fps},format={target_pix}[vout]")
+                format!("[0:v]fps={fps},format={target_pix}[vout]")
             }
         };
         filter_chains.push(vf);
@@ -1241,13 +1254,18 @@ fn build_ffmpeg_args_impl(
         // Native WGC MFT outputs real-clock H.264 wrapped in MPEG-TS (90 kHz QPC PTS/PCR,
         // 1s IDR keyframes). Preserve hardware timestamps untouched via `-fps_mode passthrough`
         // and apply lossless BT.709 VUI + AUD metadata tagging.
+        let bsf = if video_codec == crate::settings::VideoCodec::Hevc {
+            "hevc_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1:video_full_range_flag=0:aud=insert"
+        } else {
+            "h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1:video_full_range_flag=0:aud=insert"
+        };
         args.extend([
             "-c:v".to_string(),
             "copy".to_string(),
             "-fps_mode".to_string(),
             "passthrough".to_string(),
             "-bsf:v".to_string(),
-            "h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1:video_full_range_flag=0:aud=insert".to_string(),
+            bsf.to_string(),
         ]);
     } else {
         // Lock strict constant frame rate across FFmpeg capture backends (including zero-copy D3D11 NVENC).
@@ -1258,8 +1276,9 @@ fn build_ffmpeg_args_impl(
             fps.to_string(),
         ]);
 
-        args.extend(encoder::build_encoder_args(
+        args.extend(encoder::build_encoder_args_for_codec(
             encoder_kind,
+            video_codec,
             fps,
             SEGMENT_DURATION_SECS,
             settings.quality_profile,
@@ -1404,6 +1423,7 @@ fn spawn_session_target_with_canvas(
                 fps: capture_fps.clamp(15, 120),
                 segment_duration_secs: SEGMENT_DURATION_SECS,
                 quality_profile: settings.quality_profile,
+                codec: settings.video_codec,
                 draw_mouse: true,
                 overlay_source,
                 privacy_masked,
@@ -1478,12 +1498,24 @@ fn spawn_session_target_with_canvas(
         }
     }
 
+    let gdigrab_rect = if matches!(backend, CaptureBackend::Gdigrab) {
+        let mons = monitor::list_monitors();
+        mons.iter()
+            .find(|m| m.output_idx == output_idx)
+            .or_else(|| mons.first())
+            .map(|m| (m.left, m.top, m.width, m.height))
+    } else {
+        None
+    };
+
     let output_pattern = temp_buffer_dir.join("seg_%06d.ts");
     let args = build_ffmpeg_args_impl(
         backend,
         output_idx,
         effective_res,
+        gdigrab_rect,
         encoder_kind,
+        settings.video_codec,
         settings,
         capture_fps,
         video_bridge.as_ref().map(|b| b.url()),
@@ -1973,18 +2005,44 @@ async fn start_recording_internal_locked(
     }
 
     let start_result = tokio::task::spawn_blocking(move || -> Result<RunningSession, String> {
-        let mut attempts: Vec<(CaptureBackend, EncoderKind)> = vec![
-            (CaptureBackend::NativeWgc, encoder_kind),
-            (CaptureBackend::Ddagrab, encoder_kind),
-            (CaptureBackend::Gdigrab, encoder_kind),
+        let req_codec = settings.video_codec;
+        let mut attempts: Vec<(CaptureBackend, EncoderKind, crate::settings::VideoCodec)> = vec![
+            (CaptureBackend::NativeWgc, encoder_kind, req_codec),
         ];
+        if req_codec != crate::settings::VideoCodec::H264 {
+            attempts.push((
+                CaptureBackend::NativeWgc,
+                encoder_kind,
+                crate::settings::VideoCodec::H264,
+            ));
+        }
+        attempts.push((CaptureBackend::Ddagrab, encoder_kind, req_codec));
+        attempts.push((CaptureBackend::Gdigrab, encoder_kind, req_codec));
         if encoder_kind.is_hardware() {
-            attempts.push((CaptureBackend::Ddagrab, EncoderKind::Libx264));
-            attempts.push((CaptureBackend::Gdigrab, EncoderKind::Libx264));
+            attempts.push((
+                CaptureBackend::Ddagrab,
+                EncoderKind::Libx264,
+                crate::settings::VideoCodec::H264,
+            ));
+            attempts.push((
+                CaptureBackend::Gdigrab,
+                EncoderKind::Libx264,
+                crate::settings::VideoCodec::H264,
+            ));
         }
         let mut last_err = String::from("Failed to start capture.");
 
-        for (backend, enc) in attempts {
+        for (backend, enc, codec) in attempts {
+            if req_codec != crate::settings::VideoCodec::H264
+                && codec == crate::settings::VideoCodec::H264
+            {
+                crate::logger::warn(&format!(
+                    "Requested video codec {:?} unavailable on {:?}; falling back to H.264.",
+                    req_codec, backend
+                ));
+            }
+            let mut attempt_settings = settings.clone();
+            attempt_settings.video_codec = codec;
             match spawn_session_target_with_canvas(
                 &ffmpeg_path,
                 backend,
@@ -1992,7 +2050,7 @@ async fn start_recording_internal_locked(
                 monitor_resolution,
                 canvas_override,
                 enc,
-                &settings,
+                &attempt_settings,
                 capture_fps,
                 &buffer_dir,
                 !effective_preserve,
@@ -2300,17 +2358,43 @@ pub async fn start_manual_recording(app: &AppHandle) -> Result<(), String> {
     let per_app_audio_state = Some(recorder.per_app_audio_state());
     recorder.set_privacy_masked(false);
     let start_result = tokio::task::spawn_blocking(move || -> Result<RunningSession, String> {
-        let mut attempts: Vec<(CaptureBackend, EncoderKind)> = vec![
-            (CaptureBackend::NativeWgc, encoder_kind),
-            (CaptureBackend::Ddagrab, encoder_kind),
-            (CaptureBackend::Gdigrab, encoder_kind),
+        let req_codec = settings.video_codec;
+        let mut attempts: Vec<(CaptureBackend, EncoderKind, crate::settings::VideoCodec)> = vec![
+            (CaptureBackend::NativeWgc, encoder_kind, req_codec),
         ];
+        if req_codec != crate::settings::VideoCodec::H264 {
+            attempts.push((
+                CaptureBackend::NativeWgc,
+                encoder_kind,
+                crate::settings::VideoCodec::H264,
+            ));
+        }
+        attempts.push((CaptureBackend::Ddagrab, encoder_kind, req_codec));
+        attempts.push((CaptureBackend::Gdigrab, encoder_kind, req_codec));
         if encoder_kind.is_hardware() {
-            attempts.push((CaptureBackend::Ddagrab, EncoderKind::Libx264));
-            attempts.push((CaptureBackend::Gdigrab, EncoderKind::Libx264));
+            attempts.push((
+                CaptureBackend::Ddagrab,
+                EncoderKind::Libx264,
+                crate::settings::VideoCodec::H264,
+            ));
+            attempts.push((
+                CaptureBackend::Gdigrab,
+                EncoderKind::Libx264,
+                crate::settings::VideoCodec::H264,
+            ));
         }
         let mut last_err = String::from("Failed to start manual recording.");
-        for (backend, enc) in attempts {
+        for (backend, enc, codec) in attempts {
+            if req_codec != crate::settings::VideoCodec::H264
+                && codec == crate::settings::VideoCodec::H264
+            {
+                crate::logger::warn(&format!(
+                    "Manual recording: requested codec {:?} unavailable on {:?}; falling back to H.264.",
+                    req_codec, backend
+                ));
+            }
+            let mut attempt_settings = settings.clone();
+            attempt_settings.video_codec = codec;
             match spawn_session_target_with_canvas(
                 &ffmpeg_path,
                 backend,
@@ -2318,7 +2402,7 @@ pub async fn start_manual_recording(app: &AppHandle) -> Result<(), String> {
                 monitor_resolution,
                 canvas_override,
                 enc,
-                &settings,
+                &attempt_settings,
                 capture_fps,
                 &buffer_dir,
                 false,
@@ -2922,7 +3006,9 @@ fn build_ffmpeg_args(
         backend,
         output_idx,
         monitor_resolution,
+        None,
         encoder_kind,
+        settings.video_codec,
         settings,
         settings.fps,
         None,
@@ -2983,7 +3069,9 @@ mod tests {
             CaptureBackend::NativeWgc,
             0,
             Some((2560, 1440)),
+            None,
             EncoderKind::Nvenc,
+            crate::settings::VideoCodec::H264,
             &settings,
             90,
             Some("tcp://127.0.0.1:41234"),
@@ -3015,7 +3103,9 @@ mod tests {
             CaptureBackend::NativeWgc,
             0,
             Some((2560, 1440)),
+            None,
             EncoderKind::Nvenc,
+            crate::settings::VideoCodec::H264,
             &settings,
             120,
             Some("tcp://127.0.0.1:41235"),
@@ -3205,22 +3295,30 @@ mod tests {
     }
 
     #[test]
-    fn builds_gdigrab_fallback_with_safe_width_clamp() {
+    fn builds_gdigrab_fallback_with_monitor_offset_and_full_size() {
         let settings = AppSettings::default();
         let out = PathBuf::from("C:\\temp\\seg_%06d.ts");
-        let args = build_ffmpeg_args(
+        let args = build_ffmpeg_args_impl(
             CaptureBackend::Gdigrab,
-            0,
-            Some((1920, 1080)),
+            1,
+            Some((2560, 1440)),
+            Some((1920, -180, 2560, 1440)),
             EncoderKind::Libx264,
+            crate::settings::VideoCodec::H264,
             &settings,
+            settings.fps,
+            None,
             &[],
             &[],
             &out,
             0,
+            None,
         );
         assert!(args.contains(&"gdigrab".to_string()));
-        assert!(args.iter().any(|a| a.contains("scale='min(1920,iw)':-2")));
+        assert!(args.windows(2).any(|w| w == ["-offset_x", "1920"]));
+        assert!(args.windows(2).any(|w| w == ["-offset_y", "-180"]));
+        assert!(args.windows(2).any(|w| w == ["-video_size", "2560x1440"]));
+        assert!(!args.iter().any(|a| a.contains("scale='min(1920,iw)':-2")));
         assert!(args.contains(&"libx264".to_string()));
         assert!(args.contains(&"superfast".to_string()));
     }
@@ -3771,6 +3869,7 @@ mod tests {
                 fps,
                 segment_duration_secs: SEGMENT_DURATION_SECS,
                 quality_profile: settings.quality_profile,
+                codec: settings.video_codec,
                 draw_mouse: true,
                 overlay_source: None,
                 privacy_masked: None,
@@ -3814,7 +3913,9 @@ mod tests {
                 CaptureBackend::NativeWgc,
                 output_idx,
                 Some((video_bridge.width(), video_bridge.height())),
+                None,
                 EncoderKind::Nvenc,
+                settings.video_codec,
                 &settings,
                 fps,
                 Some(video_bridge.url()),
@@ -4359,6 +4460,7 @@ mod tests {
                     fps: eff_fps,
                     segment_duration_secs: SEGMENT_DURATION_SECS,
                     quality_profile: settings.quality_profile,
+                    codec: settings.video_codec,
                     draw_mouse: true,
                     overlay_source: None,
                     privacy_masked: None,
@@ -4384,7 +4486,9 @@ mod tests {
                 CaptureBackend::NativeWgc,
                 d2.output_idx,
                 Some((video_bridge.width(), video_bridge.height())),
+                None,
                 EncoderKind::Nvenc,
+                settings.video_codec,
                 &settings,
                 eff_fps,
                 Some(video_bridge.url()),

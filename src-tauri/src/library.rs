@@ -1569,16 +1569,31 @@ pub fn delete_clip(clips_dir: &Path, target_path: &Path) -> Result<(), String> {
 
 /// Removes the oldest clips (and matching `.thumbs/*.jpg` files) until total folder size
 /// fits within `max_storage_gb` (`0` = disabled). Never removes `protected_path`.
+#[allow(dead_code)]
 pub fn enforce_storage_limit_with_ids(
     clips_dir: &Path,
     max_storage_gb: u32,
+    protected_path: Option<&Path>,
+) -> Vec<String> {
+    enforce_storage_limit_with_options(clips_dir, max_storage_gb, false, protected_path)
+}
+
+pub fn enforce_storage_limit_with_options(
+    clips_dir: &Path,
+    max_storage_gb: u32,
+    include_screenshots: bool,
     protected_path: Option<&Path>,
 ) -> Vec<String> {
     if max_storage_gb == 0 {
         return Vec::new();
     }
     let limit_bytes = u64::from(max_storage_gb) * 1024 * 1024 * 1024;
-    enforce_storage_limit_bytes_with_ids(clips_dir, limit_bytes, protected_path)
+    enforce_storage_limit_bytes_with_options(
+        clips_dir,
+        limit_bytes,
+        include_screenshots,
+        protected_path,
+    )
 }
 
 #[cfg(test)]
@@ -1590,19 +1605,33 @@ pub fn enforce_storage_limit_bytes(
     enforce_storage_limit_bytes_with_ids(clips_dir, limit_bytes, protected_path).len()
 }
 
+#[cfg(test)]
 pub fn enforce_storage_limit_bytes_with_ids(
     clips_dir: &Path,
     limit_bytes: u64,
     protected_path: Option<&Path>,
 ) -> Vec<String> {
+    enforce_storage_limit_bytes_with_options(clips_dir, limit_bytes, false, protected_path)
+}
+
+pub fn enforce_storage_limit_bytes_with_options(
+    clips_dir: &Path,
+    limit_bytes: u64,
+    include_screenshots: bool,
+    protected_path: Option<&Path>,
+) -> Vec<String> {
     if !clips_dir.exists() {
         return Vec::new();
     }
-    let scan_dirs = [
+    let mut scan_dirs = vec![
         clips_dir.to_path_buf(),
         clips_subdir(clips_dir),
         recordings_subdir(clips_dir),
     ];
+    if include_screenshots {
+        scan_dirs.push(screenshots_subdir(clips_dir));
+        scan_dirs.push(exports_subdir(clips_dir));
+    }
     let protected_canon = protected_path.and_then(|p| p.canonicalize().ok());
     let mut files: Vec<(PathBuf, u64, std::time::SystemTime)> = Vec::new();
     let mut total_bytes: u64 = 0;
@@ -1620,7 +1649,15 @@ pub fn enforce_storage_limit_bytes_with_ids(
                 continue;
             };
             let lower = name.to_lowercase();
-            if !lower.ends_with(".mp4") || lower.ends_with(".part.mp4") {
+            if lower.contains(".part.") {
+                continue;
+            }
+            let eligible = if include_screenshots {
+                lower.ends_with(".mp4") || lower.ends_with(".png") || lower.ends_with(".gif")
+            } else {
+                lower.ends_with(".mp4")
+            };
+            if !eligible {
                 continue;
             }
             if let Ok(meta) = entry.metadata() {

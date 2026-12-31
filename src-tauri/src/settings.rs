@@ -78,6 +78,15 @@ fn default_app_audio_volume() -> u32 {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
+pub enum VideoCodec {
+    #[default]
+    H264,
+    Hevc,
+    Av1,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
 pub enum QualityProfile {
     Balanced,
     #[default]
@@ -136,8 +145,12 @@ pub struct AppSettings {
     pub mic_device_id: String,
     /// Quality profile (Balanced / High / Ultra, default High).
     pub quality_profile: QualityProfile,
+    /// Video codec for NativeWgc/FFmpeg capture (`"h264"` default, optional `"hevc"` / `"av1"`).
+    pub video_codec: VideoCodec,
     /// Auto storage cap in GB (0 = disabled; 10, 25, 50).
     pub max_storage_gb: u32,
+    /// When true, `Auto Storage Limit` also includes screenshots and GIFs in its size budget.
+    pub storage_limit_include_screenshots: bool,
     /// Absolute path where saved `.mp4` clips are stored.
     pub clips_dir: String,
     pub minimize_to_tray: bool,
@@ -190,7 +203,9 @@ impl Default for AppSettings {
             mic_boost_enabled: false,
             mic_device_id: String::new(),
             quality_profile: QualityProfile::default(),
+            video_codec: VideoCodec::default(),
             max_storage_gb: 0,
+            storage_limit_include_screenshots: false,
             clips_dir: String::new(),
             minimize_to_tray: true,
             show_tray_status_badge: true,
@@ -236,7 +251,9 @@ pub struct SettingsPatch {
     pub mic_boost_enabled: Option<bool>,
     pub mic_device_id: Option<String>,
     pub quality_profile: Option<QualityProfile>,
+    pub video_codec: Option<VideoCodec>,
     pub max_storage_gb: Option<u32>,
+    pub storage_limit_include_screenshots: Option<bool>,
     pub clips_dir: Option<String>,
     pub minimize_to_tray: Option<bool>,
     pub show_tray_status_badge: Option<bool>,
@@ -273,6 +290,7 @@ impl SettingsPatch {
             || self.mic_boost_enabled.is_some()
             || self.mic_device_id.is_some()
             || self.quality_profile.is_some()
+            || self.video_codec.is_some()
     }
 }
 
@@ -573,7 +591,9 @@ mod tests {
             mic_boost_enabled: true,
             mic_device_id: " {0.0.1.00000000}.{abc} ".to_string(),
             quality_profile: QualityProfile::Ultra,
+            video_codec: VideoCodec::Hevc,
             max_storage_gb: 25,
+            storage_limit_include_screenshots: true,
             clips_dir: "D:\\MyClips".to_string(),
             minimize_to_tray: false,
             show_tray_status_badge: true,

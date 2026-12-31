@@ -20,6 +20,17 @@ export interface MonitorInfo {
   bottom: number;
 }
 
+export type VideoCodec = "h264" | "hevc" | "av1";
+
+export interface CodecSupportInfo {
+  codec: VideoCodec;
+  label: string;
+  available: boolean;
+  ffmpegEncoder: string | null;
+  nativeMftAvailable: boolean;
+  reason: string | null;
+}
+
 export type QualityProfile = "balanced" | "high" | "ultra";
 export type OverlayCorner = "top-right" | "top-left";
 export type InputOverlayPosition = "top-left" | "top-right" | "bottom-left" | "bottom-right";
@@ -134,7 +145,9 @@ export interface AppSettings {
   micBoostEnabled: boolean;
   micDeviceId: string;
   qualityProfile: QualityProfile;
+  videoCodec: VideoCodec;
   maxStorageGb: number;
+  storageLimitIncludeScreenshots: boolean;
   clipsDir: string;
   minimizeToTray: boolean;
   showTrayStatusBadge: boolean;
@@ -176,7 +189,9 @@ export interface SettingsPatch {
   micBoostEnabled?: boolean;
   micDeviceId?: string;
   qualityProfile?: QualityProfile;
+  videoCodec?: VideoCodec;
   maxStorageGb?: number;
+  storageLimitIncludeScreenshots?: boolean;
   clipsDir?: string;
   minimizeToTray?: boolean;
   showTrayStatusBadge?: boolean;
@@ -220,6 +235,7 @@ export interface EncoderReport {
   state: EncoderDetectionState;
   active: EncoderProbeResult | null;
   probes: EncoderProbeResult[];
+  codecs: CodecSupportInfo[];
 }
 
 export interface AudioAvailability {

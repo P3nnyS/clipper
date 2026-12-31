@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use crate::encoder;
 use crate::power::{anchor_session_t0, boost_realtime_capture_thread, qpc_now_100ns, HighResTimerGuard};
-use crate::settings::QualityProfile;
+use crate::settings::{QualityProfile, VideoCodec};
 
 const IDLE_HEARTBEAT_100NS: i64 = 2_500_000; // 250 ms
 const PCR_INTERVAL_90K: u64 = 3_600; // 40 ms @ 90 kHz
@@ -24,6 +24,7 @@ pub struct NativeCaptureConfig {
     pub fps: u32,
     pub segment_duration_secs: u32,
     pub quality_profile: QualityProfile,
+    pub codec: VideoCodec,
     pub draw_mouse: bool,
     pub overlay_source: Option<Arc<crate::input_overlay::InputOverlayFrameSource>>,
     pub privacy_masked: Option<Arc<AtomicBool>>,
@@ -260,24 +261,33 @@ impl FramePacer {
 /// Minimal single-video-stream MPEG-TS muxer emitting real-clock 90 kHz PTS/PCR timestamps
 /// (`DTS = PTS`, `B = 0`), strict monotonicity (`>= 1 ms`), and PCR every `<= 40 ms` or keyframe.
 struct MpegTsVideoMuxer {
+    codec: VideoCodec,
     pat_cc: u8,
     pmt_cc: u8,
     vid_cc: u8,
     last_pts_90k: Option<u64>,
     last_pcr_90k: Option<u64>,
+    cached_vps: Option<Vec<u8>>,
     cached_sps: Option<Vec<u8>>,
     cached_pps: Option<Vec<u8>>,
     buf: Vec<u8>,
 }
 
 impl MpegTsVideoMuxer {
+    #[cfg_attr(not(test), allow(dead_code))]
     fn new() -> Self {
+        Self::new_for_codec(VideoCodec::H264)
+    }
+
+    fn new_for_codec(codec: VideoCodec) -> Self {
         Self {
+            codec,
             pat_cc: 0,
             pmt_cc: 0,
             vid_cc: 0,
             last_pts_90k: None,
             last_pcr_90k: None,
+            cached_vps: None,
             cached_sps: None,
             cached_pps: None,
             buf: Vec::with_capacity(64 * 1024),
@@ -303,19 +313,23 @@ impl MpegTsVideoMuxer {
         const PAT: [u8; 12] = [
             0x00, 0xB0, 0x0D, 0x00, 0x01, 0xC1, 0x00, 0x00, 0x00, 0x01, 0xF0, 0x00,
         ];
-        const PMT: [u8; 17] = [
-            0x02, 0xB0, 0x12, 0x00, 0x01, 0xC1, 0x00, 0x00, 0xE1, 0x00, 0xF0, 0x00, 0x1B, 0xE1,
-            0x00, 0xF0, 0x00,
+        let stream_type: u8 = match self.codec {
+            VideoCodec::Hevc => 0x24,
+            VideoCodec::H264 | VideoCodec::Av1 => 0x1B,
+        };
+        let pmt: [u8; 17] = [
+            0x02, 0xB0, 0x12, 0x00, 0x01, 0xC1, 0x00, 0x00, 0xE1, 0x00, 0xF0, 0x00, stream_type,
+            0xE1, 0x00, 0xF0, 0x00,
         ];
         let mut pat_cc = self.pat_cc;
         self.write_psi(0x0000, &mut pat_cc, &PAT);
         self.pat_cc = pat_cc;
         let mut pmt_cc = self.pmt_cc;
-        self.write_psi(0x1000, &mut pmt_cc, &PMT);
+        self.write_psi(0x1000, &mut pmt_cc, &pmt);
         self.pmt_cc = pmt_cc;
     }
 
-    fn is_annex_b_idr(data: &[u8]) -> bool {
+    fn is_annex_b_idr_for_codec(codec: VideoCodec, data: &[u8]) -> bool {
         let n = data.len();
         let mut i = 0usize;
         while i + 4 < n {
@@ -332,8 +346,15 @@ impl MpegTsVideoMuxer {
                 i += 1;
                 continue;
             };
-            let nal_type = data[i + start_code_len] & 0x1F;
-            if nal_type == 5 {
+            let hdr = data[i + start_code_len];
+            let is_kf = match codec {
+                VideoCodec::Hevc => {
+                    let nal_type = (hdr >> 1) & 0x3F;
+                    matches!(nal_type, 19..=21) // IDR_W_RADL, IDR_N_LP, CRA_NUT
+                }
+                VideoCodec::H264 | VideoCodec::Av1 => (hdr & 0x1F) == 5,
+            };
+            if is_kf {
                 return true;
             }
             i += start_code_len + 1;
@@ -341,8 +362,9 @@ impl MpegTsVideoMuxer {
         false
     }
 
-    /// Ensures every emitted IDR access unit carries inline SPS (7) and PPS (8) headers
-    /// by caching them from earlier keyframes and prepending when a driver omits them.
+    /// Ensures every emitted IDR/CRA access unit carries inline parameter sets
+    /// (H.264: SPS 7 / PPS 8; HEVC: VPS 32 / SPS 33 / PPS 34) by caching them from
+    /// earlier keyframes and prepending when a driver omits them.
     fn ensure_idr_sps_pps(&mut self, annex_b: &[u8]) -> Option<Vec<u8>> {
         let mut nal_ranges: Vec<(usize, usize, u8)> = Vec::new();
         let n = annex_b.len();
@@ -364,12 +386,61 @@ impl MpegTsVideoMuxer {
             if i + sc_len >= n {
                 break;
             }
-            let nal_type = annex_b[i + sc_len] & 0x1F;
+            let hdr = annex_b[i + sc_len];
+            let nal_type = match self.codec {
+                VideoCodec::Hevc => (hdr >> 1) & 0x3F,
+                VideoCodec::H264 | VideoCodec::Av1 => hdr & 0x1F,
+            };
             if let Some(prev) = nal_ranges.last_mut() {
                 prev.1 = i;
             }
             nal_ranges.push((i, n, nal_type));
             i += sc_len + 1;
+        }
+
+        if self.codec == VideoCodec::Hevc {
+            let mut has_vps = false;
+            let mut has_sps = false;
+            let mut has_pps = false;
+            let mut has_idr = false;
+            for &(start, end, nt) in &nal_ranges {
+                match nt {
+                    32 => {
+                        has_vps = true;
+                        self.cached_vps = Some(annex_b[start..end].to_vec());
+                    }
+                    33 => {
+                        has_sps = true;
+                        self.cached_sps = Some(annex_b[start..end].to_vec());
+                    }
+                    34 => {
+                        has_pps = true;
+                        self.cached_pps = Some(annex_b[start..end].to_vec());
+                    }
+                    19..=21 => has_idr = true,
+                    _ => {}
+                }
+            }
+            if has_idr && (!has_vps || !has_sps || !has_pps) {
+                if let (Some(ref vps), Some(ref sps), Some(ref pps)) =
+                    (&self.cached_vps, &self.cached_sps, &self.cached_pps)
+                {
+                    let mut patched =
+                        Vec::with_capacity(vps.len() + sps.len() + pps.len() + annex_b.len());
+                    if !has_vps {
+                        patched.extend_from_slice(vps);
+                    }
+                    if !has_sps {
+                        patched.extend_from_slice(sps);
+                    }
+                    if !has_pps {
+                        patched.extend_from_slice(pps);
+                    }
+                    patched.extend_from_slice(annex_b);
+                    return Some(patched);
+                }
+            }
+            return None;
         }
 
         let mut has_sps = false;
@@ -450,25 +521,48 @@ impl MpegTsVideoMuxer {
             self.write_pat_pmt();
         }
 
-        let has_aud = (annex_b.len() >= 5
-            && annex_b[0] == 0
-            && annex_b[1] == 0
-            && annex_b[2] == 0
-            && annex_b[3] == 1
-            && (annex_b[4] & 0x1F) == 9)
-            || (annex_b.len() >= 4
-                && annex_b[0] == 0
-                && annex_b[1] == 0
-                && annex_b[2] == 1
-                && (annex_b[3] & 0x1F) == 9);
+        let has_aud = match self.codec {
+            VideoCodec::Hevc => {
+                (annex_b.len() >= 5
+                    && annex_b[0] == 0
+                    && annex_b[1] == 0
+                    && annex_b[2] == 0
+                    && annex_b[3] == 1
+                    && ((annex_b[4] >> 1) & 0x3F) == 35)
+                    || (annex_b.len() >= 4
+                        && annex_b[0] == 0
+                        && annex_b[1] == 0
+                        && annex_b[2] == 1
+                        && ((annex_b[3] >> 1) & 0x3F) == 35)
+            }
+            VideoCodec::H264 | VideoCodec::Av1 => {
+                (annex_b.len() >= 5
+                    && annex_b[0] == 0
+                    && annex_b[1] == 0
+                    && annex_b[2] == 0
+                    && annex_b[3] == 1
+                    && (annex_b[4] & 0x1F) == 9)
+                    || (annex_b.len() >= 4
+                        && annex_b[0] == 0
+                        && annex_b[1] == 0
+                        && annex_b[2] == 1
+                        && (annex_b[3] & 0x1F) == 9)
+            }
+        };
         let pts_bytes = Self::encode_pts(pts_90k);
         let pes_hdr: [u8; 14] = [
             0x00, 0x00, 0x01, 0xE0, 0x00, 0x00, 0x80, 0x80, 0x05, pts_bytes[0], pts_bytes[1],
             pts_bytes[2], pts_bytes[3], pts_bytes[4],
         ];
-        const AUD: [u8; 6] = [0x00, 0x00, 0x00, 0x01, 0x09, 0xF0];
+        const H264_AUD: [u8; 6] = [0x00, 0x00, 0x00, 0x01, 0x09, 0xF0];
+        const HEVC_AUD: [u8; 7] = [0x00, 0x00, 0x00, 0x01, 0x46, 0x01, 0x50];
+        let aud_bytes: &[u8] = if self.codec == VideoCodec::Hevc {
+            &HEVC_AUD
+        } else {
+            &H264_AUD
+        };
 
-        let extra_len = pes_hdr.len() + if has_aud { 0 } else { AUD.len() };
+        let extra_len = pes_hdr.len() + if has_aud { 0 } else { aud_bytes.len() };
         let total_len = extra_len + annex_b.len();
         let mut cursor = 0usize;
         let mut first = true;
@@ -484,8 +578,8 @@ impl MpegTsVideoMuxer {
                     written += take;
                 } else if !has_aud && gpos < extra_len {
                     let apos = gpos - pes_hdr.len();
-                    let take = (AUD.len() - apos).min(dst_slice.len());
-                    dst_slice[..take].copy_from_slice(&AUD[apos..apos + take]);
+                    let take = (aud_bytes.len() - apos).min(dst_slice.len());
+                    dst_slice[..take].copy_from_slice(&aud_bytes[apos..apos + take]);
                     written += take;
                 } else {
                     let dpos = gpos - extra_len;
@@ -618,11 +712,12 @@ mod imp {
     };
     use windows::Win32::Media::MediaFoundation::{
         eAVEncCommonRateControlMode_PeakConstrainedVBR, eAVEncCommonRateControlMode_Quality,
-        eAVEncH264VLevel5_2, eAVEncH264VProfile_High, ICodecAPI, IMFActivate,
+        eAVEncH264VLevel5_2, eAVEncH264VProfile_High, eAVEncH265VLevel5_2,
+        eAVEncH265VProfile_Main_420_8, ICodecAPI, IMFActivate,
         IMFDXGIDeviceManager, IMFMediaEventGenerator, IMFMediaType, IMFTransform,
         MFCreateDXGIDeviceManager, MFCreateDXGISurfaceBuffer, MFCreateMediaType, MFCreateSample,
         MFMediaType_Video, MFNominalRange_16_235, MFOffset, MFStartup, MFTEnumEx,
-        MFVideoArea, MFVideoFormat_H264,
+        MFVideoArea, MFVideoFormat_AV1, MFVideoFormat_H264, MFVideoFormat_HEVC,
         MFVideoFormat_NV12, MFVideoInterlace_Progressive, MFVideoPrimaries_BT709,
         MFVideoTransFunc_709, MFVideoTransferMatrix_BT709, CODECAPI_AVEncCommonBufferSize,
         CODECAPI_AVEncCommonLowLatency, CODECAPI_AVEncCommonMaxBitRate,
@@ -675,6 +770,7 @@ mod imp {
     }
 
     impl MailboxState {
+        #[allow(clippy::too_many_arguments)]
         fn new(slot_count: usize) -> Self {
             Self {
                 free_slots: (0..slot_count).collect(),
@@ -1193,6 +1289,7 @@ float4 ps_main(VSOut i) : SV_Target {
     }
 
     impl D3D11OverlayCompositor {
+        #[allow(clippy::too_many_arguments)]
         fn new(device: &ID3D11Device) -> Result<Self, String> {
             unsafe {
                 let vs_bc = compile_hlsl(b"vs_main\0", b"vs_5_0\0")?;
@@ -1406,7 +1503,55 @@ float4 ps_main(VSOut i) : SV_Target {
         }
     }
 
+    pub fn has_hardware_mft_encoder(codec: VideoCodec) -> bool {
+        let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let should_uninit = crate::audio::should_uninitialize_com(hr.0);
+        struct LocalComGuard(bool);
+        impl Drop for LocalComGuard {
+            fn drop(&mut self) {
+                if self.0 {
+                    unsafe { CoUninitialize() };
+                }
+            }
+        }
+        let _com = LocalComGuard(should_uninit);
+        if ensure_mf_startup().is_err() {
+            return false;
+        }
+        let subtype = match codec {
+            VideoCodec::H264 => MFVideoFormat_H264,
+            VideoCodec::Hevc => MFVideoFormat_HEVC,
+            VideoCodec::Av1 => MFVideoFormat_AV1,
+        };
+        let out_info = MFT_REGISTER_TYPE_INFO {
+            guidMajorType: MFMediaType_Video,
+            guidSubtype: subtype,
+        };
+        unsafe {
+            let mut activate_ptr: *mut Option<IMFActivate> = std::ptr::null_mut();
+            let mut count: u32 = 0;
+            let ok = MFTEnumEx(
+                MFT_CATEGORY_VIDEO_ENCODER,
+                MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER,
+                None,
+                Some(&out_info),
+                &mut activate_ptr,
+                &mut count,
+            )
+            .is_ok();
+            if !activate_ptr.is_null() {
+                let slice = std::slice::from_raw_parts_mut(activate_ptr, count as usize);
+                for slot in slice.iter_mut() {
+                    let _ = slot.take();
+                }
+                CoTaskMemFree(Some(activate_ptr.cast()));
+            }
+            ok && count > 0
+        }
+    }
+
     struct HardwareH264Encoder {
+        codec: VideoCodec,
         mft: IMFTransform,
         event_gen: Option<IMFMediaEventGenerator>,
         codec_api: Option<ICodecAPI>,
@@ -1417,6 +1562,7 @@ float4 ps_main(VSOut i) : SV_Target {
     }
 
     impl HardwareH264Encoder {
+        #[allow(clippy::too_many_arguments)]
         fn new(
             d3d_device: &ID3D11Device,
             vendor_id: u32,
@@ -1425,7 +1571,15 @@ float4 ps_main(VSOut i) : SV_Target {
             fps: u32,
             segment_duration_secs: u32,
             profile: QualityProfile,
+            codec: VideoCodec,
         ) -> Result<Self, String> {
+            let subtype = match codec {
+                VideoCodec::Hevc => MFVideoFormat_HEVC,
+                VideoCodec::H264 => MFVideoFormat_H264,
+                VideoCodec::Av1 => {
+                    return Err("AV1 is not supported in MPEG-TS ring buffer capture.".to_string());
+                }
+            };
             unsafe {
                 let mut reset_token: u32 = 0;
                 let mut dxgi_manager: Option<IMFDXGIDeviceManager> = None;
@@ -1439,7 +1593,7 @@ float4 ps_main(VSOut i) : SV_Target {
 
                 let out_info = MFT_REGISTER_TYPE_INFO {
                     guidMajorType: MFMediaType_Video,
-                    guidSubtype: MFVideoFormat_H264,
+                    guidSubtype: subtype,
                 };
                 let mut activate_ptr: *mut Option<IMFActivate> = std::ptr::null_mut();
                 let mut count: u32 = 0;
@@ -1586,7 +1740,7 @@ float4 ps_main(VSOut i) : SV_Target {
                     .SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)
                     .map_err(|e| e.to_string())?;
                 out_type
-                    .SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_H264)
+                    .SetGUID(&MF_MT_SUBTYPE, &subtype)
                     .map_err(|e| e.to_string())?;
                 out_type
                     .SetUINT32(&MF_MT_AVG_BITRATE, avg_bps)
@@ -1600,10 +1754,17 @@ float4 ps_main(VSOut i) : SV_Target {
                 out_type
                     .SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)
                     .map_err(|e| e.to_string())?;
-                out_type
-                    .SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High.0 as u32)
-                    .map_err(|e| e.to_string())?;
-                let _ = out_type.SetUINT32(&MF_MT_MPEG2_LEVEL, eAVEncH264VLevel5_2.0 as u32);
+                if codec == VideoCodec::Hevc {
+                    out_type
+                        .SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH265VProfile_Main_420_8.0 as u32)
+                        .map_err(|e| e.to_string())?;
+                    let _ = out_type.SetUINT32(&MF_MT_MPEG2_LEVEL, eAVEncH265VLevel5_2.0 as u32);
+                } else {
+                    out_type
+                        .SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High.0 as u32)
+                        .map_err(|e| e.to_string())?;
+                    let _ = out_type.SetUINT32(&MF_MT_MPEG2_LEVEL, eAVEncH264VLevel5_2.0 as u32);
+                }
                 let video_area = MFVideoArea {
                     OffsetX: MFOffset { fract: 0, value: 0 },
                     OffsetY: MFOffset { fract: 0, value: 0 },
@@ -1666,6 +1827,7 @@ float4 ps_main(VSOut i) : SV_Target {
                 };
 
                 Ok(Self {
+                    codec,
                     mft,
                     event_gen,
                     codec_api,
@@ -1761,7 +1923,8 @@ float4 ps_main(VSOut i) : SV_Target {
                         if bytes.is_empty() {
                             return Ok(None);
                         }
-                        let is_keyframe = MpegTsVideoMuxer::is_annex_b_idr(&bytes);
+                        let is_keyframe =
+                            MpegTsVideoMuxer::is_annex_b_idr_for_codec(self.codec, &bytes);
                         Ok(Some(EncodedPacket {
                             bytes,
                             rel_100ns,
@@ -2098,6 +2261,7 @@ float4 ps_main(VSOut i) : SV_Target {
                         fps,
                         config.segment_duration_secs,
                         config.quality_profile,
+                        config.codec,
                     )?;
                     crate::logger::info(&format!(
                         "Native WGC initialized: enc='{}' src={}x{} canvas={}x{}@{}fps rc={} bt709_vp={}",
@@ -2233,11 +2397,12 @@ float4 ps_main(VSOut i) : SV_Target {
                 let (mux_tx, mux_rx) = mpsc::sync_channel::<EncodedPacket>(64);
                 let mux_stop = Arc::clone(&thread_stop);
                 let mux_err = Arc::clone(&err_clone);
+                let mux_codec = config.codec;
                 let mux_handle = thread::Builder::new()
                     .name("clipper-native-mux".to_string())
                     .spawn(move || {
                         boost_realtime_capture_thread();
-                        let mut ts_muxer = MpegTsVideoMuxer::new();
+                        let mut ts_muxer = MpegTsVideoMuxer::new_for_codec(mux_codec);
                         while let Ok(pkt) = mux_rx.recv() {
                             if mux_stop.load(Ordering::Relaxed) {
                                 break;
@@ -2714,6 +2879,14 @@ mod imp {
     ) -> Result<NativeVideoBridge, String> {
         Err("Native WGC capture is only supported on Windows.".to_string())
     }
+
+    pub fn has_hardware_mft_encoder(_codec: VideoCodec) -> bool {
+        false
+    }
+}
+
+pub fn has_hardware_mft_encoder(codec: VideoCodec) -> bool {
+    imp::has_hardware_mft_encoder(codec)
 }
 
 pub fn start_native_capture_bridge(
@@ -2914,6 +3087,7 @@ mod tests {
                     fps,
                     segment_duration_secs: 1,
                     quality_profile: QualityProfile::High,
+                    codec: VideoCodec::H264,
                     draw_mouse: true,
                     overlay_source: None,
                     privacy_masked: None,
@@ -3018,6 +3192,7 @@ mod tests {
                 fps: 60,
                 segment_duration_secs: 1,
                 quality_profile: QualityProfile::High,
+                codec: VideoCodec::H264,
                 draw_mouse: true,
                 overlay_source: Some(ov_mgr.frame_source()),
                 privacy_masked: Some(Arc::clone(&privacy_flag)),
@@ -3146,6 +3321,7 @@ mod tests {
                 fps: 60,
                 segment_duration_secs: 1,
                 quality_profile: QualityProfile::High,
+                codec: VideoCodec::H264,
                 draw_mouse: true,
                 overlay_source: None,
                 privacy_masked: None,

@@ -503,8 +503,14 @@ impl AppState {
         if let Some(profile) = patch.quality_profile {
             next.quality_profile = profile;
         }
+        if let Some(codec) = patch.video_codec {
+            next.video_codec = codec;
+        }
         if let Some(limit) = patch.max_storage_gb {
             next.max_storage_gb = limit;
+        }
+        if let Some(include_shots) = patch.storage_limit_include_screenshots {
+            next.storage_limit_include_screenshots = include_shots;
         }
         if let Some(clips_dir) = patch.clips_dir {
             next.clips_dir = clips_dir;

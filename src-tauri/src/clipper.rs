@@ -3030,6 +3030,7 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
     let buffer_dir = app.state::<RecorderManager>().temp_buffer_dir().to_path_buf();
     let active_output_idx = state.active_output_idx();
     let max_storage_gb = settings.max_storage_gb;
+    let include_screenshots = settings.storage_limit_include_screenshots;
     let started = std::time::Instant::now();
     let app_prefix = foreground_app_prefix();
 
@@ -3261,9 +3262,10 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
                     &clips_dir_for_concat,
                     &output_for_concat,
                 )?;
-                let pruned_ids = library::enforce_storage_limit_with_ids(
+                let pruned_ids = library::enforce_storage_limit_with_options(
                     &clips_dir_for_concat,
                     max_storage_gb,
+                    include_screenshots,
                     Some(&output_for_concat),
                 );
                 Ok((item, segs_used, pruned_ids))

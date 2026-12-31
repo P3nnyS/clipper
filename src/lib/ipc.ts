@@ -71,7 +71,9 @@ const BROWSER_PREVIEW_SNAPSHOT: AppSnapshot = {
     micBoostEnabled: false,
     micDeviceId: "",
     qualityProfile: "high",
+    videoCodec: "h264",
     maxStorageGb: 0,
+    storageLimitIncludeScreenshots: false,
     clipsDir: "Videos\\Clipper",
     minimizeToTray: true,
     showTrayStatusBadge: true,
@@ -112,6 +114,7 @@ const BROWSER_PREVIEW_SNAPSHOT: AppSnapshot = {
     state: "detecting",
     active: null,
     probes: [],
+    codecs: [],
   },
   recorder: {
     captureBackend: null,
