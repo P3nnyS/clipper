@@ -473,11 +473,50 @@ pub fn scan_all_monitors_window_masks(
 
 /// Spawns a lightweight out-of-context WinEventHook pump that signals `notify` immediately on
 /// foreground, show/hide, cloak/uncloak, minimize, and move/resize events to prevent flash leaks.
+pub struct WinEventNotifier {
+    thread_id: Arc<std::sync::atomic::AtomicU32>,
+    stop_flag: Arc<AtomicBool>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl WinEventNotifier {
+    pub fn stop(mut self) {
+        self.stop_flag.store(true, Ordering::Release);
+        #[cfg(target_os = "windows")]
+        {
+            let mut tid = self.thread_id.load(Ordering::Acquire);
+            if tid == 0 {
+                let deadline = std::time::Instant::now() + std::time::Duration::from_millis(200);
+                while tid == 0
+                    && std::time::Instant::now() < deadline
+                    && self.handle.as_ref().is_some_and(|h| !h.is_finished())
+                {
+                    std::thread::yield_now();
+                    tid = self.thread_id.load(Ordering::Acquire);
+                }
+            }
+            if tid != 0 {
+                unsafe {
+                    let _ = windows::Win32::UI::WindowsAndMessaging::PostThreadMessageW(
+                        tid,
+                        windows::Win32::UI::WindowsAndMessaging::WM_QUIT,
+                        windows::Win32::Foundation::WPARAM(0),
+                        windows::Win32::Foundation::LPARAM(0),
+                    );
+                }
+            }
+        }
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+    }
+}
+
 #[cfg(target_os = "windows")]
 pub fn spawn_win_event_notifier(
     notify: Arc<tokio::sync::Notify>,
     stop: Arc<AtomicBool>,
-) -> Option<std::thread::JoinHandle<()>> {
+) -> Option<WinEventNotifier> {
     use std::ffi::c_void;
     use std::sync::OnceLock;
     use windows::core::PCWSTR;
@@ -485,8 +524,10 @@ pub fn spawn_win_event_notifier(
     use windows::Win32::System::LibraryLoader::{
         GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32,
     };
+    use windows::Win32::System::Threading::GetCurrentThreadId;
     use windows::Win32::UI::WindowsAndMessaging::{
-        DispatchMessageW, PeekMessageW, TranslateMessage, MSG, PM_REMOVE,
+        DispatchMessageW, GetMessageW, PeekMessageW, PostThreadMessageW, TranslateMessage, MSG,
+        PM_NOREMOVE, WM_QUIT,
     };
 
     type WinEventProc = unsafe extern "system" fn(
@@ -548,9 +589,20 @@ pub fn spawn_win_event_notifier(
     const EVENT_OBJECT_CLOAKED: u32 = 0x8017;
     const EVENT_OBJECT_UNCLOAKED: u32 = 0x8018;
 
-    std::thread::Builder::new()
+    let thread_id = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let tid_cb = Arc::clone(&thread_id);
+    let stop_cb = Arc::clone(&stop);
+    let handle = std::thread::Builder::new()
         .name("clipper-privacy-winevent".to_string())
         .spawn(move || unsafe {
+            // Force-create the thread message queue before publishing thread_id so WM_QUIT cannot race.
+            let mut init_msg = MSG::default();
+            let _ = PeekMessageW(&mut init_msg, None, 0, 0, PM_NOREMOVE);
+            let my_tid = GetCurrentThreadId();
+            tid_cb.store(my_tid, Ordering::Release);
+            if stop_cb.load(Ordering::Acquire) {
+                return;
+            }
             let user32: Vec<u16> = "user32.dll\0".encode_utf16().collect();
             let Ok(hmod) = LoadLibraryExW(
                 PCWSTR(user32.as_ptr()),
@@ -602,25 +654,34 @@ pub fn spawn_win_event_notifier(
             }
 
             let mut msg = MSG::default();
-            while !stop.load(Ordering::Relaxed) {
-                while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+            // Blocking GetMessageW consumes ~0% CPU until a WinEvent or WM_QUIT arrives.
+            if !stop_cb.load(Ordering::Acquire) {
+                while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
                     let _ = TranslateMessage(&msg);
                     DispatchMessageW(&msg);
+                    if stop_cb.load(Ordering::Acquire) {
+                        break;
+                    }
                 }
-                std::thread::sleep(Duration::from_millis(8));
             }
+            let _ = PostThreadMessageW(my_tid, WM_QUIT, windows::Win32::Foundation::WPARAM(0), windows::Win32::Foundation::LPARAM(0));
             for h in hooks {
                 let _ = unhook(h);
             }
         })
-        .ok()
+        .ok()?;
+    Some(WinEventNotifier {
+        thread_id,
+        stop_flag: stop,
+        handle: Some(handle),
+    })
 }
 
 #[cfg(not(target_os = "windows"))]
 pub fn spawn_win_event_notifier(
     _notify: Arc<tokio::sync::Notify>,
     _stop: Arc<AtomicBool>,
-) -> Option<std::thread::JoinHandle<()>> {
+) -> Option<WinEventNotifier> {
     None
 }
 

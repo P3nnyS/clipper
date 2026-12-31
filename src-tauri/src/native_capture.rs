@@ -271,6 +271,7 @@ struct MpegTsVideoMuxer {
     cached_sps: Option<Vec<u8>>,
     cached_pps: Option<Vec<u8>>,
     buf: Vec<u8>,
+    pending_offset: usize,
 }
 
 impl MpegTsVideoMuxer {
@@ -291,6 +292,7 @@ impl MpegTsVideoMuxer {
             cached_sps: None,
             cached_pps: None,
             buf: Vec::with_capacity(64 * 1024),
+            pending_offset: 0,
         }
     }
 
@@ -425,8 +427,13 @@ impl MpegTsVideoMuxer {
                 if let (Some(ref vps), Some(ref sps), Some(ref pps)) =
                     (&self.cached_vps, &self.cached_sps, &self.cached_pps)
                 {
+                    let insert_at = nal_ranges
+                        .first()
+                        .filter(|&&(_, _, nt)| nt == 35)
+                        .map_or(0, |&(_, end, _)| end);
                     let mut patched =
                         Vec::with_capacity(vps.len() + sps.len() + pps.len() + annex_b.len());
+                    patched.extend_from_slice(&annex_b[..insert_at]);
                     if !has_vps {
                         patched.extend_from_slice(vps);
                     }
@@ -436,7 +443,7 @@ impl MpegTsVideoMuxer {
                     if !has_pps {
                         patched.extend_from_slice(pps);
                     }
-                    patched.extend_from_slice(annex_b);
+                    patched.extend_from_slice(&annex_b[insert_at..]);
                     return Some(patched);
                 }
             }
@@ -463,14 +470,19 @@ impl MpegTsVideoMuxer {
 
         if has_idr && (!has_sps || !has_pps) {
             if let (Some(ref sps), Some(ref pps)) = (&self.cached_sps, &self.cached_pps) {
+                let insert_at = nal_ranges
+                    .first()
+                    .filter(|&&(_, _, nt)| nt == 9)
+                    .map_or(0, |&(_, end, _)| end);
                 let mut patched = Vec::with_capacity(sps.len() + pps.len() + annex_b.len());
+                patched.extend_from_slice(&annex_b[..insert_at]);
                 if !has_sps {
                     patched.extend_from_slice(sps);
                 }
                 if !has_pps {
                     patched.extend_from_slice(pps);
                 }
-                patched.extend_from_slice(annex_b);
+                patched.extend_from_slice(&annex_b[insert_at..]);
                 return Some(patched);
             }
         }
@@ -488,15 +500,16 @@ impl MpegTsVideoMuxer {
         ]
     }
 
-    fn write_frame_real_100ns(
+    fn prepare_frame_real_100ns(
         &mut self,
-        writer: &mut impl Write,
         annex_b: &[u8],
         rel_100ns: i64,
         is_keyframe: bool,
-    ) -> Result<u64, String> {
+    ) -> u64 {
+        self.pending_offset = 0;
         if annex_b.is_empty() {
-            return Ok(self.last_pts_90k.unwrap_or(0));
+            self.buf.clear();
+            return self.last_pts_90k.unwrap_or(0);
         }
 
         let patched_idr = self.ensure_idr_sps_pps(annex_b);
@@ -635,10 +648,46 @@ impl MpegTsVideoMuxer {
             first = false;
         }
 
-        writer
-            .write_all(&self.buf)
-            .map_err(|e| format!("Video TCP write failed: {e}"))?;
-        Ok(pts_90k)
+        pts_90k
+    }
+
+    /// Writes remaining bytes in `self.buf[self.pending_offset..]` without resetting to byte 0.
+    /// Returns `Ok(true)` once completely flushed, `Ok(false)` on retryable timeout/WouldBlock.
+    fn flush_pending(&mut self, writer: &mut impl Write) -> Result<bool, String> {
+        while self.pending_offset < self.buf.len() {
+            match writer.write(&self.buf[self.pending_offset..]) {
+                Ok(0) => return Err("Video TCP connection closed unexpectedly.".to_string()),
+                Ok(n) => self.pending_offset += n,
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::WouldBlock
+                            | std::io::ErrorKind::TimedOut
+                            | std::io::ErrorKind::Interrupted
+                    ) =>
+                {
+                    return Ok(false);
+                }
+                Err(e) if e.raw_os_error() == Some(10060) => return Ok(false),
+                Err(e) => return Err(format!("Video TCP write failed: {e}")),
+            }
+        }
+        self.buf.clear();
+        self.pending_offset = 0;
+        Ok(true)
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    fn write_frame_real_100ns(
+        &mut self,
+        writer: &mut impl Write,
+        annex_b: &[u8],
+        rel_100ns: i64,
+        is_keyframe: bool,
+    ) -> Result<u64, String> {
+        let pts = self.prepare_frame_real_100ns(annex_b, rel_100ns, is_keyframe);
+        while !self.flush_pending(writer)? {}
+        Ok(pts)
     }
 }
 
@@ -1993,7 +2042,13 @@ float4 ps_main(VSOut i) : SV_Target {
                 struct ActiveGpuSource {
                     device: ID3D11Device,
                     context: ID3D11DeviceContext,
+                    winrt_device: Option<windows::core::AgileReference<IDirect3DDevice>>,
+                    nv12_ring: Vec<ID3D11Texture2D>,
+                    canvas_w: u32,
+                    canvas_h: u32,
+                    fps: u32,
                     src_bgra: ID3D11Texture2D,
+                    raw_bgra: Option<ID3D11Texture2D>,
                     src_rtv: Option<ID3D11RenderTargetView>,
                     overlay_comp: Option<D3D11OverlayCompositor>,
                     overlay_init_failed: bool,
@@ -2083,12 +2138,92 @@ float4 ps_main(VSOut i) : SV_Target {
                                         unsafe { tex.GetDesc(&mut td) };
 
                                         let converted = if let Ok(mut guard) = gpu_cb.lock() {
-                                            if guard.generation != new_gen
-                                                || td.Width != guard.src_w
-                                                || td.Height != guard.src_h
-                                            {
+                                            if guard.generation != new_gen || td.Width < 2 || td.Height < 2 {
                                                 None
                                             } else {
+                                                // Mid-session resolution change (e.g. Exclusive Fullscreen 1280x960 <-> 2560x1440):
+                                                // recreate staging textures, VideoProcessor, and WGC frame pool cleanly.
+                                                let mut size_ok = true;
+                                                if td.Width != guard.src_w || td.Height != guard.src_h {
+                                                    let new_w = td.Width & !1;
+                                                    let new_h = td.Height & !1;
+                                                    let rebuilt = create_bgra_texture(&guard.device, new_w, new_h)
+                                                        .and_then(|new_bgra| {
+                                                            let new_conv = VideoColorConverter::new(
+                                                                &guard.device,
+                                                                &guard.context,
+                                                                new_w,
+                                                                new_h,
+                                                                guard.canvas_w,
+                                                                guard.canvas_h,
+                                                                guard.fps,
+                                                                &new_bgra,
+                                                                &guard.nv12_ring,
+                                                            )?;
+                                                            let mut new_rtv: Option<ID3D11RenderTargetView> = None;
+                                                            let _ = unsafe {
+                                                                guard.device.CreateRenderTargetView(
+                                                                    &new_bgra,
+                                                                    None,
+                                                                    Some(&mut new_rtv),
+                                                                )
+                                                            };
+                                                            Ok((new_bgra, new_conv, new_rtv))
+                                                        });
+                                                    match rebuilt {
+                                                        Ok((new_bgra, new_conv, new_rtv)) => {
+                                                            guard.src_bgra = new_bgra;
+                                                            guard.raw_bgra = None;
+                                                            guard.src_rtv = new_rtv;
+                                                            guard.converter = new_conv;
+                                                            guard.src_w = new_w;
+                                                            guard.src_h = new_h;
+                                                            if let Some(winrt_dev) = guard
+                                                                .winrt_device
+                                                                .as_ref()
+                                                                .and_then(|r| r.resolve().ok())
+                                                            {
+                                                                let _ = pool.Recreate(
+                                                                    &winrt_dev,
+                                                                    DirectXPixelFormat::B8G8R8A8UIntNormalized,
+                                                                    3,
+                                                                    SizeInt32 {
+                                                                        Width: td.Width as i32,
+                                                                        Height: td.Height as i32,
+                                                                    },
+                                                                );
+                                                            }
+                                                            crate::logger::info(&format!(
+                                                                "Native WGC recreated frame pool for resolution {new_w}x{new_h}."
+                                                            ));
+                                                        }
+                                                        Err(err) => {
+                                                            crate::logger::warn(&format!(
+                                                                "Native WGC resolution recreate failed ({}x{}): {err}",
+                                                                td.Width, td.Height
+                                                            ));
+                                                            size_ok = false;
+                                                        }
+                                                    }
+                                                }
+                                                if !size_ok {
+                                                    None
+                                                } else {
+                                                    if pms_cb.is_some() || pm_cb.is_some() {
+                                                        if guard.raw_bgra.is_none() {
+                                                            guard.raw_bgra = create_bgra_texture(
+                                                                &guard.device,
+                                                                guard.src_w,
+                                                                guard.src_h,
+                                                            )
+                                                            .ok();
+                                                        }
+                                                        if let Some(ref raw_tex) = guard.raw_bgra {
+                                                            unsafe {
+                                                                guard.context.CopyResource(raw_tex, &tex);
+                                                            }
+                                                        }
+                                                    }
                                                 let dst_slot_opt = {
                                                     if let Ok(mut mb) = mb_cb.0.lock() {
                                                         mb.wgc_dropped_stale += drained_stale;
@@ -2195,6 +2330,7 @@ float4 ps_main(VSOut i) : SV_Target {
                                                 } else {
                                                     None
                                                 }
+                                                }
                                             }
                                         } else {
                                             None
@@ -2293,7 +2429,13 @@ float4 ps_main(VSOut i) : SV_Target {
                     let gpu_state = Arc::new(Mutex::new(ActiveGpuSource {
                         device: device.clone(),
                         context: context.clone(),
+                        winrt_device: windows::core::AgileReference::new(&winrt_device).ok(),
+                        nv12_ring: nv12_ring.clone(),
+                        canvas_w,
+                        canvas_h,
+                        fps,
                         src_bgra: shared_bgra,
+                        raw_bgra: None,
                         src_rtv,
                         overlay_comp: None,
                         overlay_init_failed: false,
@@ -2414,27 +2556,22 @@ float4 ps_main(VSOut i) : SV_Target {
                             if mux_stop.load(Ordering::Relaxed) {
                                 break;
                             }
+                            ts_muxer.prepare_frame_real_100ns(
+                                &pkt.bytes,
+                                pkt.rel_100ns,
+                                pkt.is_keyframe,
+                            );
                             let mut written_ok = false;
                             for _ in 0..8 {
                                 if mux_stop.load(Ordering::Relaxed) {
                                     break;
                                 }
-                                match ts_muxer.write_frame_real_100ns(
-                                    &mut stream,
-                                    &pkt.bytes,
-                                    pkt.rel_100ns,
-                                    pkt.is_keyframe,
-                                ) {
-                                    Ok(_) => {
+                                match ts_muxer.flush_pending(&mut stream) {
+                                    Ok(true) => {
                                         written_ok = true;
                                         break;
                                     }
-                                    Err(e)
-                                        if e.contains("10060")
-                                            || e.contains("TimedOut")
-                                            || e.contains("timed out")
-                                            || e.contains("WouldBlock") =>
-                                    {
+                                    Ok(false) => {
                                         continue;
                                     }
                                     Err(e) => {
@@ -2628,10 +2765,22 @@ float4 ps_main(VSOut i) : SV_Target {
                                 match enc.drain_output_packet(&mut pts_fifo, &mut last_out_100ns) {
                                     Ok(Some(pkt)) => {
                                         encoded_frames += 1;
-                                        if mux_tx.try_send(pkt).is_err()
-                                            && !thread_stop.load(Ordering::Relaxed)
-                                        {
-                                            // Drop packet only if mux channel disconnected; if full, keep running.
+                                        match mux_tx.try_send(pkt) {
+                                            Ok(()) => {}
+                                            Err(mpsc::TrySendError::Full(_)) => {
+                                                pending_force_idr = true;
+                                            }
+                                            Err(mpsc::TrySendError::Disconnected(_)) => {
+                                                if !thread_stop.load(Ordering::Relaxed) {
+                                                    if let Ok(mut slot) = err_clone.lock() {
+                                                        if slot.is_none() {
+                                                            *slot = Some("Video mux channel disconnected.".to_string());
+                                                        }
+                                                    }
+                                                }
+                                                thread_stop.store(true, Ordering::SeqCst);
+                                                break;
+                                            }
                                         }
                                     }
                                     Ok(None) => {}
@@ -2650,7 +2799,23 @@ float4 ps_main(VSOut i) : SV_Target {
                             match enc.drain_output_packet(&mut pts_fifo, &mut last_out_100ns) {
                                 Ok(Some(pkt)) => {
                                     encoded_frames += 1;
-                                    let _ = mux_tx.try_send(pkt);
+                                    match mux_tx.try_send(pkt) {
+                                        Ok(()) => {}
+                                        Err(mpsc::TrySendError::Full(_)) => {
+                                            pending_force_idr = true;
+                                        }
+                                        Err(mpsc::TrySendError::Disconnected(_)) => {
+                                            if !thread_stop.load(Ordering::Relaxed) {
+                                                if let Ok(mut slot) = err_clone.lock() {
+                                                    if slot.is_none() {
+                                                        *slot = Some("Video mux channel disconnected.".to_string());
+                                                    }
+                                                }
+                                            }
+                                            thread_stop.store(true, Ordering::SeqCst);
+                                            break;
+                                        }
+                                    }
                                 }
                                 Ok(None) => break,
                                 Err(e) => {
@@ -2742,6 +2907,79 @@ float4 ps_main(VSOut i) : SV_Target {
 
                             let sub_rel_100ns =
                                 raw_rel_ts.max(last_submitted_rel_100ns.saturating_add(MIN_SUBMIT_STEP_100NS));
+                            // Re-apply active Privacy Mask / blackout onto repeated static desktop frames
+                            // so newly opened blacklisted windows never stay exposed during idle heartbeats.
+                            if !is_new_slot
+                                && (privacy_mask_state_cfg.is_some() || privacy_masked_cfg.is_some())
+                            {
+                                if let Ok(mut guard) = gpu_state.lock() {
+                                    let masked = privacy_masked_cfg
+                                        .as_ref()
+                                        .is_some_and(|f| f.load(Ordering::Relaxed));
+                                    if masked {
+                                        if let Some(ref rtv) = guard.src_rtv {
+                                            unsafe {
+                                                guard.context.ClearRenderTargetView(
+                                                    rtv,
+                                                    &[0.0, 0.0, 0.0, 1.0],
+                                                );
+                                            }
+                                        }
+                                        let _ = guard.converter.convert_to_slot(slot);
+                                    } else if let Some(raw_tex) = guard.raw_bgra.clone() {
+                                        unsafe {
+                                            guard.context.CopyResource(&guard.src_bgra, &raw_tex);
+                                        }
+                                        if let Some(ref pms) = privacy_mask_state_cfg {
+                                            if pms.has_rects() {
+                                                if let Some(ref rtv) = guard.src_rtv {
+                                                    let norm_rects = pms
+                                                        .snapshot_rects_for_monitor(guard.output_idx);
+                                                    let mut d3d_rects: Vec<RECT> =
+                                                        Vec::with_capacity(norm_rects.len());
+                                                    for nr in norm_rects {
+                                                        if let Some((l, t, r, b)) =
+                                                            nr.to_frame_rect(guard.src_w, guard.src_h)
+                                                        {
+                                                            d3d_rects.push(RECT {
+                                                                left: l,
+                                                                top: t,
+                                                                right: r,
+                                                                bottom: b,
+                                                            });
+                                                        }
+                                                    }
+                                                    if !d3d_rects.is_empty() {
+                                                        if let Ok(ctx1) = guard.context.cast::<ID3D11DeviceContext1>() {
+                                                            unsafe {
+                                                                ctx1.ClearView(
+                                                                    rtv,
+                                                                    &[0.0, 0.0, 0.0, 1.0],
+                                                                    Some(&d3d_rects),
+                                                                );
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if let Some(ref ov) = overlay_source_cfg {
+                                            if ov.is_clip_only_active() {
+                                                let (sw, sh) = (guard.src_w, guard.src_h);
+                                                let dev = guard.device.clone();
+                                                let ctx = guard.context.clone();
+                                                let rtv_opt = guard.src_rtv.clone();
+                                                if let (Some(comp), Some(rtv)) =
+                                                    (guard.overlay_comp.as_mut(), rtv_opt.as_ref())
+                                                {
+                                                    comp.composite(&dev, &ctx, rtv, sw, sh, ov);
+                                                }
+                                            }
+                                        }
+                                        let _ = guard.converter.convert_to_slot(slot);
+                                    }
+                                }
+                            }
                             if let Ok(guard) = gpu_state.lock() {
                                 unsafe {
                                     guard.context.Flush();
@@ -2775,6 +3013,7 @@ float4 ps_main(VSOut i) : SV_Target {
                                 }
                                 Ok(SubmitOutcome::NotAccepting) => {
                                     dropped_not_accepting += 1;
+                                    pending_force_idr = true;
                                     if is_async {
                                         need_input_tokens = 0;
                                     }
@@ -2829,9 +3068,21 @@ float4 ps_main(VSOut i) : SV_Target {
             })
             .map_err(|e| format!("Failed to spawn native capture thread: {e}"))?;
 
-        let encoder_name = ready_rx
-            .recv_timeout(Duration::from_secs(5))
-            .map_err(|_| "Timed out initializing native WGC capture.".to_string())??;
+        let encoder_name = match ready_rx.recv_timeout(Duration::from_secs(5)) {
+            Ok(Ok(name)) => name,
+            Ok(Err(err)) => {
+                stop_flag.store(true, Ordering::SeqCst);
+                wake_signal.1.notify_all();
+                let _ = handle.join();
+                return Err(err);
+            }
+            Err(_) => {
+                stop_flag.store(true, Ordering::SeqCst);
+                wake_signal.1.notify_all();
+                let _ = handle.join();
+                return Err("Timed out initializing native WGC capture.".to_string());
+            }
+        };
 
         Ok(NativeVideoBridge {
             url: format!("tcp://127.0.0.1:{port}"),
@@ -3465,6 +3716,42 @@ mod tests {
         assert_eq!(out[188 + 1], 0x50);
         assert_eq!(out[188 + 2], 0x00);
         assert_eq!(out[188 + 17], 0x24);
+    }
+
+    #[test]
+    fn h264_annex_b_inserts_sps_pps_after_leading_aud_without_duplicate() {
+        let mut mux = MpegTsVideoMuxer::new_for_codec(VideoCodec::H264);
+        let aud = [0x00, 0x00, 0x00, 0x01, 0x09, 0xF0];
+        let sps = [0x00, 0x00, 0x00, 0x01, 0x67, 0x64, 0x00, 0x2A];
+        let pps = [0x00, 0x00, 0x00, 0x01, 0x68, 0xEE, 0x3C, 0x80];
+        let idr = [0x00, 0x00, 0x00, 0x01, 0x65, 0x88, 0x84];
+
+        // Prime cache with full keyframe.
+        let mut kf1 = Vec::new();
+        kf1.extend_from_slice(&aud);
+        kf1.extend_from_slice(&sps);
+        kf1.extend_from_slice(&pps);
+        kf1.extend_from_slice(&idr);
+        assert!(mux.ensure_idr_sps_pps(&kf1).is_none());
+
+        // IDR starting with AUD but missing SPS/PPS must keep AUD first: [AUD][SPS][PPS][IDR].
+        let mut kf2 = Vec::new();
+        kf2.extend_from_slice(&aud);
+        kf2.extend_from_slice(&idr);
+        let patched = mux.ensure_idr_sps_pps(&kf2).expect("must insert SPS/PPS after AUD");
+        assert!(patched.starts_with(&aud));
+        assert_eq!(&patched[aud.len()..aud.len() + sps.len()], &sps);
+        assert_eq!(
+            &patched[aud.len() + sps.len()..aud.len() + sps.len() + pps.len()],
+            &pps
+        );
+        assert!(patched.ends_with(&idr));
+        // Only one AUD exists in the patched access unit.
+        let aud_count = patched
+            .windows(aud.len())
+            .filter(|w| *w == aud)
+            .count();
+        assert_eq!(aud_count, 1);
     }
 
     #[cfg(windows)]

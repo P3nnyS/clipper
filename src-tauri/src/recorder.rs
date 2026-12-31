@@ -1061,19 +1061,12 @@ fn build_audio_filter_and_map(
         [sys, mic] if multi_track => {
             let sys_filters = build_channel_gain_filters(*sys);
             let mic_filters = build_channel_gain_filters(*mic);
-            let needs_mix_limiter =
-                sys.volume_pct > 100 || mic.volume_pct > 100 || (mic.is_mic && mic.boost_enabled);
-            let mix_limiter = if needs_mix_limiter {
-                ",alimiter=level=disabled:limit=0.95"
-            } else {
-                ""
-            };
+            // Always apply soft limiter on Track 1 (Mix) so simultaneous loud game + mic
+            // audio never hard-clips even at default 100% + 100%.
             let chains = vec![
                 format!("[1:a]aresample=async=1:first_pts=0{sys_filters},asplit=2[sys_m][sys_t]"),
                 format!("[2:a]aresample=async=1:first_pts=0{mic_filters},asplit=2[mic_m][mic_t]"),
-                format!(
-                    "[sys_m][mic_m]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0{mix_limiter}[a_mix]"
-                ),
+                "[sys_m][mic_m]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0,alimiter=level=disabled:limit=0.95[a_mix]".to_string(),
             ];
             (
                 chains,
@@ -2264,10 +2257,12 @@ pub async fn switch_monitor_live_or_restart(
     notice: Option<String>,
 ) -> Result<(), String> {
     let recorder = app.state::<RecorderManager>();
+    let op_guard = recorder.op_lock.lock().await;
     let state = app.state::<AppState>();
     if recorder.try_hot_swap_native_monitor(target_output_idx) {
         state.set_active_output_idx(target_output_idx);
         state.set_monitor_notice(notice);
+        drop(op_guard);
         crate::input_overlay::sync_from_settings(app);
         if let Ok(snapshot) = state.snapshot(app) {
             let _ = app.emit(APP_STATE_CHANGED_EVENT, snapshot);
@@ -2275,26 +2270,21 @@ pub async fn switch_monitor_live_or_restart(
         return Ok(());
     }
     if recorder.is_running() {
-        let res = restart_for_monitor(app, target_output_idx, notice).await;
+        pause_recording_locked(app, false, &op_guard).await;
+        let res = start_recording_internal_locked(
+            app,
+            Some(target_output_idx),
+            notice,
+            true,
+            false,
+            &op_guard,
+        )
+        .await;
+        drop(op_guard);
         crate::input_overlay::sync_from_settings(app);
         return res;
     }
     Ok(())
-}
-
-pub async fn restart_for_monitor(
-    app: &AppHandle,
-    target_output_idx: u32,
-    notice: Option<String>,
-) -> Result<(), String> {
-    let recorder = app.state::<RecorderManager>();
-    let op_guard = recorder.op_lock.lock().await;
-    if !recorder.is_running() {
-        return Ok(());
-    }
-    pause_recording_locked(app, false, &op_guard).await;
-    start_recording_internal_locked(app, Some(target_output_idx), notice, true, false, &op_guard)
-        .await
 }
 
 pub async fn start_manual_recording(app: &AppHandle) -> Result<(), String> {
@@ -2504,6 +2494,7 @@ pub async fn start_manual_recording(app: &AppHandle) -> Result<(), String> {
             if let Ok((st, s)) = state.set_recording_status(RecordingStatus::Active) {
                 tray::sync_tray(app, st, s.show_tray_status_badge);
             }
+            spawn_manual_watchdog_task(app.clone());
             if let Ok(snapshot) = state.snapshot(app) {
                 let _ = app.emit(APP_STATE_CHANGED_EVENT, snapshot);
             }
@@ -2519,12 +2510,66 @@ pub async fn start_manual_recording(app: &AppHandle) -> Result<(), String> {
     }
 }
 
+fn spawn_manual_watchdog_task(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let mut ticker = tokio::time::interval(Duration::from_millis(500));
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            ticker.tick().await;
+            let state = app.state::<AppState>();
+            if state.is_quitting() {
+                break;
+            }
+            let recorder = app.state::<RecorderManager>();
+            let crash_reason = {
+                let Ok(mut guard) = recorder.manual_session.lock() else {
+                    break;
+                };
+                let Some(ref mut manual) = *guard else {
+                    break;
+                };
+                let exited = manual
+                    .session
+                    .child
+                    .try_wait()
+                    .ok()
+                    .flatten()
+                    .map(|st| format!("FFmpeg exited unexpectedly ({st})"));
+                let native_err = manual
+                    .session
+                    .video_bridge
+                    .as_ref()
+                    .and_then(|b| b.take_error())
+                    .map(|e| format!("Native capture error ({e})"));
+                let native_died = manual
+                    .session
+                    .video_bridge
+                    .as_ref()
+                    .is_some_and(|b| !b.is_alive())
+                    .then(|| "Native capture thread stopped unexpectedly".to_string());
+                exited.or(native_err).or(native_died)
+            };
+
+            if let Some(reason) = crash_reason {
+                crate::logger::error(&format!("Manual recording watchdog tripped: {reason}"));
+                let _ = stop_manual_recording_with_notice(&app, Some(reason)).await;
+                break;
+            }
+        }
+    });
+}
+
 pub async fn stop_manual_recording(app: &AppHandle) -> Result<Option<crate::clipper::ClipSavePayload>, String> {
-    let maybe_manual = {
-        let recorder = app.state::<RecorderManager>();
-        let _op_guard = recorder.op_lock.lock().await;
-        recorder.manual_session.lock().ok().and_then(|mut g| g.take())
-    };
+    stop_manual_recording_with_notice(app, None).await
+}
+
+async fn stop_manual_recording_with_notice(
+    app: &AppHandle,
+    crash_reason: Option<String>,
+) -> Result<Option<crate::clipper::ClipSavePayload>, String> {
+    let recorder = app.state::<RecorderManager>();
+    let op_guard = recorder.op_lock.lock().await;
+    let maybe_manual = recorder.manual_session.lock().ok().and_then(|mut g| g.take());
     let Some(manual) = maybe_manual else {
         return Ok(None);
     };
@@ -2619,6 +2664,13 @@ pub async fn stop_manual_recording(app: &AppHandle) -> Result<Option<crate::clip
         }
     }
 
+    if let Some(ref reason) = crash_reason {
+        let _ = app.emit(
+            RECORDER_NOTICE_EVENT,
+            build_recorder_notice("manual_crashed", "Recording interrupted", reason),
+        );
+    }
+
     if let Ok(snapshot) = state.snapshot(app) {
         let _ = app.emit(APP_STATE_CHANGED_EVENT, snapshot);
     }
@@ -2629,7 +2681,7 @@ pub async fn stop_manual_recording(app: &AppHandle) -> Result<Option<crate::clip
         resume_buffer_after,
         app.state::<RecorderManager>().is_user_paused(),
     ) {
-        let _ = start_recording(app).await;
+        let _ = start_recording_internal_locked(app, None, None, false, false, &op_guard).await;
     }
 
     Ok(payload_opt)
@@ -2743,8 +2795,7 @@ pub fn spawn_privacy_watcher(app: AppHandle) {
         let mut last_mon_refresh: Option<Instant> = None;
         let mut pid_cache = crate::privacy_mask::PidExeCache::new();
         let win_event_notify = Arc::new(tokio::sync::Notify::new());
-        let mut hook_stop: Option<Arc<AtomicBool>> = None;
-        let mut hook_handle: Option<std::thread::JoinHandle<()>> = None;
+        let mut hook_notifier: Option<crate::privacy_mask::WinEventNotifier> = None;
         let mut wait_ms: u64 = 400;
 
         loop {
@@ -2762,11 +2813,8 @@ pub fn spawn_privacy_watcher(app: AppHandle) {
 
             if settings.privacy_blacklist.is_empty() {
                 wait_ms = 400;
-                if let Some(stop) = hook_stop.take() {
-                    stop.store(true, Ordering::Release);
-                }
-                if let Some(h) = hook_handle.take() {
-                    let _ = h.join();
+                if let Some(notifier) = hook_notifier.take() {
+                    notifier.stop();
                 }
                 recorder.privacy_mask_state().clear();
                 recorder.set_privacy_masked(false);
@@ -2790,13 +2838,12 @@ pub fn spawn_privacy_watcher(app: AppHandle) {
 
             if use_window_mask {
                 // Lazily attach out-of-context WinEventHook only while Mask mode + blacklist are active.
-                if hook_handle.is_none() {
+                if hook_notifier.is_none() {
                     let stop = Arc::new(AtomicBool::new(false));
-                    hook_handle = crate::privacy_mask::spawn_win_event_notifier(
+                    hook_notifier = crate::privacy_mask::spawn_win_event_notifier(
                         Arc::clone(&win_event_notify),
-                        Arc::clone(&stop),
+                        stop,
                     );
-                    hook_stop = Some(stop);
                 }
 
                 // Transitioning out of Pause mode resumes buffer automatically.
@@ -2882,11 +2929,8 @@ pub fn spawn_privacy_watcher(app: AppHandle) {
             }
 
             // Explicit `Pause Buffer` mode (or fallback `ddagrab`/`gdigrab` backend).
-            if let Some(stop) = hook_stop.take() {
-                stop.store(true, Ordering::Release);
-            }
-            if let Some(h) = hook_handle.take() {
-                let _ = h.join();
+            if let Some(notifier) = hook_notifier.take() {
+                notifier.stop();
             }
             wait_ms = 400;
             recorder.privacy_mask_state().clear();
@@ -2980,11 +3024,8 @@ pub fn spawn_privacy_watcher(app: AppHandle) {
                 }
             }
         }
-        if let Some(stop) = hook_stop.take() {
-            stop.store(true, Ordering::Release);
-        }
-        if let Some(h) = hook_handle.take() {
-            let _ = h.join();
+        if let Some(notifier) = hook_notifier.take() {
+            notifier.stop();
         }
     });
 }
@@ -3195,7 +3236,7 @@ mod tests {
         assert_eq!(chains[0], "[1:a]aresample=async=1:first_pts=0,asplit=2[sys_m][sys_t]");
         assert_eq!(chains[1], "[2:a]aresample=async=1:first_pts=0,asplit=2[mic_m][mic_t]");
         assert!(chains[2].contains("amix=inputs=2:duration=longest:dropout_transition=0:normalize=0"));
-        assert!(!chains[2].contains("alimiter"));
+        assert!(chains[2].contains("alimiter=level=disabled:limit=0.95"));
         assert_eq!(
             maps,
             vec![

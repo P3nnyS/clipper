@@ -428,6 +428,7 @@ mod imp {
     }
 
     /// Probes mix format quickly before spawning FFmpeg so exact `-ar`/`-ac`/`-f` args match.
+    #[allow(dead_code)]
     pub fn probe_endpoint_format(
         loopback: bool,
         device_id: Option<&str>,
@@ -636,7 +637,6 @@ mod imp {
         session_t0_100ns: Arc<AtomicI64>,
         device_id: Option<String>,
     ) -> Result<AudioBridge, String> {
-        let format = probe_endpoint_format(loopback, device_id.as_deref())?;
         let listener = TcpListener::bind("127.0.0.1:0")
             .map_err(|err| format!("Failed to open audio loopback socket: {err}"))?;
         let port = listener
@@ -654,16 +654,46 @@ mod imp {
             "clipper-wasapi-mic"
         };
 
+        // Open and initialize IAudioClient once on the worker thread and send its format back
+        // so we avoid opening/closing a redundant throwaway client just to probe mix format.
+        let (fmt_tx, fmt_rx) = std::sync::mpsc::sync_channel::<Result<AudioFormat, String>>(1);
+
         let handle = thread::Builder::new()
             .name(thread_name.to_string())
             .spawn(move || {
                 let _com = ComGuard::init_mta();
                 crate::power::boost_realtime_capture_thread();
 
+                let initial = unsafe { open_client(loopback, device_id.as_deref()) }.and_then(
+                    |(client, raw_fmt)| {
+                        let capture: IAudioCaptureClient = unsafe { client.GetService() }
+                            .map_err(|e| format!("WASAPI GetService error: {e}"))?;
+                        unsafe { client.Start() }
+                            .map_err(|e| format!("WASAPI Start error: {e}"))?;
+                        Ok((client, capture, raw_fmt))
+                    },
+                );
+                let (init_client, init_capture, init_raw_fmt) = match initial {
+                    Ok(tuple) => tuple,
+                    Err(err) => {
+                        let _ = fmt_tx.send(Err(err));
+                        return;
+                    }
+                };
+                let format = init_raw_fmt.format;
+                if fmt_tx.send(Ok(format)).is_err() {
+                    let _ = unsafe { init_client.Stop() };
+                    return;
+                }
+                let mut active = Some((init_client, init_capture, init_raw_fmt));
+
                 // Wait for FFmpeg to connect (bounded timeout so orphaned threads never linger).
                 let accept_deadline = Instant::now() + Duration::from_secs(10);
                 let mut stream = loop {
                     if thread_stop.load(Ordering::Relaxed) || Instant::now() >= accept_deadline {
+                        if let Some((client, _, _)) = active.take() {
+                            let _ = unsafe { client.Stop() };
+                        }
                         return;
                     }
                     match listener.accept() {
@@ -671,7 +701,12 @@ mod imp {
                         Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
                             thread::sleep(Duration::from_millis(10));
                         }
-                        Err(_) => return,
+                        Err(_) => {
+                            if let Some((client, _, _)) = active.take() {
+                                let _ = unsafe { client.Stop() };
+                            }
+                            return;
+                        }
                     }
                 };
                 drop(listener);
@@ -724,11 +759,6 @@ mod imp {
                     }
                     Some((client, capture, raw_fmt))
                 };
-
-                let mut active = open_active();
-                if active.is_none() {
-                    return;
-                }
                 let mut next_reopen_at = Instant::now() + REOPEN_RETRY_INTERVAL;
                 let mut last_discontinuity_log: Option<Instant> = None;
 
@@ -815,21 +845,25 @@ mod imp {
                             let frames_usize = frames_read as usize;
                             let is_silent = (flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32) != 0
                                 || data_ptr.is_null();
-                            if is_silent {
-                                let new_len = send_buf.len() + frames_usize * frame_bytes;
-                                send_buf.resize(new_len, 0);
-                            } else {
-                                convert_packet_bytes(
-                                    data_ptr.cast_const(),
-                                    frames_usize,
-                                    raw_fmt,
-                                    &mut send_buf,
-                                );
+                            if frames_usize > 0 {
+                                if is_silent {
+                                    let new_len = send_buf.len() + frames_usize * frame_bytes;
+                                    send_buf.resize(new_len, 0);
+                                } else {
+                                    convert_packet_bytes(
+                                        data_ptr.cast_const(),
+                                        frames_usize,
+                                        raw_fmt,
+                                        &mut send_buf,
+                                    );
+                                }
                             }
 
                             let _ = unsafe { capture.ReleaseBuffer(frames_read) };
-                            last_packet_at = Instant::now();
-                            read_any = true;
+                            if frames_usize > 0 {
+                                last_packet_at = Instant::now();
+                                read_any = true;
+                            }
                         }
                     } else if Instant::now() >= next_reopen_at {
                         next_reopen_at = Instant::now() + REOPEN_RETRY_INTERVAL;
@@ -897,6 +931,15 @@ mod imp {
                 }
             })
             .map_err(|err| format!("Failed to start audio capture thread: {err}"))?;
+
+        let format = match fmt_rx.recv_timeout(Duration::from_secs(5)) {
+            Ok(res) => res?,
+            Err(_) => {
+                stop_flag.store(true, Ordering::SeqCst);
+                let _ = handle.join();
+                return Err("Timed out opening WASAPI audio client.".to_string());
+            }
+        };
 
         Ok(AudioBridge {
             url: format!("tcp://127.0.0.1:{port}"),
