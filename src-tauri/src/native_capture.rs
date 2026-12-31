@@ -1955,12 +1955,12 @@ float4 ps_main(VSOut i) : SV_Target {
                                                             guard.context.CopyResource(&guard.src_bgra, &tex);
                                                         }
                                                         if let Some(ref pms) = pms_cb {
-                                                            if pms.has_rects()
-                                                                && pms.target_output_idx()
-                                                                    == guard.output_idx
-                                                            {
+                                                            if pms.has_rects() {
                                                                 if let Some(ref rtv) = guard.src_rtv {
-                                                                    let norm_rects = pms.snapshot_rects();
+                                                                    let norm_rects = pms
+                                                                        .snapshot_rects_for_monitor(
+                                                                            guard.output_idx,
+                                                                        );
                                                                     if !norm_rects.is_empty() {
                                                                         let mut d3d_rects: Vec<RECT> =
                                                                             Vec::with_capacity(norm_rects.len());
@@ -3128,12 +3128,15 @@ mod tests {
     fn live_d3d11_privacy_mask_verify() {
         let ffmpeg = crate::ffmpeg::resolve_sidecar_path().expect("sidecar ffmpeg");
         let mask_state = Arc::new(crate::privacy_mask::PrivacyMaskState::new());
-        mask_state.set_rects(vec![crate::privacy_mask::NormalizedMaskRect {
-            x0: 0.1,
-            y0: 0.1,
-            x1: 0.5,
-            y1: 0.5,
-        }]);
+        mask_state.set_rects_for_monitor(
+            0,
+            vec![crate::privacy_mask::NormalizedMaskRect {
+                x0: 0.1,
+                y0: 0.1,
+                x1: 0.5,
+                y1: 0.5,
+            }],
+        );
         let stop = Arc::new(AtomicBool::new(false));
         let t0 = Arc::new(AtomicI64::new(0));
         let mut bridge = start_native_capture_bridge(

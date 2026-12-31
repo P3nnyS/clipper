@@ -1,5 +1,11 @@
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::Mutex;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use crate::monitor::MonitorInfo;
+
+const PID_CACHE_TTL: Duration = Duration::from_secs(5);
 
 /// Integer virtual-screen rectangle `(left, top, right, bottom)` matching Win32/DWM coordinates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,11 +55,51 @@ impl NormalizedMaskRect {
     }
 }
 
+/// Short-lived PID -> exe basename cache preventing repeated `OpenProcess` calls on every frame/event.
+#[derive(Debug, Default)]
+pub struct PidExeCache {
+    entries: HashMap<u32, (Option<String>, Instant)>,
+}
+
+impl PidExeCache {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    #[cfg(target_os = "windows")]
+    pub fn resolve(
+        &mut self,
+        hwnd: windows::Win32::Foundation::HWND,
+        pid: u32,
+    ) -> Option<String> {
+        let now = Instant::now();
+        if let Some((cached, ts)) = self.entries.get(&pid) {
+            if now.duration_since(*ts) < PID_CACHE_TTL {
+                return cached.clone();
+            }
+        }
+        let resolved = crate::recorder::resolve_window_exe_name(hwnd, pid);
+        // Periodically prune stale entries if cache grows large.
+        if self.entries.len() > 256 {
+            self.entries
+                .retain(|_, (_, ts)| now.duration_since(*ts) < PID_CACHE_TTL);
+        }
+        self.entries.insert(pid, (resolved.clone(), now));
+        resolved
+    }
+
+    #[cfg(test)]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+}
+
+/// Lock-free readable multi-monitor privacy mask map shared with `NativeWgc`.
+/// Updating ALL monitors simultaneously guarantees zero-gap masking across `Auto Focus` hot-swaps.
 #[derive(Debug, Default)]
 pub struct PrivacyMaskState {
-    has_rects: AtomicBool,
-    target_output_idx: AtomicU32,
-    rects: Mutex<Vec<NormalizedMaskRect>>,
+    has_any_rects: AtomicBool,
+    masks_by_monitor: Mutex<HashMap<u32, Vec<NormalizedMaskRect>>>,
 }
 
 impl PrivacyMaskState {
@@ -61,41 +107,50 @@ impl PrivacyMaskState {
         Self::default()
     }
 
-    /// Single relaxed atomic check — ~0 overhead when no blacklisted window is visible.
+    /// Single relaxed atomic check — ~0 overhead when no blacklisted window is visible anywhere.
     #[inline]
     pub fn has_rects(&self) -> bool {
-        self.has_rects.load(Ordering::Relaxed)
+        self.has_any_rects.load(Ordering::Relaxed)
     }
 
-    pub fn set_target_output_idx(&self, output_idx: u32) {
-        self.target_output_idx.store(output_idx, Ordering::Relaxed);
-    }
-
-    pub fn target_output_idx(&self) -> u32 {
-        self.target_output_idx.load(Ordering::Relaxed)
-    }
-
-    pub fn set_rects(&self, next: Vec<NormalizedMaskRect>) {
-        let non_empty = !next.is_empty();
-        if let Ok(mut guard) = self.rects.lock() {
+    pub fn set_all_monitors(&self, next: HashMap<u32, Vec<NormalizedMaskRect>>) {
+        let non_empty = next.values().any(|v| !v.is_empty());
+        if let Ok(mut guard) = self.masks_by_monitor.lock() {
             *guard = next;
         }
-        self.has_rects.store(non_empty, Ordering::Release);
+        self.has_any_rects.store(non_empty, Ordering::Release);
+    }
+
+    #[cfg(test)]
+    pub fn set_rects_for_monitor(&self, output_idx: u32, rects: Vec<NormalizedMaskRect>) {
+        if let Ok(mut guard) = self.masks_by_monitor.lock() {
+            if rects.is_empty() {
+                guard.remove(&output_idx);
+            } else {
+                guard.insert(output_idx, rects);
+            }
+            let non_empty = guard.values().any(|v| !v.is_empty());
+            self.has_any_rects.store(non_empty, Ordering::Release);
+        }
     }
 
     pub fn clear(&self) {
-        if self.has_rects.swap(false, Ordering::Release) {
-            if let Ok(mut guard) = self.rects.lock() {
+        if self.has_any_rects.swap(false, Ordering::Release) {
+            if let Ok(mut guard) = self.masks_by_monitor.lock() {
                 guard.clear();
             }
         }
     }
 
-    pub fn snapshot_rects(&self) -> Vec<NormalizedMaskRect> {
+    pub fn snapshot_rects_for_monitor(&self, output_idx: u32) -> Vec<NormalizedMaskRect> {
         if !self.has_rects() {
             return Vec::new();
         }
-        self.rects.lock().map(|g| g.clone()).unwrap_or_default()
+        self.masks_by_monitor
+            .lock()
+            .ok()
+            .and_then(|g| g.get(&output_idx).cloned())
+            .unwrap_or_default()
     }
 }
 
@@ -122,7 +177,6 @@ pub fn rect_subtract(subject: PixelRect, occluder: PixelRect) -> Vec<PixelRect> 
         return vec![subject];
     };
     let mut out = Vec::with_capacity(4);
-    // Top strip
     if hit.top > subject.top {
         out.push(PixelRect {
             left: subject.left,
@@ -131,7 +185,6 @@ pub fn rect_subtract(subject: PixelRect, occluder: PixelRect) -> Vec<PixelRect> 
             bottom: hit.top,
         });
     }
-    // Bottom strip
     if hit.bottom < subject.bottom {
         out.push(PixelRect {
             left: subject.left,
@@ -140,7 +193,6 @@ pub fn rect_subtract(subject: PixelRect, occluder: PixelRect) -> Vec<PixelRect> 
             bottom: subject.bottom,
         });
     }
-    // Left middle strip
     if hit.left > subject.left {
         out.push(PixelRect {
             left: subject.left,
@@ -149,7 +201,6 @@ pub fn rect_subtract(subject: PixelRect, occluder: PixelRect) -> Vec<PixelRect> 
             bottom: hit.bottom,
         });
     }
-    // Right middle strip
     if hit.right < subject.right {
         out.push(PixelRect {
             left: hit.right,
@@ -162,9 +213,7 @@ pub fn rect_subtract(subject: PixelRect, occluder: PixelRect) -> Vec<PixelRect> 
 }
 
 /// Walks windows in top-to-bottom Z-order inside `monitor_bounds`.
-/// Normal opaque windows occlude blacklisted windows behind them so foreground apps/games
-/// remain completely visible while only exposed strips of blacklisted windows are blacked out.
-/// Each input tuple is `(window_rect, is_blacklisted, is_opaque_occluder)`.
+/// Each tuple is `(window_rect, is_blacklisted, is_opaque_occluder)`.
 pub fn compute_visible_masked_rects(
     windows_top_to_bottom: &[(PixelRect, bool, bool)],
     monitor_bounds: PixelRect,
@@ -213,23 +262,44 @@ pub fn compute_visible_masked_rects(
         .collect()
 }
 
+/// Computes mask maps for ALL connected monitors from a single Z-order window snapshot.
+pub fn compute_all_monitors_masked_rects(
+    windows_top_to_bottom: &[(PixelRect, bool, bool)],
+    monitors: &[MonitorInfo],
+) -> HashMap<u32, Vec<NormalizedMaskRect>> {
+    let mut out = HashMap::with_capacity(monitors.len());
+    for mon in monitors {
+        let bounds = PixelRect {
+            left: mon.left,
+            top: mon.top,
+            right: mon.right,
+            bottom: mon.bottom,
+        };
+        let rects = compute_visible_masked_rects(windows_top_to_bottom, bounds);
+        if !rects.is_empty() {
+            out.insert(mon.output_idx, rects);
+        }
+    }
+    out
+}
+
 #[derive(Debug, Default)]
-pub struct WindowMaskSnapshot {
-    pub rects: Vec<NormalizedMaskRect>,
+pub struct AllMonitorMaskSnapshot {
+    pub masks_by_monitor: HashMap<u32, Vec<NormalizedMaskRect>>,
     pub matched_apps: Vec<String>,
     pub has_visible_blacklisted: bool,
 }
 
 #[cfg(target_os = "windows")]
-pub fn scan_blacklisted_window_masks(
-    monitor_bounds: PixelRect,
+pub fn scan_all_monitors_window_masks(
+    monitors: &[MonitorInfo],
     blacklist: &[String],
-) -> WindowMaskSnapshot {
-    use std::collections::HashMap;
+    pid_cache: &mut PidExeCache,
+) -> AllMonitorMaskSnapshot {
     use std::ffi::{c_void, OsString};
     use std::os::windows::ffi::OsStringExt;
     use std::sync::OnceLock;
-    use windows::core::{BOOL, PCWSTR, PWSTR};
+    use windows::core::{BOOL, PCWSTR};
     use windows::Win32::Foundation::{HWND, LPARAM, RECT};
     use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -237,8 +307,8 @@ pub fn scan_blacklisted_window_masks(
         IsIconic, IsWindowVisible, GWL_EXSTYLE, WS_EX_LAYERED, WS_EX_TRANSPARENT,
     };
 
-    if blacklist.is_empty() || !monitor_bounds.is_valid() {
-        return WindowMaskSnapshot::default();
+    if blacklist.is_empty() || monitors.is_empty() {
+        return AllMonitorMaskSnapshot::default();
     }
 
     type DwmGetWindowAttributeFn = unsafe extern "system" fn(
@@ -261,9 +331,8 @@ pub fn scan_blacklisted_window_masks(
 
     struct ScanCtx<'a> {
         blacklist: &'a [String],
-        monitor_bounds: PixelRect,
         dwm_fn: Option<DwmGetWindowAttributeFn>,
-        pid_exe_cache: HashMap<u32, Option<String>>,
+        pid_cache: &'a mut PidExeCache,
         z_windows: Vec<(PixelRect, bool, bool)>,
         matched_apps: Vec<String>,
         has_any_blacklisted: bool,
@@ -275,7 +344,6 @@ pub fn scan_blacklisted_window_masks(
             return BOOL(1);
         }
 
-        // Skip cloaked windows (other virtual desktops, hidden suspended UWP frames).
         if let Some(dwm) = ctx.dwm_fn {
             let mut cloaked: u32 = 0;
             if dwm(
@@ -330,7 +398,7 @@ pub fn scan_blacklisted_window_masks(
             right: rect.right,
             bottom: rect.bottom,
         };
-        if !px_rect.is_valid() || rect_intersect(px_rect, ctx.monitor_bounds).is_none() {
+        if !px_rect.is_valid() {
             return BOOL(1);
         }
 
@@ -340,17 +408,10 @@ pub fn scan_blacklisted_window_masks(
             return BOOL(1);
         }
 
-        let exe_opt = if let Some(cached) = ctx.pid_exe_cache.get(&pid) {
-            cached.clone()
-        } else {
-            let resolved = crate::recorder::resolve_window_exe_name(hwnd, pid);
-            ctx.pid_exe_cache.insert(pid, resolved.clone());
-            resolved
-        };
-
-        let matched_exe = exe_opt
-            .as_deref()
-            .filter(|exe| pid != std::process::id() && crate::recorder::is_process_blacklisted(exe, ctx.blacklist));
+        let exe_opt = ctx.pid_cache.resolve(hwnd, pid);
+        let matched_exe = exe_opt.as_deref().filter(|exe| {
+            pid != std::process::id() && crate::recorder::is_process_blacklisted(exe, ctx.blacklist)
+        });
 
         let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
         let is_click_through_layered =
@@ -368,18 +429,15 @@ pub fn scan_blacklisted_window_masks(
             }
         }
 
-        // Only non-transparent windows may occlude windows behind them.
         let is_occluder = !is_click_through_layered;
         ctx.z_windows.push((px_rect, is_blacklisted, is_occluder));
-        let _ = PWSTR::null();
         BOOL(1)
     }
 
     let mut ctx = ScanCtx {
         blacklist,
-        monitor_bounds,
         dwm_fn: *dwm_fn,
-        pid_exe_cache: HashMap::new(),
+        pid_cache,
         z_windows: Vec::with_capacity(64),
         matched_apps: Vec::new(),
         has_any_blacklisted: false,
@@ -390,28 +448,184 @@ pub fn scan_blacklisted_window_masks(
     }
 
     if !ctx.has_any_blacklisted {
-        return WindowMaskSnapshot::default();
+        return AllMonitorMaskSnapshot::default();
     }
 
-    let rects = compute_visible_masked_rects(&ctx.z_windows, monitor_bounds);
-    WindowMaskSnapshot {
-        has_visible_blacklisted: !rects.is_empty(),
-        rects,
+    let masks_by_monitor = compute_all_monitors_masked_rects(&ctx.z_windows, monitors);
+    let has_visible_blacklisted = masks_by_monitor.values().any(|v| !v.is_empty());
+    AllMonitorMaskSnapshot {
+        masks_by_monitor,
         matched_apps: ctx.matched_apps,
+        has_visible_blacklisted,
     }
 }
 
 #[cfg(not(target_os = "windows"))]
-pub fn scan_blacklisted_window_masks(
-    _monitor_bounds: PixelRect,
+pub fn scan_all_monitors_window_masks(
+    _monitors: &[MonitorInfo],
     _blacklist: &[String],
-) -> WindowMaskSnapshot {
-    WindowMaskSnapshot::default()
+    _pid_cache: &mut PidExeCache,
+) -> AllMonitorMaskSnapshot {
+    AllMonitorMaskSnapshot::default()
+}
+
+/// Spawns a lightweight out-of-context WinEventHook pump that signals `notify` immediately on
+/// foreground, show/hide, cloak/uncloak, minimize, and move/resize events to prevent flash leaks.
+#[cfg(target_os = "windows")]
+pub fn spawn_win_event_notifier(
+    notify: Arc<tokio::sync::Notify>,
+    stop: Arc<AtomicBool>,
+) -> Option<std::thread::JoinHandle<()>> {
+    use std::ffi::c_void;
+    use std::sync::OnceLock;
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        DispatchMessageW, PeekMessageW, TranslateMessage, MSG, PM_REMOVE,
+    };
+
+    type WinEventProc = unsafe extern "system" fn(
+        h_win_event_hook: *mut c_void,
+        event: u32,
+        hwnd: HWND,
+        id_object: i32,
+        id_child: i32,
+        id_event_thread: u32,
+        dwms_event_time: u32,
+    );
+    type SetWinEventHookFn = unsafe extern "system" fn(
+        event_min: u32,
+        event_max: u32,
+        hmod_win_event_proc: *mut c_void,
+        pfn_win_event_proc: WinEventProc,
+        id_process: u32,
+        id_thread: u32,
+        dw_flags: u32,
+    ) -> *mut c_void;
+    type UnhookWinEventFn = unsafe extern "system" fn(*mut c_void) -> i32;
+
+    static EVENT_NOTIFY: OnceLock<Mutex<Option<Arc<tokio::sync::Notify>>>> = OnceLock::new();
+    if let Ok(mut g) = EVENT_NOTIFY.get_or_init(|| Mutex::new(None)).lock() {
+        *g = Some(notify);
+    }
+
+    unsafe extern "system" fn win_event_cb(
+        _hook: *mut c_void,
+        _event: u32,
+        hwnd: HWND,
+        id_object: i32,
+        _id_child: i32,
+        _thread: u32,
+        _time: u32,
+    ) {
+        // Only react to top-level window object events (OBJID_WINDOW == 0).
+        if hwnd.0.is_null() || id_object != 0 {
+            return;
+        }
+        if let Some(m) = EVENT_NOTIFY.get() {
+            if let Ok(g) = m.try_lock() {
+                if let Some(ref n) = *g {
+                    n.notify_one();
+                }
+            }
+        }
+    }
+
+    const WINEVENT_OUTOFCONTEXT: u32 = 0x0000;
+    const WINEVENT_SKIPOWNPROCESS: u32 = 0x0002;
+    const EVENT_SYSTEM_FOREGROUND: u32 = 0x0003;
+    const EVENT_SYSTEM_MOVESIZEEND: u32 = 0x000B;
+    const EVENT_SYSTEM_MINIMIZESTART: u32 = 0x0016;
+    const EVENT_SYSTEM_MINIMIZEEND: u32 = 0x0017;
+    const EVENT_OBJECT_SHOW: u32 = 0x8002;
+    const EVENT_OBJECT_HIDE: u32 = 0x8003;
+    const EVENT_OBJECT_LOCATIONCHANGE: u32 = 0x800B;
+    const EVENT_OBJECT_CLOAKED: u32 = 0x8017;
+    const EVENT_OBJECT_UNCLOAKED: u32 = 0x8018;
+
+    std::thread::Builder::new()
+        .name("clipper-privacy-winevent".to_string())
+        .spawn(move || unsafe {
+            let user32: Vec<u16> = "user32.dll\0".encode_utf16().collect();
+            let Ok(hmod) = LoadLibraryW(PCWSTR(user32.as_ptr())) else {
+                return;
+            };
+            let Some(set_proc) = GetProcAddress(hmod, windows::core::s!("SetWinEventHook")) else {
+                return;
+            };
+            let Some(unhook_proc) = GetProcAddress(hmod, windows::core::s!("UnhookWinEvent"))
+            else {
+                return;
+            };
+            let set_hook = std::mem::transmute::<
+                unsafe extern "system" fn() -> isize,
+                SetWinEventHookFn,
+            >(set_proc);
+            let unhook = std::mem::transmute::<
+                unsafe extern "system" fn() -> isize,
+                UnhookWinEventFn,
+            >(unhook_proc);
+
+            let flags = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
+            let ranges = [
+                (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
+                (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND),
+                (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
+                (EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE),
+                (EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE),
+                (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
+            ];
+            let mut hooks = Vec::with_capacity(ranges.len());
+            for (lo, hi) in ranges {
+                let h = set_hook(lo, hi, core::ptr::null_mut(), win_event_cb, 0, 0, flags);
+                if !h.is_null() {
+                    hooks.push(h);
+                }
+            }
+
+            let mut msg = MSG::default();
+            while !stop.load(Ordering::Relaxed) {
+                while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+                std::thread::sleep(Duration::from_millis(8));
+            }
+            for h in hooks {
+                let _ = unhook(h);
+            }
+        })
+        .ok()
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn spawn_win_event_notifier(
+    _notify: Arc<tokio::sync::Notify>,
+    _stop: Arc<AtomicBool>,
+) -> Option<std::thread::JoinHandle<()>> {
+    None
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn mk_mon(idx: u32, left: i32, top: i32, right: i32, bottom: i32) -> MonitorInfo {
+        MonitorInfo {
+            output_idx: idx,
+            device_name: format!("\\\\.\\DISPLAY{}", idx + 1),
+            display_name: format!("Display {}", idx + 1),
+            width: (right - left) as u32,
+            height: (bottom - top) as u32,
+            refresh_hz: 60,
+            is_primary: idx == 0,
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
 
     #[test]
     fn subtracts_occluder_and_masks_only_exposed_background_strips() {
@@ -421,14 +635,12 @@ mod tests {
             right: 1920,
             bottom: 1080,
         };
-        // Foreground Clipper/Game window covers center (400..1400, 200..800).
         let fg_game = PixelRect {
             left: 400,
             top: 200,
             right: 1400,
             bottom: 800,
         };
-        // Background Chrome spans (200..1600, 100..900) — all 4 outer strips peek around fg_game!
         let bg_chrome = PixelRect {
             left: 200,
             top: 100,
@@ -439,31 +651,22 @@ mod tests {
             &[(fg_game, false, true), (bg_chrome, true, true)],
             mon,
         );
-        assert_eq!(masked.len(), 4, "expected 4 exposed strips around foreground window");
+        assert_eq!(masked.len(), 4);
 
-        // Foreground center pixel (900, 500) must NOT be inside any masked rect!
         let fg_x = 900.0 / 1920.0;
         let fg_y = 500.0 / 1080.0;
-        assert!(
-            masked
-                .iter()
-                .all(|r| !(fg_x > r.x0 && fg_x < r.x1 && fg_y > r.y0 && fg_y < r.y1)),
-            "foreground game center must stay unmasked"
-        );
+        assert!(masked
+            .iter()
+            .all(|r| !(fg_x > r.x0 && fg_x < r.x1 && fg_y > r.y0 && fg_y < r.y1)));
 
-        // Exposed peeking edges of Chrome (250, 150) and (1500, 850) MUST be masked!
         for (px, py) in [(250.0, 150.0), (1500.0, 850.0), (250.0, 500.0), (1500.0, 500.0)] {
             let nx = px / 1920.0;
             let ny = py / 1080.0;
-            assert!(
-                masked
-                    .iter()
-                    .any(|r| nx >= r.x0 && nx <= r.x1 && ny >= r.y0 && ny <= r.y1),
-                "expected peeking Chrome pixel ({px}, {py}) to be masked"
-            );
+            assert!(masked
+                .iter()
+                .any(|r| nx >= r.x0 && nx <= r.x1 && ny >= r.y0 && ny <= r.y1));
         }
 
-        // Completely occluded Chrome produces 0 mask rects.
         let full_cover = PixelRect {
             left: 0,
             top: 0,
@@ -476,18 +679,48 @@ mod tests {
         )
         .is_empty());
 
-        // Foreground transparent layered overlay does NOT punch holes in Chrome's mask.
         let transparent_hud = PixelRect {
             left: 300,
             top: 150,
             right: 600,
             bottom: 350,
         };
-        let masked_under_hud = compute_visible_masked_rects(
-            &[(transparent_hud, false, false), (bg_chrome, true, true)],
-            mon,
+        assert_eq!(
+            compute_visible_masked_rects(
+                &[(transparent_hud, false, false), (bg_chrome, true, true)],
+                mon,
+            )
+            .len(),
+            1
         );
-        assert_eq!(masked_under_hud.len(), 1);
+    }
+
+    #[test]
+    fn builds_multi_monitor_mask_map_simultaneously() {
+        let d1 = mk_mon(0, 0, 0, 1920, 1080);
+        let d2 = mk_mon(1, 1920, 0, 4480, 1440);
+        let notepad_d1 = PixelRect {
+            left: 100,
+            top: 100,
+            right: 800,
+            bottom: 600,
+        };
+        let chrome_d2 = PixelRect {
+            left: 2000,
+            top: 100,
+            right: 3600,
+            bottom: 1100,
+        };
+        let map = compute_all_monitors_masked_rects(
+            &[(notepad_d1, true, true), (chrome_d2, true, true)],
+            &[d1, d2],
+        );
+        let state = PrivacyMaskState::new();
+        state.set_all_monitors(map);
+        assert!(state.has_rects());
+        assert_eq!(state.snapshot_rects_for_monitor(0).len(), 1);
+        assert_eq!(state.snapshot_rects_for_monitor(1).len(), 1);
+        assert!(state.snapshot_rects_for_monitor(2).is_empty());
     }
 
     #[test]
@@ -500,5 +733,31 @@ mod tests {
         };
         assert_eq!(r.to_frame_rect(2560, 1440), Some((640, 720, 1920, 1440)));
         assert_eq!(r.to_frame_rect(1920, 1080), Some((480, 540, 1440, 1080)));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn measures_multi_monitor_scan_and_pid_cache_latency() {
+        let mons = crate::monitor::list_monitors();
+        if mons.is_empty() {
+            return;
+        }
+        let bl = vec!["chrome.exe".to_string(), "Notepad.exe".to_string()];
+        let mut cache = PidExeCache::new();
+        let t0 = Instant::now();
+        let _first = scan_all_monitors_window_masks(&mons, &bl, &mut cache);
+        let cold_us = t0.elapsed().as_micros();
+
+        let t1 = Instant::now();
+        let _second = scan_all_monitors_window_masks(&mons, &bl, &mut cache);
+        let warm_us = t1.elapsed().as_micros();
+        println!(
+            "PRIVACY_MASK_SCAN mons={} cached_pids={} cold_ms={:.3} warm_ms={:.3}",
+            mons.len(),
+            cache.len(),
+            cold_us as f64 / 1000.0,
+            warm_us as f64 / 1000.0
+        );
+        assert!(warm_us < 10_000, "warm multi-monitor scan took too long: {warm_us}us");
     }
 }

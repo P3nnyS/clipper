@@ -2566,10 +2566,17 @@ pub fn spawn_privacy_watcher(app: AppHandle) {
         let mut last_masked_app: Option<String> = None;
         let mut cached_monitors: Vec<monitor::MonitorInfo> = Vec::new();
         let mut last_mon_refresh: Option<Instant> = None;
-        let mut sleep_ms: u64 = 400;
+        let mut pid_cache = crate::privacy_mask::PidExeCache::new();
+        let win_event_notify = Arc::new(tokio::sync::Notify::new());
+        let mut hook_stop: Option<Arc<AtomicBool>> = None;
+        let mut hook_handle: Option<std::thread::JoinHandle<()>> = None;
+        let mut wait_ms: u64 = 400;
 
         loop {
-            tokio::time::sleep(Duration::from_millis(sleep_ms)).await;
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_millis(wait_ms)) => {}
+                _ = win_event_notify.notified() => {}
+            }
             let state = app.state::<AppState>();
             if state.is_quitting() {
                 break;
@@ -2579,7 +2586,13 @@ pub fn spawn_privacy_watcher(app: AppHandle) {
             let settings = state.current_settings();
 
             if settings.privacy_blacklist.is_empty() {
-                sleep_ms = 400;
+                wait_ms = 400;
+                if let Some(stop) = hook_stop.take() {
+                    stop.store(true, Ordering::Release);
+                }
+                if let Some(h) = hook_handle.take() {
+                    let _ = h.join();
+                }
                 recorder.privacy_mask_state().clear();
                 recorder.set_privacy_masked(false);
                 if state.is_privacy_paused() {
@@ -2601,7 +2614,17 @@ pub fn spawn_privacy_watcher(app: AppHandle) {
                 && (active_backend.is_none() || active_backend == Some(CaptureBackend::NativeWgc));
 
             if use_window_mask {
-                // If transitioning out of Pause mode while paused, resume buffer cleanly.
+                // Lazily attach out-of-context WinEventHook only while Mask mode + blacklist are active.
+                if hook_handle.is_none() {
+                    let stop = Arc::new(AtomicBool::new(false));
+                    hook_handle = crate::privacy_mask::spawn_win_event_notifier(
+                        Arc::clone(&win_event_notify),
+                        Arc::clone(&stop),
+                    );
+                    hook_stop = Some(stop);
+                }
+
+                // Transitioning out of Pause mode resumes buffer automatically.
                 if resume_on_leave {
                     resume_on_leave = false;
                     state.set_privacy_paused(false, None);
@@ -2612,48 +2635,48 @@ pub fn spawn_privacy_watcher(app: AppHandle) {
                 }
                 recorder.set_privacy_masked(false);
 
-                let active_idx = state.active_output_idx();
                 if cached_monitors.is_empty()
-                    || last_mon_refresh
-                        .map_or(true, |t| t.elapsed() >= Duration::from_secs(1))
+                    || last_mon_refresh.map_or(true, |t| t.elapsed() >= Duration::from_secs(1))
                 {
                     cached_monitors = tokio::task::spawn_blocking(monitor::list_monitors)
                         .await
                         .unwrap_or_default();
                     last_mon_refresh = Some(Instant::now());
                 }
-                let mon_bounds = cached_monitors
-                    .iter()
-                    .find(|m| m.output_idx == active_idx)
-                    .or_else(|| cached_monitors.iter().find(|m| m.is_primary))
-                    .or_else(|| cached_monitors.first())
-                    .map(|m| crate::privacy_mask::PixelRect {
-                        left: m.left,
-                        top: m.top,
-                        right: m.right,
-                        bottom: m.bottom,
-                    });
-
-                let Some(bounds) = mon_bounds else {
-                    sleep_ms = 400;
+                if cached_monitors.is_empty() {
+                    wait_ms = 400;
                     recorder.privacy_mask_state().clear();
                     continue;
-                };
+                }
 
+                // Scan ALL connected monitors in one Z-order EnumWindows pass with PID cache.
+                let mons_for_scan = cached_monitors.clone();
                 let bl = settings.privacy_blacklist.clone();
-                let snap = tokio::task::spawn_blocking(move || {
-                    crate::privacy_mask::scan_blacklisted_window_masks(bounds, &bl)
+                let mut cache_moved = std::mem::take(&mut pid_cache);
+                let (snap, cache_back) = tokio::task::spawn_blocking(move || {
+                    let s = crate::privacy_mask::scan_all_monitors_window_masks(
+                        &mons_for_scan,
+                        &bl,
+                        &mut cache_moved,
+                    );
+                    (s, cache_moved)
                 })
                 .await
-                .unwrap_or_default();
+                .unwrap_or_else(|_| {
+                    (
+                        crate::privacy_mask::AllMonitorMaskSnapshot::default(),
+                        crate::privacy_mask::PidExeCache::new(),
+                    )
+                });
+                pid_cache = cache_back;
 
                 let pm_state = recorder.privacy_mask_state();
-                pm_state.set_target_output_idx(active_idx);
                 if snap.has_visible_blacklisted {
-                    sleep_ms = 16; // ~60 Hz while blacklisted window is visible on screen
-                    pm_state.set_rects(snap.rects);
+                    wait_ms = 16; // ~60 Hz fallback + instant WinEventHook wakeups
+                    pm_state.set_all_monitors(snap.masks_by_monitor);
                     let app_label = snap.matched_apps.join(", ");
-                    if !state.is_privacy_paused() || last_masked_app.as_deref() != Some(&app_label) {
+                    if !state.is_privacy_paused() || last_masked_app.as_deref() != Some(&app_label)
+                    {
                         last_masked_app = Some(app_label.clone());
                         state.set_privacy_paused(true, Some(app_label.clone()));
                         crate::logger::info(&format!(
@@ -2664,7 +2687,7 @@ pub fn spawn_privacy_watcher(app: AppHandle) {
                         }
                     }
                 } else {
-                    sleep_ms = 400; // ~0% idle CPU when no blacklisted window is visible
+                    wait_ms = 250; // light fallback + instant WinEventHook wakeup on SHOW/UNCLOAKED
                     pm_state.clear();
                     if state.is_privacy_paused() {
                         last_masked_app = None;
@@ -2678,7 +2701,13 @@ pub fn spawn_privacy_watcher(app: AppHandle) {
             }
 
             // Explicit `Pause Buffer` mode (or fallback `ddagrab`/`gdigrab` backend).
-            sleep_ms = 400;
+            if let Some(stop) = hook_stop.take() {
+                stop.store(true, Ordering::Release);
+            }
+            if let Some(h) = hook_handle.take() {
+                let _ = h.join();
+            }
+            wait_ms = 400;
             recorder.privacy_mask_state().clear();
 
             let matched = tokio::task::spawn_blocking(foreground_exe_name)
@@ -2769,6 +2798,12 @@ pub fn spawn_privacy_watcher(app: AppHandle) {
                     }
                 }
             }
+        }
+        if let Some(stop) = hook_stop.take() {
+            stop.store(true, Ordering::Release);
+        }
+        if let Some(h) = hook_handle.take() {
+            let _ = h.join();
         }
     });
 }
