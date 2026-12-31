@@ -234,21 +234,92 @@ pub fn resume_hotkey(app: &AppHandle) -> Result<(), String> {
             guard.bookmark_shortcut.clone(),
         ]
     };
-    let mut first_err: Option<String> = None;
-    for spec in specs.into_iter().flatten() {
-        let shortcut = parse_hotkey(&spec)?;
-        if !app.global_shortcut().is_registered(shortcut) {
-            if let Err(err) = app.global_shortcut().register(shortcut) {
-                if first_err.is_none() {
-                    first_err = Some(format!("Failed to re-enable hotkey ({spec}): {err}"));
+    let first_err = {
+        let mut first_err: Option<String> = None;
+        for spec in specs.into_iter().flatten() {
+            let shortcut = parse_hotkey(&spec)?;
+            if !app.global_shortcut().is_registered(shortcut) {
+                if let Err(err) = app.global_shortcut().register(shortcut) {
+                    if first_err.is_none() {
+                        first_err = Some(format!("Failed to re-enable hotkey ({spec}): {err}"));
+                    }
                 }
             }
         }
-    }
+        first_err
+    };
     match first_err {
         Some(err) => Err(err),
         None => Ok(()),
     }
+}
+
+/// Ensures all 4 configured shortcuts remain registered after a single shortcut is rebound
+/// (e.g. while `suspend_hotkey` temporarily unregistered the other 3).
+pub fn ensure_all_registered(app: &AppHandle) -> (bool, bool, bool, bool) {
+    let Some(manager) = app.try_state::<HotkeyManager>() else {
+        return (false, false, false, false);
+    };
+    let specs = match manager.inner.lock() {
+        Ok(guard) => [
+            guard.clip_shortcut.clone(),
+            guard.screenshot_shortcut.clone(),
+            guard.manual_record_shortcut.clone(),
+            guard.bookmark_shortcut.clone(),
+        ],
+        Err(_) => return (false, false, false, false),
+    };
+    let mut results = [false; 4];
+    for (idx, opt_spec) in specs.into_iter().enumerate() {
+        if let Some(spec) = opt_spec {
+            if let Ok(sc) = parse_hotkey(&spec) {
+                if app.global_shortcut().is_registered(sc)
+                    || app.global_shortcut().register(sc).is_ok()
+                {
+                    results[idx] = true;
+                }
+            }
+        }
+    }
+    (results[0], results[1], results[2], results[3])
+}
+
+/// Pure helper used to verify that updating one slot after suspending all 4 restores all 4.
+#[cfg(test)]
+fn rebind_one_and_restore_all<F>(
+    slots: &mut [Option<String>; 4],
+    registered: &mut [bool; 4],
+    slot_idx: usize,
+    new_spec: &str,
+    mut register_fn: F,
+) -> Result<(), String>
+where
+    F: FnMut(&str) -> bool,
+{
+    let sc = parse_hotkey(new_spec)?;
+    for (i, other) in slots.iter().enumerate() {
+        if i == slot_idx {
+            continue;
+        }
+        if let Some(ref spec) = other {
+            if parse_hotkey(spec)? == sc {
+                return Err(format!("'{new_spec}' is already used by another action."));
+            }
+        }
+    }
+    if !register_fn(new_spec) {
+        return Err(format!("Failed to register '{new_spec}'."));
+    }
+    slots[slot_idx] = Some(new_spec.to_string());
+    registered[slot_idx] = true;
+    for (i, slot) in slots.iter().enumerate() {
+        if let Some(ref spec) = slot {
+            if !registered[i] {
+                registered[i] = register_fn(spec);
+            }
+        }
+    }
+    Ok(())
 }
 
 pub fn unregister_all(app: &AppHandle) {
@@ -275,5 +346,33 @@ mod tests {
         assert!(parse_hotkey("Ctrl+Shift+S").is_ok());
         assert!(parse_hotkey("F9").is_ok());
         assert!(parse_hotkey("").is_err());
+    }
+
+    #[test]
+    fn rebinding_one_hotkey_restores_all_four_suspended_shortcuts() {
+        let mut slots = [
+            Some("Ctrl+Shift+F10".to_string()),
+            Some("Ctrl+Shift+F11".to_string()),
+            Some("F7".to_string()),
+            Some("F8".to_string()),
+        ];
+        // Simulate suspend_hotkey(): all 4 temporarily unregistered.
+        let mut registered = [false; 4];
+        let mut reg_calls = Vec::new();
+        rebind_one_and_restore_all(&mut slots, &mut registered, 0, "F9", |spec| {
+            reg_calls.push(spec.to_string());
+            true
+        })
+        .expect("rebind should succeed");
+
+        assert_eq!(slots[0].as_deref(), Some("F9"));
+        assert_eq!(slots[1].as_deref(), Some("Ctrl+Shift+F11"));
+        assert_eq!(slots[2].as_deref(), Some("F7"));
+        assert_eq!(slots[3].as_deref(), Some("F8"));
+        assert_eq!(registered, [true, true, true, true]);
+        assert!(reg_calls.contains(&"F9".to_string()));
+        assert!(reg_calls.contains(&"Ctrl+Shift+F11".to_string()));
+        assert!(reg_calls.contains(&"F7".to_string()));
+        assert!(reg_calls.contains(&"F8".to_string()));
     }
 }

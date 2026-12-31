@@ -272,6 +272,15 @@ pub async fn update_settings(
         }
     };
 
+    if changed_hotkey || changed_shot_hotkey || changed_manual_hotkey || changed_bookmark_hotkey {
+        let (clip_ok, shot_ok, manual_ok, bm_ok) = hotkey::ensure_all_registered(&app);
+        let st = app.state::<AppState>();
+        st.set_hotkey_registered(clip_ok);
+        st.set_screenshot_hotkey_registered(shot_ok);
+        st.set_manual_record_hotkey_registered(manual_ok);
+        st.set_bookmark_hotkey_registered(bm_ok);
+    }
+
     if new_clips_dir.is_some() {
         let old_path = PathBuf::from(&prev.clips_dir);
         let path = PathBuf::from(&updated.clips_dir);

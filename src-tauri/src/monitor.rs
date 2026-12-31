@@ -432,7 +432,8 @@ mod imp {
         unsafe {
             let left = GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16;
             let right = GetAsyncKeyState(VK_RBUTTON.0 as i32) as u16;
-            (left & 0x8001) != 0 || (right & 0x8001) != 0
+            // Read only MSB (0x8000 = currently pressed); avoid LSB (0x0001) so games never drop clicks.
+            (left & 0x8000) != 0 || (right & 0x8000) != 0
         }
     }
 
