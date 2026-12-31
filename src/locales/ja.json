@@ -249,7 +249,7 @@
   "settings.version": "バージョン",
   "settings.activeEncoder": "エンコーダー",
   "settings.stage": "種別",
-  "settings.releaseLabel": "v0.3.0 · 正式版",
+  "settings.releaseLabel": "v0.3.1 · 正式版",
   "hotkey.press": "キーを押す…",
   "hotkey.hint": "Escでキャンセル",
   "hotkey.invalid": "Ctrl/Alt/Shift + キー または F1–F12。",
