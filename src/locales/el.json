@@ -104,7 +104,6 @@
   "capture.drmNote": "Σημείωση: αν περιεχόμενο DRM (Prime, Netflix) είναι μαύρο, απενεργοποιήστε την επιτάχυνση υλικού.",
   "capture.traySync": "Συγχρονισμός Tray",
   "capture.traySyncDesc": "Το {hotkey} λειτουργεί και στο tray.",
-  "capture.openUi": "Άνοιγμα",
   "capture.quit": "Έξοδος",
   "capture.encoderTitle": "Κωδικοποιητής υλικού (GPU)",
   "capture.encoderTesting": "Δοκιμή…",
@@ -385,7 +384,6 @@
   "capture.privacyPauseBadge": "Παύση απορρήτου",
   "capture.privacyPausedApp": "Σε παύση όσο είναι ενεργό το {app}",
   "capture.privacyMaskBadge": "Μάσκα απορρήτου: {app}",
-  "capture.privacyMaskedApp": "Μαύρη οθόνη για {app}",
   "settings.buffer120Note": "Το buffer 120 δευτ. χρησιμοποιεί περισσότερο χώρο (~200–450 MB).",
   "settings.manualHotkey": "Πλήκτρο χειροκίνητης εγγραφής",
   "settings.manualHotkeyDesc": "Προαιρετική συντόμευση για εγγραφή απευθείας στο recordings/.",
@@ -460,5 +458,6 @@
   "settings.privacyNoRunningApps": "Δεν βρέθηκαν ενεργές εφαρμογές.",
   "editor.rangeIn": "Αρχή",
   "editor.rangeOut": "Τέλος",
-  "viewer.seekBarAria": "Γραμμή αναζήτησης"
+  "viewer.seekBarAria": "Γραμμή αναζήτησης",
+  "capture.privacyMaskShort": "Μάσκα απορρήτου"
 }

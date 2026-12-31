@@ -104,7 +104,6 @@
   "capture.drmNote": "참고: DRM 콘텐츠(Prime, Netflix)가 검게 보이면 브라우저의 하드웨어 가속을 끄세요.",
   "capture.traySync": "트레이 동기화",
   "capture.traySyncDesc": "트레이에 숨겨져 있어도 {hotkey} 키가 작동합니다.",
-  "capture.openUi": "UI 열기",
   "capture.quit": "종료",
   "capture.encoderTitle": "하드웨어 인코더 (GPU)",
   "capture.encoderTesting": "테스트 중…",
@@ -385,7 +384,6 @@
   "capture.privacyPauseBadge": "개인정보 일시중지",
   "capture.privacyPausedApp": "{app} 활성 중 일시중지됨",
   "capture.privacyMaskBadge": "개인정보 마스크: {app}",
-  "capture.privacyMaskedApp": "{app} 화면 가림 처리 중",
   "settings.buffer120Note": "120초 버퍼는 디스크 공간을 더 사용합니다(~200–450 MB).",
   "settings.manualHotkey": "수동 녹화 단축키",
   "settings.manualHotkeyDesc": "recordings/로 직접 녹화를 시작/중지하는 선택 단축키입니다.",
@@ -460,5 +458,6 @@
   "settings.privacyNoRunningApps": "실행 중인 데스크톱 앱이 없습니다.",
   "editor.rangeIn": "시작",
   "editor.rangeOut": "끝",
-  "viewer.seekBarAria": "탐색 바"
+  "viewer.seekBarAria": "탐색 바",
+  "capture.privacyMaskShort": "개인정보 마스크"
 }

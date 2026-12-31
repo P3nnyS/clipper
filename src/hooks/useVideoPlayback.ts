@@ -95,6 +95,19 @@ export function useVideoPlayback(
   const isSeekingRef = useRef(false);
   const pendingSeekRef = useRef<number | null>(null);
 
+  const syncAudioElements = useCallback(
+    (targetTime: number) => {
+      const audios = syncedAudioRefs?.current;
+      if (!audios) return;
+      for (const a of audios) {
+        if (a && Number.isFinite(a.duration) && Math.abs(a.currentTime - targetTime) > 0.02) {
+          a.currentTime = Math.min(Math.max(0, targetTime), a.duration);
+        }
+      }
+    },
+    [syncedAudioRefs],
+  );
+
   // Coalesce rapid scrub seeks: only keep the newest target time until `seeked` completes.
   const flushPendingSeek = useCallback(() => {
     const el = videoRef.current;
@@ -106,10 +119,11 @@ export function useVideoPlayback(
     isSeekingRef.current = true;
     try {
       el.currentTime = next;
+      syncAudioElements(next);
     } catch {
       isSeekingRef.current = false;
     }
-  }, [videoRef]);
+  }, [syncAudioElements, videoRef]);
 
   const seekTo = useCallback(
     (time: number) => {
@@ -125,19 +139,12 @@ export function useVideoPlayback(
       isSeekingRef.current = true;
       try {
         el.currentTime = clamped;
-        const audios = syncedAudioRefs?.current;
-        if (audios) {
-          for (const a of audios) {
-            if (a && Number.isFinite(a.duration) && Math.abs(a.currentTime - clamped) > 0.02) {
-              a.currentTime = Math.min(clamped, a.duration);
-            }
-          }
-        }
+        syncAudioElements(clamped);
       } catch {
         isSeekingRef.current = false;
       }
     },
-    [duration, syncedAudioRefs, videoRef],
+    [duration, syncAudioElements, videoRef],
   );
 
   // Wire `seeking` and `seeked` listeners once per element change.
@@ -191,6 +198,7 @@ export function useVideoPlayback(
               if (c.loopRange && c.end > c.start) {
                 const firstKept = findFirstKeptTime(c.start, c.end, c.skippedRanges);
                 el.currentTime = firstKept;
+                syncAudioElements(firstKept);
                 void el.play().catch(() => {});
                 setCurrentTime(firstKept);
                 schedule();
@@ -201,6 +209,7 @@ export function useVideoPlayback(
               return;
             }
             el.currentTime = target;
+            syncAudioElements(target);
             setCurrentTime(target);
             schedule();
             return;
@@ -210,6 +219,7 @@ export function useVideoPlayback(
         if (c.loopRange && c.end > c.start && now >= c.end - 0.02) {
           const firstKept = findFirstKeptTime(c.start, c.end, c.skippedRanges);
           el.currentTime = firstKept;
+          syncAudioElements(firstKept);
           void el.play().catch(() => {});
           setCurrentTime(firstKept);
           schedule();
@@ -257,7 +267,7 @@ export function useVideoPlayback(
         window.cancelAnimationFrame(rafId);
       }
     };
-  }, [constraintRef, isPlaying, syncedAudioRefs, videoRef]);
+  }, [constraintRef, isPlaying, syncAudioElements, syncedAudioRefs, videoRef]);
 
   return {
     currentTime,

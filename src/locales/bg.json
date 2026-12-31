@@ -104,7 +104,6 @@
   "capture.drmNote": "Бележка: ако DRM съдържание (Prime, Netflix) е черно, изключете хардуерното ускорение в браузъра.",
   "capture.traySync": "Синхрон с трея",
   "capture.traySyncDesc": "{hotkey} работи и скрито в трея.",
-  "capture.openUi": "Отвори",
   "capture.quit": "Изход",
   "capture.encoderTitle": "Хардуерен енкодер (GPU)",
   "capture.encoderTesting": "Тест…",
@@ -385,7 +384,6 @@
   "capture.privacyPauseBadge": "Пауза поверителност",
   "capture.privacyPausedApp": "Пауза докато {app} е активен",
   "capture.privacyMaskBadge": "Маска поверителност: {app}",
-  "capture.privacyMaskedApp": "Екранът е затъмнен за {app}",
   "settings.buffer120Note": "Буферът от 120 сек. използва повече място (~200–450 MB).",
   "settings.manualHotkey": "Клавиш за ръчен запис",
   "settings.manualHotkeyDesc": "Незадължителен клавиш за директен запис в recordings/.",
@@ -460,5 +458,6 @@
   "settings.privacyNoRunningApps": "Няма намерени активни приложения.",
   "editor.rangeIn": "Начало",
   "editor.rangeOut": "Край",
-  "viewer.seekBarAria": "Лента за търсене"
+  "viewer.seekBarAria": "Лента за търсене",
+  "capture.privacyMaskShort": "Маска за поверителност"
 }

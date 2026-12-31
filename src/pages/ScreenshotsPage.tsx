@@ -115,6 +115,61 @@ export function ScreenshotsPage({
   const [copyToast, setCopyToast] = useState<{ ok: boolean; text: string } | null>(null);
   const [copying, setCopying] = useState(false);
   const [brokenThumbs, setBrokenThumbs] = useState<Set<string>>(() => new Set());
+  const bulkAlbumsRef = useRef<HTMLDivElement | null>(null);
+  const prevThumbPathsRef = useRef<Map<string, string>>(new Map());
+
+  // Reset brokenThumbs entry whenever a fresh thumbnail path or mediaVersion arrives.
+  useEffect(() => {
+    const prevMap = prevThumbPathsRef.current;
+    const recoveredIds: string[] = [];
+    const nextMap = new Map<string, string>();
+    for (const s of screenshots) {
+      const key = `${s.thumbnailPath ?? ""}:${mediaVersions[s.path] ?? 0}`;
+      nextMap.set(s.id, key);
+      if (prevMap.get(s.id) !== key && s.thumbnailPath) {
+        recoveredIds.push(s.id);
+      }
+    }
+    prevThumbPathsRef.current = nextMap;
+    if (recoveredIds.length > 0) {
+      setBrokenThumbs((prev) => {
+        if (prev.size === 0) return prev;
+        let changed = false;
+        const copy = new Set(prev);
+        for (const id of recoveredIds) {
+          if (copy.delete(id)) changed = true;
+        }
+        return changed ? copy : prev;
+      });
+    }
+  }, [mediaVersions, screenshots]);
+
+  // Close bulk album dropdowns on outside click / Escape.
+  useEffect(() => {
+    if (!showBulkAlbum && !showBulkRemoveAlbum) return;
+    const onOutside = (event: MouseEvent) => {
+      if (bulkAlbumsRef.current && !bulkAlbumsRef.current.contains(event.target as Node)) {
+        setShowBulkAlbum(false);
+        setShowBulkRemoveAlbum(false);
+      }
+    };
+    const onEsc = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setShowBulkAlbum(false);
+        setShowBulkRemoveAlbum(false);
+      }
+    };
+    document.addEventListener("mousedown", onOutside);
+    window.addEventListener("keydown", onEsc);
+    return () => {
+      document.removeEventListener("mousedown", onOutside);
+      window.removeEventListener("keydown", onEsc);
+    };
+  }, [showBulkAlbum, showBulkRemoveAlbum]);
+
+  const hasActiveFilter = Boolean(
+    query.trim() || favoritesOnly || appFilter || tagFilter || albumFilter,
+  );
   const panDragRef = useRef<{ startX: number; startY: number; ox: number; oy: number } | null>(
     null,
   );
@@ -367,7 +422,10 @@ export function ScreenshotsPage({
           <button
             type="button"
             disabled={loading}
-            onClick={onRefresh}
+            onClick={() => {
+              setBrokenThumbs(new Set());
+              onRefresh();
+            }}
             title={t("common.refresh")}
             className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-line-strong bg-elevated text-ink-muted transition-colors hover:bg-interactive hover:text-ink disabled:opacity-50"
           >
@@ -621,20 +679,20 @@ export function ScreenshotsPage({
             <ImageIcon className="h-7 w-7" />
           </div>
           <h2 className="text-lg font-semibold tracking-tight text-ink">
-            {query
+            {hasActiveFilter
               ? t("screenshots.noMatch")
               : activeTab === "gifs"
                 ? t("gifs.emptyTitle")
                 : t("screenshots.emptyTitle")}
           </h2>
           <p className="mt-2 max-w-md text-xs leading-relaxed text-ink-muted">
-            {query
+            {hasActiveFilter
               ? t("screenshots.noMatchDesc")
               : activeTab === "gifs"
                 ? t("gifs.emptyDesc")
                 : t("screenshots.emptyDesc", { hotkey: screenshotHotkey })}
           </p>
-          {!query && activeTab === "screenshots" && (
+          {!hasActiveFilter && activeTab === "screenshots" && (
             <button
               type="button"
               disabled={isTakingScreenshot}
@@ -752,7 +810,7 @@ export function ScreenshotsPage({
                           "flex h-7 w-7 items-center justify-center rounded-lg border transition-colors",
                           isFav
                             ? "border-accent/60 bg-black/80 text-accent-bright"
-                            : "border-white/20 bg-black/65 text-white/75 opacity-0 hover:text-accent-bright group-hover:opacity-100",
+                            : "border-white/20 bg-black/65 text-white/75 opacity-0 hover:text-accent-bright group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100",
                         )}
                       >
                         <Star className={cn("h-3.5 w-3.5", isFav && "fill-current")} />
@@ -983,6 +1041,7 @@ export function ScreenshotsPage({
                 {t("library.bulkAddTag")}
               </button>
             )}
+            <div ref={bulkAlbumsRef} className="flex items-center gap-1.5">
             <div className="relative">
               <button
                 type="button"
@@ -1067,6 +1126,7 @@ export function ScreenshotsPage({
                 </div>
               )}
             </div>
+            </div>
             {confirmBulkDelete ? (
               <div className="flex items-center gap-1">
                 <button
@@ -1109,6 +1169,7 @@ export function ScreenshotsPage({
         <div
           role="dialog"
           aria-modal="true"
+          aria-label={previewScreenshot.fileName}
           onClick={handleClosePreview}
           className="fixed inset-0 z-50 flex flex-col bg-[#050608]/95 p-4"
         >

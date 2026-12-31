@@ -104,7 +104,6 @@
   "capture.drmNote": "Not: Amazon Prime, Netflix gibi DRM korumalı içerikler siyah görünürse tarayıcıdaki “Grafik hızlandırmayı kullan” ayarını kapatın.",
   "capture.traySync": "Tepsi Senkronizasyonu",
   "capture.traySyncDesc": "Uygulama tepsideyken de {hotkey} kısayolu çalışmaya devam eder.",
-  "capture.openUi": "Arayüzü Aç",
   "capture.quit": "Çıkış",
   "capture.encoderTitle": "Donanım Kodlayıcı (GPU)",
   "capture.encoderTesting": "Test ediliyor…",
@@ -385,7 +384,6 @@
   "capture.privacyPauseBadge": "Gizlilik Duraklatması",
   "capture.privacyPausedApp": "{app} odaktayken duraklatıldı",
   "capture.privacyMaskBadge": "Gizlilik Maskesi: {app}",
-  "capture.privacyMaskedApp": "{app} için ekran karartıldı",
   "settings.buffer120Note": "120 sn tampon daha fazla disk/temp_buffer alanı kullanır (çözünürlük ve kaliteye göre yaklaşık ~200–450 MB).",
   "settings.manualHotkey": "Manuel Kayıt Kısayolu",
   "settings.manualHotkeyDesc": "Doğrudan recordings/ klasörüne tam kayıt başlat/durdur kısayolu (aktifken döngüsel tampon durur).",
@@ -460,5 +458,6 @@
   "settings.privacyNoRunningApps": "Açık masaüstü uygulaması bulunamadı.",
   "editor.rangeIn": "Giriş",
   "editor.rangeOut": "Çıkış",
-  "viewer.seekBarAria": "Konum çubuğu"
+  "viewer.seekBarAria": "Konum çubuğu",
+  "capture.privacyMaskShort": "Gizlilik Maskesi"
 }

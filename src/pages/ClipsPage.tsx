@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   CheckSquare,
@@ -102,6 +102,61 @@ export function ClipsPage({
   const [actionError, setActionError] = useState<string | null>(null);
   const [viewingClip, setViewingClip] = useState<ClipItem | null>(null);
   const [brokenThumbs, setBrokenThumbs] = useState<Set<string>>(() => new Set());
+  const bulkAlbumsRef = useRef<HTMLDivElement | null>(null);
+  const prevThumbPathsRef = useRef<Map<string, string>>(new Map());
+
+  // Reset brokenThumbs entry whenever a fresh thumbnail path arrives (e.g. clip-thumbnail-ready).
+  useEffect(() => {
+    const prevMap = prevThumbPathsRef.current;
+    const recoveredIds: string[] = [];
+    const nextMap = new Map<string, string>();
+    for (const c of clips) {
+      const key = `${c.thumbnailPath ?? ""}:${mediaVersions?.[c.path] ?? 0}`;
+      nextMap.set(c.id, key);
+      if (prevMap.get(c.id) !== key && c.thumbnailPath) {
+        recoveredIds.push(c.id);
+      }
+    }
+    prevThumbPathsRef.current = nextMap;
+    if (recoveredIds.length > 0) {
+      setBrokenThumbs((prev) => {
+        if (prev.size === 0) return prev;
+        let changed = false;
+        const copy = new Set(prev);
+        for (const id of recoveredIds) {
+          if (copy.delete(id)) changed = true;
+        }
+        return changed ? copy : prev;
+      });
+    }
+  }, [clips, mediaVersions]);
+
+  // Close bulk album dropdowns on outside click / Escape.
+  useEffect(() => {
+    if (!showBulkAlbum && !showBulkRemoveAlbum) return;
+    const onOutside = (event: MouseEvent) => {
+      if (bulkAlbumsRef.current && !bulkAlbumsRef.current.contains(event.target as Node)) {
+        setShowBulkAlbum(false);
+        setShowBulkRemoveAlbum(false);
+      }
+    };
+    const onEsc = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setShowBulkAlbum(false);
+        setShowBulkRemoveAlbum(false);
+      }
+    };
+    document.addEventListener("mousedown", onOutside);
+    window.addEventListener("keydown", onEsc);
+    return () => {
+      document.removeEventListener("mousedown", onOutside);
+      window.removeEventListener("keydown", onEsc);
+    };
+  }, [showBulkAlbum, showBulkRemoveAlbum]);
+
+  const hasActiveFilter = Boolean(
+    query.trim() || favoritesOnly || appFilter || tagFilter || albumFilter,
+  );
 
   // Auto-close Watch Mode modal if the clip is deleted externally (e.g. storage cap / refresh).
   useEffect(() => {
@@ -289,7 +344,10 @@ export function ClipsPage({
           <button
             type="button"
             disabled={clipsLoading}
-            onClick={onRefreshClips}
+            onClick={() => {
+              setBrokenThumbs(new Set());
+              onRefreshClips();
+            }}
             title={t("common.refresh")}
             className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-line-strong bg-elevated text-ink-muted transition-colors hover:bg-interactive hover:text-ink disabled:opacity-50"
           >
@@ -586,20 +644,20 @@ export function ClipsPage({
             <Film className="h-7 w-7" />
           </div>
           <h2 className="text-lg font-semibold tracking-tight text-ink">
-            {query
+            {hasActiveFilter
               ? t("clips.noMatch")
               : activeTab === "recordings"
                 ? t("recordings.emptyTitle")
                 : t("clips.emptyTitle")}
           </h2>
           <p className="mt-2 max-w-md text-xs leading-relaxed text-ink-muted">
-            {query
+            {hasActiveFilter
               ? t("clips.noMatchDesc")
               : activeTab === "recordings"
                 ? t("recordings.emptyDesc")
                 : t("clips.emptyDesc", { hotkey })}
           </p>
-          {!query && activeTab === "clips" && (
+          {!hasActiveFilter && activeTab === "clips" && (
             <div className="mt-5 flex items-center gap-2.5">
               <button
                 type="button"
@@ -760,7 +818,7 @@ export function ClipsPage({
                             "flex h-7 w-7 items-center justify-center rounded-lg border transition-colors",
                             isFav
                               ? "border-accent/60 bg-black/80 text-accent-bright"
-                              : "border-white/20 bg-black/65 text-white/75 opacity-0 hover:text-accent-bright group-hover:opacity-100",
+                              : "border-white/20 bg-black/65 text-white/75 opacity-0 hover:text-accent-bright group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100",
                           )}
                         >
                           <Star className={cn("h-3.5 w-3.5", isFav && "fill-current")} />
@@ -994,6 +1052,7 @@ export function ClipsPage({
                 {t("library.bulkAddTag")}
               </button>
             )}
+            <div ref={bulkAlbumsRef} className="flex items-center gap-1.5">
             <div className="relative">
               <button
                 type="button"
@@ -1077,6 +1136,7 @@ export function ClipsPage({
                   ))}
                 </div>
               )}
+            </div>
             </div>
             {confirmBulkDelete ? (
               <div className="flex items-center gap-1">

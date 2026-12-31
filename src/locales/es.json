@@ -104,7 +104,6 @@
   "capture.drmNote": "Nota: Si el contenido DRM (Prime, Netflix) se ve negro, desactiva la aceleración gráfica en tu navegador.",
   "capture.traySync": "Sincronización en Bandeja",
   "capture.traySyncDesc": "El atajo {hotkey} sigue funcionando con Clipper oculto.",
-  "capture.openUi": "Abrir Interfaz",
   "capture.quit": "Salir",
   "capture.encoderTitle": "Codificador Hardware (GPU)",
   "capture.encoderTesting": "Probando…",
@@ -385,7 +384,6 @@
   "capture.privacyPauseBadge": "Pausa por privacidad",
   "capture.privacyPausedApp": "Pausado mientras {app} está activo",
   "capture.privacyMaskBadge": "Máscara de privacidad: {app}",
-  "capture.privacyMaskedApp": "Pantalla oscurecida para {app}",
   "settings.buffer120Note": "El búfer de 120 s usa más espacio en temp_buffer (~200–450 MB).",
   "settings.manualHotkey": "Atajo de grabación manual",
   "settings.manualHotkeyDesc": "Atajo opcional para iniciar o detener grabación manual en recordings/.",
@@ -460,5 +458,6 @@
   "settings.privacyNoRunningApps": "No se encontraron apps activas.",
   "editor.rangeIn": "Entrada",
   "editor.rangeOut": "Salida",
-  "viewer.seekBarAria": "Barra de progreso"
+  "viewer.seekBarAria": "Barra de progreso",
+  "capture.privacyMaskShort": "Máscara de privacidad"
 }

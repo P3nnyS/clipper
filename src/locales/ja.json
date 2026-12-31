@@ -104,7 +104,6 @@
   "capture.drmNote": "注: DRMコンテンツ(Prime, Netflix)が真っ黒な場合はブラウザのハードウェアアクセラレーションをオフにしてください。",
   "capture.traySync": "トレイ連携",
   "capture.traySyncDesc": "トレイ格納中も {hotkey} が動作します。",
-  "capture.openUi": "UIを開く",
   "capture.quit": "終了",
   "capture.encoderTitle": "ハードウェアエンコーダー (GPU)",
   "capture.encoderTesting": "検証中…",
@@ -385,7 +384,6 @@
   "capture.privacyPauseBadge": "プライバシー一時停止",
   "capture.privacyPausedApp": "{app} 表示中は一時停止",
   "capture.privacyMaskBadge": "プライバシーマスク: {app}",
-  "capture.privacyMaskedApp": "{app} の画面を黒塗り中",
   "settings.buffer120Note": "120秒バッファはより多くのディスク容量を使用します (~200–450 MB)。",
   "settings.manualHotkey": "手動録画ホットキー",
   "settings.manualHotkeyDesc": "recordings/ へ直接録画を開始/停止する任意のショートカットです。",
@@ -460,5 +458,6 @@
   "settings.privacyNoRunningApps": "アクティブなアプリが見つかりません。",
   "editor.rangeIn": "開始",
   "editor.rangeOut": "終了",
-  "viewer.seekBarAria": "シークバー"
+  "viewer.seekBarAria": "シークバー",
+  "capture.privacyMaskShort": "プライバシーマスク"
 }

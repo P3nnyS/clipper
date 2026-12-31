@@ -155,141 +155,147 @@ export function useAppState(): UseAppStateResult {
     let unlistenNotice: (() => void) | undefined;
 
     (async () => {
-      const stateFn = await subscribeAppStateChanged((nextSnapshot) => {
-        if (active) {
-          setSnapshot(nextSnapshot);
-        }
-      });
-      if (!active) {
-        stateFn();
-        return;
-      }
-      unlistenState = stateFn;
-
-      const metricsFn = await subscribeRecorderMetrics((metrics) => {
-        if (active) {
-          setSnapshot((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  recorder: {
-                    ...prev.recorder,
-                    segmentCount: metrics.segmentCount,
-                    completedSegmentCount: metrics.completedSegmentCount,
-                    bufferBytes: metrics.bufferBytes,
-                  },
-                }
-              : prev,
-          );
-        }
-      });
-      if (!active) {
-        metricsFn();
-        return;
-      }
-      unlistenMetrics = metricsFn;
-
-      const clipsFn = await subscribeClipsChanged(() => {
-        if (active) {
-          void refreshClips();
-        }
-      });
-      if (!active) {
-        clipsFn();
-        return;
-      }
-      unlistenClips = clipsFn;
-
-      const metaFn = await subscribeLibraryMetaChanged(() => {
-        if (active) {
-          void refreshLibraryMeta();
-        }
-      });
-      if (!active) {
-        metaFn();
-        return;
-      }
-      unlistenMeta = metaFn;
-
-      const savedFn = await subscribeClipSaved((payload) => {
-        if (active) {
-          // Instantly prepend the new placeholder or screenshot card without rescanning clips_dir.
-          setClips((prev) => [
-            payload.clip,
-            ...prev.filter((item) => item.id !== payload.clip.id),
-          ]);
-          if (!payload.clip.isProcessing) {
-            setLastSavedToast(payload);
+      try {
+        const stateFn = await subscribeAppStateChanged((nextSnapshot) => {
+          if (active) {
+            setSnapshot(nextSnapshot);
           }
-          setError(null);
+        });
+        if (!active) {
+          stateFn();
+          return;
         }
-      });
-      if (!active) {
-        savedFn();
-        return;
-      }
-      unlistenSaved = savedFn;
+        unlistenState = stateFn;
 
-      const readyFn = await subscribeClipReady((payload) => {
-        if (active) {
-          setClips((prev) => {
-            const exists = prev.some((item) => item.id === payload.clip.id);
-            if (!exists) {
-              return [payload.clip, ...prev];
-            }
-            return prev.map((item) =>
-              item.id === payload.clip.id
-                ? { ...payload.clip, thumbnailPath: payload.clip.thumbnailPath ?? item.thumbnailPath }
-                : item,
+        const metricsFn = await subscribeRecorderMetrics((metrics) => {
+          if (active) {
+            setSnapshot((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    recorder: {
+                      ...prev.recorder,
+                      segmentCount: metrics.segmentCount,
+                      completedSegmentCount: metrics.completedSegmentCount,
+                      bufferBytes: metrics.bufferBytes,
+                    },
+                  }
+                : prev,
             );
-          });
-          setLastSavedToast(payload);
-          setError(null);
+          }
+        });
+        if (!active) {
+          metricsFn();
+          return;
         }
-      });
-      if (!active) {
-        readyFn();
-        return;
-      }
-      unlistenReady = readyFn;
+        unlistenMetrics = metricsFn;
 
-      const failedFn = await subscribeClipFailed((failed) => {
-        if (active) {
-          setClips((prev) => prev.filter((item) => item.id !== failed.id));
-          setError(failed.error);
+        const clipsFn = await subscribeClipsChanged(() => {
+          if (active) {
+            void refreshClips();
+          }
+        });
+        if (!active) {
+          clipsFn();
+          return;
         }
-      });
-      if (!active) {
-        failedFn();
-        return;
-      }
-      unlistenFailed = failedFn;
+        unlistenClips = clipsFn;
 
-      const thumbFn = await subscribeClipThumbnailReady((ready) => {
-        if (active) {
-          setClips((prev) =>
-            prev.map((item) =>
-              item.id === ready.id ? { ...item, thumbnailPath: ready.thumbnailPath } : item,
-            ),
-          );
+        const metaFn = await subscribeLibraryMetaChanged(() => {
+          if (active) {
+            void refreshLibraryMeta();
+          }
+        });
+        if (!active) {
+          metaFn();
+          return;
         }
-      });
-      if (!active) {
-        thumbFn();
-        return;
-      }
-      unlistenThumb = thumbFn;
+        unlistenMeta = metaFn;
 
-      const noticeFn = await subscribeRecorderNotice((notice) => {
-        if (active) {
-          setNoticeToast(notice);
+        const savedFn = await subscribeClipSaved((payload) => {
+          if (active) {
+            // Instantly prepend the new placeholder or screenshot card without rescanning clips_dir.
+            setClips((prev) => [
+              payload.clip,
+              ...prev.filter((item) => item.id !== payload.clip.id),
+            ]);
+            if (!payload.clip.isProcessing) {
+              setLastSavedToast(payload);
+            }
+            setError(null);
+          }
+        });
+        if (!active) {
+          savedFn();
+          return;
         }
-      });
-      if (!active) {
-        noticeFn();
-        return;
+        unlistenSaved = savedFn;
+
+        const readyFn = await subscribeClipReady((payload) => {
+          if (active) {
+            setClips((prev) => {
+              const exists = prev.some((item) => item.id === payload.clip.id);
+              if (!exists) {
+                return [payload.clip, ...prev];
+              }
+              return prev.map((item) =>
+                item.id === payload.clip.id
+                  ? { ...payload.clip, thumbnailPath: payload.clip.thumbnailPath ?? item.thumbnailPath }
+                  : item,
+              );
+            });
+            setLastSavedToast(payload);
+            setError(null);
+          }
+        });
+        if (!active) {
+          readyFn();
+          return;
+        }
+        unlistenReady = readyFn;
+
+        const failedFn = await subscribeClipFailed((failed) => {
+          if (active) {
+            setClips((prev) => prev.filter((item) => item.id !== failed.id));
+            setError(failed.error);
+          }
+        });
+        if (!active) {
+          failedFn();
+          return;
+        }
+        unlistenFailed = failedFn;
+
+        const thumbFn = await subscribeClipThumbnailReady((ready) => {
+          if (active) {
+            setClips((prev) =>
+              prev.map((item) =>
+                item.id === ready.id ? { ...item, thumbnailPath: ready.thumbnailPath } : item,
+              ),
+            );
+          }
+        });
+        if (!active) {
+          thumbFn();
+          return;
+        }
+        unlistenThumb = thumbFn;
+
+        const noticeFn = await subscribeRecorderNotice((notice) => {
+          if (active) {
+            setNoticeToast(notice);
+          }
+        });
+        if (!active) {
+          noticeFn();
+          return;
+        }
+        unlistenNotice = noticeFn;
+      } catch (err) {
+        if (active) {
+          setError(err instanceof Error ? err.message : String(err));
+        }
       }
-      unlistenNotice = noticeFn;
 
       try {
         const initial = await getAppSnapshot();
@@ -597,7 +603,7 @@ export function useAppState(): UseAppStateResult {
     libraryMeta,
     albums,
     clipsLoading,
-    isSavingClip,
+    isSavingClip: isSavingClip || Boolean(snapshot?.isSavingClip),
     isTakingScreenshot,
     lastSavedToast,
     noticeToast,

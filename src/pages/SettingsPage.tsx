@@ -108,6 +108,32 @@ export function SettingsPage({
   const [runningApps, setRunningApps] = useState<string[]>([]);
   const [runningAppsLoading, setRunningAppsLoading] = useState(false);
   const runningAppsRef = useRef<HTMLDivElement | null>(null);
+  const lastCommittedSlidersRef = useRef<{
+    systemAudioVolumePct: number;
+    micVolumePct: number;
+    soundVolumePct: number;
+    overlayScalePct: number;
+    inputOverlayScale: number;
+    inputOverlayOpacity: number;
+  }>({
+    systemAudioVolumePct: settings?.systemAudioVolumePct ?? 100,
+    micVolumePct: settings?.micVolumePct ?? 100,
+    soundVolumePct: settings?.soundVolumePct ?? 100,
+    overlayScalePct: settings?.overlayScalePct ?? 100,
+    inputOverlayScale: settings?.inputOverlayScale ?? 100,
+    inputOverlayOpacity: settings?.inputOverlayOpacity ?? 85,
+  });
+
+  const commitSlider = (
+    key: keyof typeof lastCommittedSlidersRef.current,
+    value: number,
+  ) => {
+    if (lastCommittedSlidersRef.current[key] === value || settings?.[key] === value) {
+      return;
+    }
+    lastCommittedSlidersRef.current[key] = value;
+    void onPatchSettings({ [key]: value });
+  };
 
   // Searchable Language Picker state
   const [langOpen, setLangOpen] = useState(false);
@@ -115,27 +141,39 @@ export function SettingsPage({
   const langPickerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    setDraftSysVol(settings?.systemAudioVolumePct ?? 100);
+    const val = settings?.systemAudioVolumePct ?? 100;
+    setDraftSysVol(val);
+    lastCommittedSlidersRef.current.systemAudioVolumePct = val;
   }, [settings?.systemAudioVolumePct]);
 
   useEffect(() => {
-    setDraftMicVol(settings?.micVolumePct ?? 100);
+    const val = settings?.micVolumePct ?? 100;
+    setDraftMicVol(val);
+    lastCommittedSlidersRef.current.micVolumePct = val;
   }, [settings?.micVolumePct]);
 
   useEffect(() => {
-    setDraftSoundVol(settings?.soundVolumePct ?? 100);
+    const val = settings?.soundVolumePct ?? 100;
+    setDraftSoundVol(val);
+    lastCommittedSlidersRef.current.soundVolumePct = val;
   }, [settings?.soundVolumePct]);
 
   useEffect(() => {
-    setDraftOverlayScale(settings?.overlayScalePct ?? 100);
+    const val = settings?.overlayScalePct ?? 100;
+    setDraftOverlayScale(val);
+    lastCommittedSlidersRef.current.overlayScalePct = val;
   }, [settings?.overlayScalePct]);
 
   useEffect(() => {
-    setDraftInputScale(settings?.inputOverlayScale ?? 100);
+    const val = settings?.inputOverlayScale ?? 100;
+    setDraftInputScale(val);
+    lastCommittedSlidersRef.current.inputOverlayScale = val;
   }, [settings?.inputOverlayScale]);
 
   useEffect(() => {
-    setDraftInputOpacity(settings?.inputOverlayOpacity ?? 85);
+    const val = settings?.inputOverlayOpacity ?? 85;
+    setDraftInputOpacity(val);
+    lastCommittedSlidersRef.current.inputOverlayOpacity = val;
   }, [settings?.inputOverlayOpacity]);
 
   useEffect(() => {
@@ -934,26 +972,10 @@ export function SettingsPage({
                 aria-label={`${t("capture.sysAudio")} ${t("settings.gain")}`}
                 disabled={isBusy || !(settings?.systemAudioEnabled ?? true)}
                 onChange={(e) => setDraftSysVol(Number(e.target.value))}
-                onPointerUp={() => {
-                  if (draftSysVol !== settings?.systemAudioVolumePct) {
-                    void onPatchSettings({ systemAudioVolumePct: draftSysVol });
-                  }
-                }}
-                onPointerCancel={() => {
-                  if (draftSysVol !== settings?.systemAudioVolumePct) {
-                    void onPatchSettings({ systemAudioVolumePct: draftSysVol });
-                  }
-                }}
-                onBlur={() => {
-                  if (draftSysVol !== settings?.systemAudioVolumePct) {
-                    void onPatchSettings({ systemAudioVolumePct: draftSysVol });
-                  }
-                }}
-                onKeyUp={() => {
-                  if (draftSysVol !== settings?.systemAudioVolumePct) {
-                    void onPatchSettings({ systemAudioVolumePct: draftSysVol });
-                  }
-                }}
+                onPointerUp={() => commitSlider("systemAudioVolumePct", draftSysVol)}
+                onPointerCancel={() => commitSlider("systemAudioVolumePct", draftSysVol)}
+                onBlur={() => commitSlider("systemAudioVolumePct", draftSysVol)}
+                onKeyUp={() => commitSlider("systemAudioVolumePct", draftSysVol)}
                 className="flex-1 accent-amber-500 disabled:opacity-40"
               />
               <span className="w-14 text-end font-mono text-xs tabular-nums text-ink">
@@ -997,26 +1019,10 @@ export function SettingsPage({
                 aria-label={`${t("capture.mic")} ${t("settings.gain")}`}
                 disabled={isBusy || !(settings?.micEnabled ?? true)}
                 onChange={(e) => setDraftMicVol(Number(e.target.value))}
-                onPointerUp={() => {
-                  if (draftMicVol !== settings?.micVolumePct) {
-                    void onPatchSettings({ micVolumePct: draftMicVol });
-                  }
-                }}
-                onPointerCancel={() => {
-                  if (draftMicVol !== settings?.micVolumePct) {
-                    void onPatchSettings({ micVolumePct: draftMicVol });
-                  }
-                }}
-                onBlur={() => {
-                  if (draftMicVol !== settings?.micVolumePct) {
-                    void onPatchSettings({ micVolumePct: draftMicVol });
-                  }
-                }}
-                onKeyUp={() => {
-                  if (draftMicVol !== settings?.micVolumePct) {
-                    void onPatchSettings({ micVolumePct: draftMicVol });
-                  }
-                }}
+                onPointerUp={() => commitSlider("micVolumePct", draftMicVol)}
+                onPointerCancel={() => commitSlider("micVolumePct", draftMicVol)}
+                onBlur={() => commitSlider("micVolumePct", draftMicVol)}
+                onKeyUp={() => commitSlider("micVolumePct", draftMicVol)}
                 className="flex-1 accent-amber-500 disabled:opacity-40"
               />
               <span className="w-14 text-end font-mono text-xs tabular-nums text-ink">
@@ -1175,26 +1181,10 @@ export function SettingsPage({
                 aria-label={t("settings.soundVolume")}
                 disabled={isBusy || !(settings?.soundEnabled ?? true)}
                 onChange={(e) => setDraftSoundVol(Number(e.target.value))}
-                onPointerUp={() => {
-                  if (draftSoundVol !== settings?.soundVolumePct) {
-                    void onPatchSettings({ soundVolumePct: draftSoundVol });
-                  }
-                }}
-                onPointerCancel={() => {
-                  if (draftSoundVol !== settings?.soundVolumePct) {
-                    void onPatchSettings({ soundVolumePct: draftSoundVol });
-                  }
-                }}
-                onBlur={() => {
-                  if (draftSoundVol !== settings?.soundVolumePct) {
-                    void onPatchSettings({ soundVolumePct: draftSoundVol });
-                  }
-                }}
-                onKeyUp={() => {
-                  if (draftSoundVol !== settings?.soundVolumePct) {
-                    void onPatchSettings({ soundVolumePct: draftSoundVol });
-                  }
-                }}
+                onPointerUp={() => commitSlider("soundVolumePct", draftSoundVol)}
+                onPointerCancel={() => commitSlider("soundVolumePct", draftSoundVol)}
+                onBlur={() => commitSlider("soundVolumePct", draftSoundVol)}
+                onKeyUp={() => commitSlider("soundVolumePct", draftSoundVol)}
                 className="flex-1 accent-amber-500 disabled:opacity-40"
               />
               <span className="w-14 text-end font-mono text-xs tabular-nums text-ink">
@@ -1269,6 +1259,7 @@ export function SettingsPage({
                       disabled={isBusy || !snapshot || !(settings?.overlayEnabled ?? true)}
                       onClick={() => {
                         setDraftOverlayScale(preset.val);
+                        lastCommittedSlidersRef.current.overlayScalePct = preset.val;
                         void onPatchSettings({ overlayScalePct: preset.val });
                       }}
                       className={cn(
@@ -1295,26 +1286,10 @@ export function SettingsPage({
                 aria-label={t("settings.overlayScale")}
                 disabled={isBusy || !(settings?.overlayEnabled ?? true)}
                 onChange={(e) => setDraftOverlayScale(Number(e.target.value))}
-                onPointerUp={() => {
-                  if (draftOverlayScale !== settings?.overlayScalePct) {
-                    void onPatchSettings({ overlayScalePct: draftOverlayScale });
-                  }
-                }}
-                onPointerCancel={() => {
-                  if (draftOverlayScale !== settings?.overlayScalePct) {
-                    void onPatchSettings({ overlayScalePct: draftOverlayScale });
-                  }
-                }}
-                onBlur={() => {
-                  if (draftOverlayScale !== settings?.overlayScalePct) {
-                    void onPatchSettings({ overlayScalePct: draftOverlayScale });
-                  }
-                }}
-                onKeyUp={() => {
-                  if (draftOverlayScale !== settings?.overlayScalePct) {
-                    void onPatchSettings({ overlayScalePct: draftOverlayScale });
-                  }
-                }}
+                onPointerUp={() => commitSlider("overlayScalePct", draftOverlayScale)}
+                onPointerCancel={() => commitSlider("overlayScalePct", draftOverlayScale)}
+                onBlur={() => commitSlider("overlayScalePct", draftOverlayScale)}
+                onKeyUp={() => commitSlider("overlayScalePct", draftOverlayScale)}
                 className="w-full accent-amber-500 disabled:opacity-40"
               />
             </div>
@@ -1521,26 +1496,10 @@ export function SettingsPage({
                 aria-label={t("settings.inputOverlayScale")}
                 disabled={isBusy || !(settings?.inputOverlayEnabled ?? false)}
                 onChange={(e) => setDraftInputScale(Number(e.target.value))}
-                onPointerUp={() => {
-                  if (draftInputScale !== settings?.inputOverlayScale) {
-                    void onPatchSettings({ inputOverlayScale: draftInputScale });
-                  }
-                }}
-                onPointerCancel={() => {
-                  if (draftInputScale !== settings?.inputOverlayScale) {
-                    void onPatchSettings({ inputOverlayScale: draftInputScale });
-                  }
-                }}
-                onBlur={() => {
-                  if (draftInputScale !== settings?.inputOverlayScale) {
-                    void onPatchSettings({ inputOverlayScale: draftInputScale });
-                  }
-                }}
-                onKeyUp={() => {
-                  if (draftInputScale !== settings?.inputOverlayScale) {
-                    void onPatchSettings({ inputOverlayScale: draftInputScale });
-                  }
-                }}
+                onPointerUp={() => commitSlider("inputOverlayScale", draftInputScale)}
+                onPointerCancel={() => commitSlider("inputOverlayScale", draftInputScale)}
+                onBlur={() => commitSlider("inputOverlayScale", draftInputScale)}
+                onKeyUp={() => commitSlider("inputOverlayScale", draftInputScale)}
                 className="h-1.5 w-full cursor-pointer accent-accent disabled:opacity-45"
               />
             </div>
@@ -1563,26 +1522,10 @@ export function SettingsPage({
                 aria-label={t("settings.inputOverlayOpacity")}
                 disabled={isBusy || !(settings?.inputOverlayEnabled ?? false)}
                 onChange={(e) => setDraftInputOpacity(Number(e.target.value))}
-                onPointerUp={() => {
-                  if (draftInputOpacity !== settings?.inputOverlayOpacity) {
-                    void onPatchSettings({ inputOverlayOpacity: draftInputOpacity });
-                  }
-                }}
-                onPointerCancel={() => {
-                  if (draftInputOpacity !== settings?.inputOverlayOpacity) {
-                    void onPatchSettings({ inputOverlayOpacity: draftInputOpacity });
-                  }
-                }}
-                onBlur={() => {
-                  if (draftInputOpacity !== settings?.inputOverlayOpacity) {
-                    void onPatchSettings({ inputOverlayOpacity: draftInputOpacity });
-                  }
-                }}
-                onKeyUp={() => {
-                  if (draftInputOpacity !== settings?.inputOverlayOpacity) {
-                    void onPatchSettings({ inputOverlayOpacity: draftInputOpacity });
-                  }
-                }}
+                onPointerUp={() => commitSlider("inputOverlayOpacity", draftInputOpacity)}
+                onPointerCancel={() => commitSlider("inputOverlayOpacity", draftInputOpacity)}
+                onBlur={() => commitSlider("inputOverlayOpacity", draftInputOpacity)}
+                onKeyUp={() => commitSlider("inputOverlayOpacity", draftInputOpacity)}
                 className="h-1.5 w-full cursor-pointer accent-accent disabled:opacity-45"
               />
             </div>

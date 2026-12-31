@@ -104,7 +104,6 @@
   "capture.drmNote": "Note: If DRM-protected content (Amazon Prime, Netflix) appears black, turn off hardware graphics acceleration in your browser.",
   "capture.traySync": "Tray Sync",
   "capture.traySyncDesc": "The {hotkey} shortcut keeps working while Clipper is minimized to the tray.",
-  "capture.openUi": "Open UI",
   "capture.quit": "Quit",
   "capture.encoderTitle": "Hardware Encoder (GPU)",
   "capture.encoderTesting": "Testing…",
@@ -385,7 +384,6 @@
   "capture.privacyPauseBadge": "Privacy Pause",
   "capture.privacyPausedApp": "Paused while {app} is focused",
   "capture.privacyMaskBadge": "Privacy Mask: {app}",
-  "capture.privacyMaskedApp": "Screen blacked out for {app}",
   "settings.buffer120Note": "120 s buffer uses more disk/temp_buffer space (roughly ~200–450 MB depending on resolution and quality).",
   "settings.manualHotkey": "Manual Recording Hotkey",
   "settings.manualHotkeyDesc": "Optional shortcut to start or stop a full manual recording directly into recordings/ (stops ring buffer while active).",
@@ -460,5 +458,6 @@
   "settings.privacyNoRunningApps": "No active desktop apps found.",
   "editor.rangeIn": "In",
   "editor.rangeOut": "Out",
-  "viewer.seekBarAria": "Seek bar"
+  "viewer.seekBarAria": "Seek bar",
+  "capture.privacyMaskShort": "Privacy Mask"
 }

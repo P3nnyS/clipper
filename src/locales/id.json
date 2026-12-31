@@ -104,7 +104,6 @@
   "capture.drmNote": "Catatan: jika konten DRM (Prime, Netflix) hitam, matikan akselerasi grafis di browser.",
   "capture.traySync": "Sinkronisasi Tray",
   "capture.traySyncDesc": "{hotkey} tetap aktif di system tray.",
-  "capture.openUi": "Buka UI",
   "capture.quit": "Keluar",
   "capture.encoderTitle": "Encoder Hardware (GPU)",
   "capture.encoderTesting": "Menguji…",
@@ -385,7 +384,6 @@
   "capture.privacyPauseBadge": "Jeda Privasi",
   "capture.privacyPausedApp": "Dijeda saat {app} aktif",
   "capture.privacyMaskBadge": "Masker Privasi: {app}",
-  "capture.privacyMaskedApp": "Layar dihitamkan untuk {app}",
   "settings.buffer120Note": "Buffer 120 dtk memakai ruang disk lebih besar (~200–450 MB).",
   "settings.manualHotkey": "Hotkey Rekam Manual",
   "settings.manualHotkeyDesc": "Pintasan opsional untuk mulai/henti rekam manual ke recordings/.",
@@ -460,5 +458,6 @@
   "settings.privacyNoRunningApps": "Tidak ada aplikasi desktop aktif.",
   "editor.rangeIn": "Masuk",
   "editor.rangeOut": "Keluar",
-  "viewer.seekBarAria": "Bilah pencarian"
+  "viewer.seekBarAria": "Bilah pencarian",
+  "capture.privacyMaskShort": "Masker Privasi"
 }

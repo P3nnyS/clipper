@@ -8,6 +8,7 @@ interface CropOverlayProps {
   sourceHeight: number;
   region: CropRegion;
   aspectRatio: number | null;
+  targetKey?: string;
   snapEven?: boolean;
   minPixels?: number;
   effectActive?: boolean;
@@ -68,6 +69,7 @@ export function CropOverlay({
   sourceHeight,
   region,
   aspectRatio,
+  targetKey,
   snapEven = true,
   minPixels = 16,
   effectActive = true,
@@ -108,7 +110,7 @@ export function CropOverlay({
       el.removeEventListener("loadedmetadata", measure);
       el.removeEventListener("load", measure);
     };
-  }, [measure, videoRef]);
+  }, [measure, targetKey, videoRef]);
 
   const startDrag = (handle: DragHandle, e: React.PointerEvent) => {
     e.preventDefault();

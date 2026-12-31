@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AlertCircle, Bookmark, CheckCircle2, CircleDot, FolderOpen, Maximize2, Scissors, X } from "lucide-react";
 import { revealClipInFolder } from "./lib/ipc";
 import { Titlebar } from "./components/layout/Titlebar";
@@ -74,6 +74,19 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
     () => clips.filter((item) => item.mediaKind === "screenshot"),
     [clips],
   );
+
+  // Auto-clear selected editor items if they are removed externally (e.g. delete / storage cap).
+  useEffect(() => {
+    if (editingClip && !clips.some((c) => c.id === editingClip.id)) {
+      setEditingClip(null);
+    }
+  }, [clips, editingClip]);
+
+  useEffect(() => {
+    if (editingScreenshot && !clips.some((s) => s.id === editingScreenshot.id)) {
+      setEditingScreenshot(null);
+    }
+  }, [clips, editingScreenshot]);
 
   const handleOpenInEditor = (clip: ClipItem) => {
     setEditorMode("video");

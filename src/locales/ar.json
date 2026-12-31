@@ -104,7 +104,6 @@
   "capture.drmNote": "ملاحظة: إذا ظهر محتوى DRM (Prime وNetflix) أسود، عطّل تسريع العتاد في المتصفح.",
   "capture.traySync": "مزامنة شريط النظام",
   "capture.traySyncDesc": "يستمر {hotkey} بالعمل أثناء الإخفاء.",
-  "capture.openUi": "فتح الواجهة",
   "capture.quit": "خروج",
   "capture.encoderTitle": "ترميز العتاد (GPU)",
   "capture.encoderTesting": "اختبار…",
@@ -385,7 +384,6 @@
   "capture.privacyPauseBadge": "إيقاف الخصوصية",
   "capture.privacyPausedApp": "متوقف أثناء التركيز على {app}",
   "capture.privacyMaskBadge": "قناع الخصوصية: {app}",
-  "capture.privacyMaskedApp": "تم تعتيم الشاشة لـ {app}",
   "settings.buffer120Note": "يستخدم المخزن المؤقت 120 ثانية مساحة أكبر (~200–450 MB).",
   "settings.manualHotkey": "اختصار التسجيل اليدوي",
   "settings.manualHotkeyDesc": "اختصار اختياري لبدء أو إيقاف التسجيل مباشرة إلى recordings/.",
@@ -460,5 +458,6 @@
   "settings.privacyNoRunningApps": "لم يتم العثور على تطبيقات نشطة.",
   "editor.rangeIn": "بداية",
   "editor.rangeOut": "نهاية",
-  "viewer.seekBarAria": "شريط التقديم"
+  "viewer.seekBarAria": "شريط التقديم",
+  "capture.privacyMaskShort": "قناع الخصوصية"
 }

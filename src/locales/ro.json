@@ -104,7 +104,6 @@
   "capture.drmNote": "Notă: dacă conținutul DRM (Prime, Netflix) e negru, dezactivează accelerarea grafică în browser.",
   "capture.traySync": "Sincronizare Tray",
   "capture.traySyncDesc": "{hotkey} funcționează și în tray.",
-  "capture.openUi": "Deschide UI",
   "capture.quit": "Ieșire",
   "capture.encoderTitle": "Encoder hardware (GPU)",
   "capture.encoderTesting": "Test…",
@@ -385,7 +384,6 @@
   "capture.privacyPauseBadge": "Pauză confidențialitate",
   "capture.privacyPausedApp": "Pauză cât timp {app} este activ",
   "capture.privacyMaskBadge": "Mască confidențialitate: {app}",
-  "capture.privacyMaskedApp": "Ecran întunecat pentru {app}",
   "settings.buffer120Note": "Buffer-ul de 120 s ocupă mai mult spațiu (~200–450 MB).",
   "settings.manualHotkey": "Scurtătură înregistrare manuală",
   "settings.manualHotkeyDesc": "Scurtătură opțională pentru pornirea/oprirea înregistrării în recordings/.",
@@ -460,5 +458,6 @@
   "settings.privacyNoRunningApps": "Nu s-au găsit aplicații active.",
   "editor.rangeIn": "Intrare",
   "editor.rangeOut": "Ieșire",
-  "viewer.seekBarAria": "Bară de derulare"
+  "viewer.seekBarAria": "Bară de derulare",
+  "capture.privacyMaskShort": "Mască de confidențialitate"
 }

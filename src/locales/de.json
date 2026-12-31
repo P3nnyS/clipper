@@ -104,7 +104,6 @@
   "capture.drmNote": "Hinweis: Bei schwarzem DRM-Bild (Prime, Netflix) die Hardwarebeschleunigung im Browser deaktivieren.",
   "capture.traySync": "Tray-Synchronisation",
   "capture.traySyncDesc": "{hotkey} funktioniert auch ausgeblendet im Tray.",
-  "capture.openUi": "Oberfläche öffnen",
   "capture.quit": "Beenden",
   "capture.encoderTitle": "Hardware-Encoder (GPU)",
   "capture.encoderTesting": "Prüft…",
@@ -385,7 +384,6 @@
   "capture.privacyPauseBadge": "Datenschutz-Pause",
   "capture.privacyPausedApp": "Pausiert solange {app} aktiv ist",
   "capture.privacyMaskBadge": "Datenschutz-Maske: {app}",
-  "capture.privacyMaskedApp": "Bildschirm für {app} geschwärzt",
   "settings.buffer120Note": "120-s-Puffer benötigt mehr Speicherplatz (~200–450 MB).",
   "settings.manualHotkey": "Manuelle Aufnahme-Taste",
   "settings.manualHotkeyDesc": "Optionales Kürzel zum Starten/Stoppen direkter Aufnahmen nach recordings/.",
@@ -460,5 +458,6 @@
   "settings.privacyNoRunningApps": "Keine aktiven Desktop-Apps gefunden.",
   "editor.rangeIn": "Start",
   "editor.rangeOut": "Ende",
-  "viewer.seekBarAria": "Zeitleiste"
+  "viewer.seekBarAria": "Zeitleiste",
+  "capture.privacyMaskShort": "Datenschutzmaske"
 }

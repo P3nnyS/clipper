@@ -104,7 +104,6 @@
   "capture.drmNote": "Nota: se contenuti DRM (Prime, Netflix) sono neri, disattiva l'accelerazione grafica nel browser.",
   "capture.traySync": "Sincronia Tray",
   "capture.traySyncDesc": "{hotkey} funziona anche ridotto nella tray.",
-  "capture.openUi": "Apri UI",
   "capture.quit": "Esci",
   "capture.encoderTitle": "Encoder Hardware (GPU)",
   "capture.encoderTesting": "Test…",
@@ -385,7 +384,6 @@
   "capture.privacyPauseBadge": "Pausa privacy",
   "capture.privacyPausedApp": "In pausa con {app} attivo",
   "capture.privacyMaskBadge": "Maschera privacy: {app}",
-  "capture.privacyMaskedApp": "Schermo oscurato per {app}",
   "settings.buffer120Note": "Il buffer da 120 s usa più spazio su disco (~200–450 MB).",
   "settings.manualHotkey": "Tasto registrazione manuale",
   "settings.manualHotkeyDesc": "Scorciatoia opzionale per avviare/fermare la registrazione in recordings/.",
@@ -460,5 +458,6 @@
   "settings.privacyNoRunningApps": "Nessuna app desktop attiva trovata.",
   "editor.rangeIn": "Inizio",
   "editor.rangeOut": "Fine",
-  "viewer.seekBarAria": "Barra di scorrimento"
+  "viewer.seekBarAria": "Barra di scorrimento",
+  "capture.privacyMaskShort": "Maschera privacy"
 }

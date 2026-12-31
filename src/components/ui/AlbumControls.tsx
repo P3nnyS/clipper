@@ -187,7 +187,7 @@ export function AlbumFilterBar({
                 setRenamingId(alb.id);
                 setRenameDraft(alb.name);
               }}
-              className="ms-0.5 hidden opacity-70 hover:opacity-100 group-hover/alb:inline-flex"
+              className="ms-0.5 hidden opacity-70 hover:opacity-100 group-hover/alb:inline-flex group-focus-within/alb:inline-flex focus-visible:inline-flex focus-visible:opacity-100"
             >
               <Pencil className="h-2.5 w-2.5" />
             </button>
@@ -199,7 +199,7 @@ export function AlbumFilterBar({
                 e.stopPropagation();
                 setConfirmDeleteId(alb.id);
               }}
-              className="hidden opacity-70 hover:text-[#ff8a96] hover:opacity-100 group-hover/alb:inline-flex"
+              className="hidden opacity-70 hover:text-[#ff8a96] hover:opacity-100 group-hover/alb:inline-flex group-focus-within/alb:inline-flex focus-visible:inline-flex focus-visible:opacity-100"
             >
               <Trash2 className="h-2.5 w-2.5" />
             </button>

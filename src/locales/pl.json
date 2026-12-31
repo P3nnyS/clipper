@@ -104,7 +104,6 @@
   "capture.drmNote": "Uwaga: jeśli treści DRM (Prime, Netflix) są czarne, wyłącz akcelerację sprzętową w przeglądarce.",
   "capture.traySync": "Synchronizacja zasobnika",
   "capture.traySyncDesc": "{hotkey} działa także w zasobniku.",
-  "capture.openUi": "Otwórz okno",
   "capture.quit": "Wyjdź",
   "capture.encoderTitle": "Koder sprzętowy (GPU)",
   "capture.encoderTesting": "Test…",
@@ -385,7 +384,6 @@
   "capture.privacyPauseBadge": "Pauza prywatności",
   "capture.privacyPausedApp": "Wstrzymano dla {app}",
   "capture.privacyMaskBadge": "Maska prywatności: {app}",
-  "capture.privacyMaskedApp": "Ekran zasłonięty dla {app}",
   "settings.buffer120Note": "Bufor 120 s zajmuje więcej miejsca (~200–450 MB).",
   "settings.manualHotkey": "Skrót nagrywania ręcznego",
   "settings.manualHotkeyDesc": "Opcjonalny skrót uruchamiający/zatrzymujący zapis do recordings/.",
@@ -460,5 +458,6 @@
   "settings.privacyNoRunningApps": "Nie znaleziono aktywnych aplikacji.",
   "editor.rangeIn": "Start",
   "editor.rangeOut": "Koniec",
-  "viewer.seekBarAria": "Pasek przewijania"
+  "viewer.seekBarAria": "Pasek przewijania",
+  "capture.privacyMaskShort": "Maska prywatności"
 }

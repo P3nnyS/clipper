@@ -104,7 +104,6 @@
   "capture.drmNote": "Lưu ý: nếu nội dung DRM (Prime, Netflix) bị đen, hãy tắt tăng tốc phần cứng trong trình duyệt.",
   "capture.traySync": "Đồng bộ khay hệ thống",
   "capture.traySyncDesc": "{hotkey} vẫn hoạt động khi ẩn vào khay.",
-  "capture.openUi": "Mở giao diện",
   "capture.quit": "Thoát",
   "capture.encoderTitle": "Bộ mã hóa phần cứng (GPU)",
   "capture.encoderTesting": "Đang kiểm tra…",
@@ -385,7 +384,6 @@
   "capture.privacyPauseBadge": "Tạm dừng riêng tư",
   "capture.privacyPausedApp": "Đã tạm dừng khi mở {app}",
   "capture.privacyMaskBadge": "Che riêng tư: {app}",
-  "capture.privacyMaskedApp": "Đã che đen màn hình cho {app}",
   "settings.buffer120Note": "Bộ đệm 120 giây tốn nhiều dung lượng đĩa hơn (~200–450 MB).",
   "settings.manualHotkey": "Phím tắt quay thủ công",
   "settings.manualHotkeyDesc": "Phím tắt tùy chọn để bắt đầu/dừng quay trực tiếp vào recordings/.",
@@ -460,5 +458,6 @@
   "settings.privacyNoRunningApps": "Không tìm thấy ứng dụng nào đang mở.",
   "editor.rangeIn": "Vào",
   "editor.rangeOut": "Ra",
-  "viewer.seekBarAria": "Thanh tua"
+  "viewer.seekBarAria": "Thanh tua",
+  "capture.privacyMaskShort": "Mặt nạ riêng tư"
 }

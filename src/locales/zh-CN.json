@@ -104,7 +104,6 @@
   "capture.drmNote": "提示：若 DRM 内容（Prime、Netflix）黑屏，请关闭浏览器硬件加速。",
   "capture.traySync": "托盘同步",
   "capture.traySyncDesc": "隐藏在托盘时 {hotkey} 依然有效。",
-  "capture.openUi": "打开界面",
   "capture.quit": "退出",
   "capture.encoderTitle": "硬件编码器 (GPU)",
   "capture.encoderTesting": "测试中…",
@@ -385,7 +384,6 @@
   "capture.privacyPauseBadge": "隐私暂停",
   "capture.privacyPausedApp": "{app} 在前台时已暂停",
   "capture.privacyMaskBadge": "隐私遮罩：{app}",
-  "capture.privacyMaskedApp": "已为 {app} 遮蔽画面",
   "settings.buffer120Note": "120 秒缓冲会占用更多磁盘空间（约 200–450 MB）。",
   "settings.manualHotkey": "手动录制快捷键",
   "settings.manualHotkeyDesc": "可选快捷键，用于直接开始/停止录制到 recordings/。",
@@ -460,5 +458,6 @@
   "settings.privacyNoRunningApps": "未发现活动的桌面应用。",
   "editor.rangeIn": "入点",
   "editor.rangeOut": "出点",
-  "viewer.seekBarAria": "进度条"
+  "viewer.seekBarAria": "进度条",
+  "capture.privacyMaskShort": "隐私遮罩"
 }

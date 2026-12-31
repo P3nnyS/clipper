@@ -104,7 +104,6 @@
   "capture.drmNote": "Nota: Se conteúdos DRM (Prime, Netflix) ficarem pretos, desative a aceleração gráfica do navegador.",
   "capture.traySync": "Sincronia da Bandeja",
   "capture.traySyncDesc": "O atalho {hotkey} continua funcionando na bandeja.",
-  "capture.openUi": "Abrir Interface",
   "capture.quit": "Sair",
   "capture.encoderTitle": "Codificador Hardware (GPU)",
   "capture.encoderTesting": "Testando…",
@@ -385,7 +384,6 @@
   "capture.privacyPauseBadge": "Pausa de Privacidade",
   "capture.privacyPausedApp": "Pausado com {app} em foco",
   "capture.privacyMaskBadge": "Máscara de privacidade: {app}",
-  "capture.privacyMaskedApp": "Tela oculta para {app}",
   "settings.buffer120Note": "O buffer de 120 s usa mais espaço em temp_buffer (~200–450 MB).",
   "settings.manualHotkey": "Atalho de gravação manual",
   "settings.manualHotkeyDesc": "Atalho opcional para iniciar/parar gravação manual em recordings/.",
@@ -460,5 +458,6 @@
   "settings.privacyNoRunningApps": "Nenhum app ativo encontrado.",
   "editor.rangeIn": "Início",
   "editor.rangeOut": "Fim",
-  "viewer.seekBarAria": "Barra de busca"
+  "viewer.seekBarAria": "Barra de busca",
+  "capture.privacyMaskShort": "Máscara de privacidade"
 }

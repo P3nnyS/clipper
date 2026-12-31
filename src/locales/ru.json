@@ -104,7 +104,6 @@
   "capture.drmNote": "Примечание: если DRM-контент (Prime, Netflix) чёрный, отключите аппаратное ускорение в браузере.",
   "capture.traySync": "Синхронизация с треем",
   "capture.traySyncDesc": "{hotkey} работает даже в трее.",
-  "capture.openUi": "Открыть окно",
   "capture.quit": "Выход",
   "capture.encoderTitle": "Аппаратный кодировщик (GPU)",
   "capture.encoderTesting": "Тест…",
@@ -385,7 +384,6 @@
   "capture.privacyPauseBadge": "Пауза приватности",
   "capture.privacyPausedApp": "Пауза пока активно {app}",
   "capture.privacyMaskBadge": "Маска приватности: {app}",
-  "capture.privacyMaskedApp": "Экран скрыт для {app}",
   "settings.buffer120Note": "Буфер 120 с занимает больше места (~200–450 МБ).",
   "settings.manualHotkey": "Клавиша ручной записи",
   "settings.manualHotkeyDesc": "Необязательное сочетание для записи напрямую в recordings/.",
@@ -460,5 +458,6 @@
   "settings.privacyNoRunningApps": "Активных приложений не найдено.",
   "editor.rangeIn": "Вход",
   "editor.rangeOut": "Выход",
-  "viewer.seekBarAria": "Полоса перемотки"
+  "viewer.seekBarAria": "Полоса перемотки",
+  "capture.privacyMaskShort": "Маска приватности"
 }

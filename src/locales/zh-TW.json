@@ -104,7 +104,6 @@
   "capture.drmNote": "提示：若 DRM 內容（Prime、Netflix）黑屏，請關閉瀏覽器硬體加速。",
   "capture.traySync": "系統匣同步",
   "capture.traySyncDesc": "隱藏至系統匣時 {hotkey} 仍可使用。",
-  "capture.openUi": "開啟介面",
   "capture.quit": "結束",
   "capture.encoderTitle": "硬體編碼器 (GPU)",
   "capture.encoderTesting": "測試中…",
@@ -385,7 +384,6 @@
   "capture.privacyPauseBadge": "隱私暫停",
   "capture.privacyPausedApp": "{app} 位於前景時已暫停",
   "capture.privacyMaskBadge": "隱私遮罩：{app}",
-  "capture.privacyMaskedApp": "已為 {app} 遮蔽畫面",
   "settings.buffer120Note": "120 秒緩衝會佔用更多磁碟空間（約 200–450 MB）。",
   "settings.manualHotkey": "手動錄製快速鍵",
   "settings.manualHotkeyDesc": "選用快速鍵，直接開始/停止錄製至 recordings/。",
@@ -460,5 +458,6 @@
   "settings.privacyNoRunningApps": "找不到使用中的桌面應用。",
   "editor.rangeIn": "入點",
   "editor.rangeOut": "出點",
-  "viewer.seekBarAria": "進度條"
+  "viewer.seekBarAria": "進度條",
+  "capture.privacyMaskShort": "隱私遮罩"
 }

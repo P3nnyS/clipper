@@ -104,7 +104,6 @@
   "capture.drmNote": "หมายเหตุ: หาก DRM (Prime, Netflix) เป็นจอดำ ให้ปิดการเร่งฮาร์ดแวร์ในเบราว์เซอร์",
   "capture.traySync": "ซิงก์ถาดระบบ",
   "capture.traySyncDesc": "{hotkey} ยังทำงานเมื่อซ่อนในถาด",
-  "capture.openUi": "เปิดหน้าต่าง",
   "capture.quit": "ออก",
   "capture.encoderTitle": "ตัวเข้ารหัสฮาร์ดแวร์ (GPU)",
   "capture.encoderTesting": "กำลังทดสอบ…",
@@ -385,7 +384,6 @@
   "capture.privacyPauseBadge": "หยุดเพื่อความเป็นส่วนตัว",
   "capture.privacyPausedApp": "หยุดชั่วคราวขณะใช้งาน {app}",
   "capture.privacyMaskBadge": "หน้ากากความเป็นส่วนตัว: {app}",
-  "capture.privacyMaskedApp": "ปิดหน้าจอสีดำสำหรับ {app}",
   "settings.buffer120Note": "บัฟเฟอร์ 120 วินาทีใช้พื้นที่ดิสก์มากขึ้น (~200–450 MB)",
   "settings.manualHotkey": "คีย์ลัดบันทึกเอง",
   "settings.manualHotkeyDesc": "คีย์ลัดสำหรับเริ่มหรือหยุดการบันทึกลง recordings/ โดยตรง",
@@ -460,5 +458,6 @@
   "settings.privacyNoRunningApps": "ไม่พบแอปเดสก์ท็อปที่เปิดอยู่",
   "editor.rangeIn": "เข้า",
   "editor.rangeOut": "ออก",
-  "viewer.seekBarAria": "แถบเลื่อนเวลา"
+  "viewer.seekBarAria": "แถบเลื่อนเวลา",
+  "capture.privacyMaskShort": "มาสก์ความเป็นส่วนตัว"
 }
