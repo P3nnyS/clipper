@@ -163,6 +163,7 @@ export interface SettingsPatch {
   overlayScalePct?: number;
   overlayCustomImagePath?: string;
   inputOverlayEnabled?: boolean;
+  inputOverlayVisibility?: InputOverlayVisibility;
   inputOverlayPosition?: InputOverlayPosition;
   inputOverlayScale?: number;
   inputOverlayOpacity?: number;
