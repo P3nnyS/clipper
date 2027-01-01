@@ -182,19 +182,167 @@ pub fn deduplicate_session_pids_by_tree(
     kept
 }
 
-/// Transparent C1-smooth soft-clip limiter: linear up to `0.85`, smoothly saturates via `tanh`
-/// toward `±1.0` beyond that so multiple apps boosted to `>100%` never hard-clip.
+/// Globally excludes any candidate capture root PID that is an ancestor (via `parent_map`)
+/// of another audio session PID belonging to a DIFFERENT executable group.
+///
+/// This guarantees that launching a game (e.g. `cs2.exe`) from a launcher/storefront
+/// (e.g. `steam.exe`, `epicgameslauncher.exe`, `riotclientservices.exe`, `battlenet.exe`,
+/// `eadesktop.exe`, `upc.exe`, `explorer.exe`) never opens
+/// `PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE` on both ancestor and descendant,
+/// which otherwise double-captures the game with ~15–30 ms echo/comb-filtering.
+pub fn exclude_cross_exe_ancestor_roots(
+    candidates: &[(u32, String)],
+    all_sessions: &[(u32, String)],
+    parent_map: &HashMap<u32, u32>,
+) -> Vec<(u32, String)> {
+    let mut kept = Vec::with_capacity(candidates.len());
+    for (cand_pid, cand_exe) in candidates {
+        let cand_key = normalize_exe_key(cand_exe);
+        let mut is_ancestor_of_other_exe = false;
+
+        for (other_pid, other_exe) in all_sessions {
+            if *other_pid == 0 || *other_pid == *cand_pid {
+                continue;
+            }
+            if normalize_exe_key(other_exe) == cand_key {
+                continue;
+            }
+            let mut cur = *other_pid;
+            let mut visited = HashSet::new();
+            visited.insert(cur);
+            for _ in 0..64 {
+                let Some(&ppid) = parent_map.get(&cur) else {
+                    break;
+                };
+                if ppid == 0 || ppid == cur || !visited.insert(ppid) {
+                    break;
+                }
+                if ppid == *cand_pid {
+                    is_ancestor_of_other_exe = true;
+                    break;
+                }
+                cur = ppid;
+            }
+            if is_ancestor_of_other_exe {
+                break;
+            }
+        }
+
+        if !is_ancestor_of_other_exe {
+            kept.push((*cand_pid, cand_exe.clone()));
+        }
+    }
+    kept.sort_unstable_by_key(|(pid, _)| *pid);
+    kept
+}
+
+/// Transparent C1-smooth soft-clip limiter: 100% linear up to `0.92`, smoothly saturates via
+/// `tanh` toward `±1.0` only beyond `0.92` so normal listening levels are untouched and boosted
+/// multi-app mixes never hard-clip.
 #[inline]
 pub fn soft_clip_sample(x: f32) -> f32 {
     if !x.is_finite() {
         return 0.0;
     }
     let abs = x.abs();
-    if abs <= 0.85 {
+    if abs <= 0.92 {
         x
     } else {
-        let excess = (abs - 0.85) / 0.15;
-        x.signum() * (0.85 + 0.15 * excess.tanh())
+        let excess = (abs - 0.92) / 0.08;
+        (x.signum() * (0.92 + 0.08 * excess.tanh())).clamp(-1.0, 1.0)
+    }
+}
+
+/// Pure target-selection helper shared by the live scanner and unit tests.
+///
+/// - Inactive sessions (`is_active == false`) are NEVER returned in `to_start` (no loopback
+///   thread is opened for silent apps).
+/// - Already-tracked sessions that temporarily went inactive remain in `keep_if_tracked` until
+///   the scanner's grace timeout expires, preventing activation thrashing during brief silences.
+/// - Same-EXE multi-process apps (Chrome/Edge/Discord) deduplicate to their root PID.
+/// - Across DIFFERENT executables, no kept/started root PID may be an ancestor of any other
+///   observed audio session PID (`all_sessions`), preventing launcher→game echo completely.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DesiredCapturePlan {
+    pub active_targets: HashMap<u32, String>,
+    pub eligible_inactive: HashMap<u32, String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SessionCandidate {
+    pub pid: u32,
+    pub exe: String,
+    pub is_active: bool,
+}
+
+pub fn compute_desired_capture_plan(
+    rules: &[AppAudioRule],
+    auto_include_new: bool,
+    parent_map: &HashMap<u32, u32>,
+    sessions: &[SessionCandidate],
+    tracked_pids: &HashSet<u32>,
+) -> DesiredCapturePlan {
+    let all_session_pairs: Vec<(u32, String)> = sessions
+        .iter()
+        .filter(|s| s.pid != 0 && !s.exe.trim().is_empty())
+        .map(|s| (s.pid, s.exe.clone()))
+        .collect();
+
+    // Only start/keep sessions that are either actively playing OR already tracked (grace period)
+    // and allowed by the user's mix rules.
+    let mut by_exe: HashMap<String, (String, Vec<u32>, HashSet<u32>)> = HashMap::new();
+    for s in sessions {
+        if s.pid == 0 {
+            continue;
+        }
+        let (included, _) = effective_app_gain(&s.exe, rules, auto_include_new);
+        if !included {
+            continue;
+        }
+        let key = normalize_exe_key(&s.exe);
+        if key.is_empty() {
+            continue;
+        }
+        if !s.is_active && !tracked_pids.contains(&s.pid) {
+            continue;
+        }
+        let entry = by_exe
+            .entry(key)
+            .or_insert_with(|| (s.exe.clone(), Vec::new(), HashSet::new()));
+        entry.1.push(s.pid);
+        if s.is_active {
+            entry.2.insert(s.pid);
+        }
+    }
+
+    let mut same_exe_candidates: Vec<(u32, String)> = Vec::new();
+    let mut exe_active_flags: HashMap<String, bool> = HashMap::new();
+    for (key, (exe, pids, active_set)) in by_exe {
+        let deduped = deduplicate_session_pids_by_tree(&pids, parent_map);
+        let group_has_active = !active_set.is_empty();
+        exe_active_flags.insert(key, group_has_active);
+        for pid in deduped {
+            same_exe_candidates.push((pid, exe.clone()));
+        }
+    }
+
+    // Global cross-EXE ancestor-descendant disjointness across all observed audio sessions.
+    let disjoint = exclude_cross_exe_ancestor_roots(&same_exe_candidates, &all_session_pairs, parent_map);
+
+    let mut active_targets = HashMap::new();
+    let mut eligible_inactive = HashMap::new();
+    for (pid, exe) in disjoint {
+        let key = normalize_exe_key(&exe);
+        if exe_active_flags.get(&key).copied().unwrap_or(false) {
+            active_targets.insert(pid, exe);
+        } else {
+            eligible_inactive.insert(pid, exe);
+        }
+    }
+
+    DesiredCapturePlan {
+        active_targets,
+        eligible_inactive,
     }
 }
 
@@ -256,10 +404,11 @@ mod imp {
     const REFTIMES_PER_200MS: i64 = 2_000_000;
     const MIX_TICK: Duration = Duration::from_millis(10);
     const BATCH_FRAMES: usize = 960; // 20 ms @ 48 kHz
-    const MAX_STREAM_QUEUE_SAMPLES: usize = 48_000; // 500 ms stereo @ 48 kHz
-    const TRIM_STREAM_QUEUE_SAMPLES: usize = 11_520; // 120 ms stereo @ 48 kHz
+    const MAX_STREAM_QUEUE_SAMPLES: usize = 3_840; // 40 ms stereo @ 48 kHz
+    const TRIM_STREAM_QUEUE_SAMPLES: usize = 1_920; // 20 ms stereo @ 48 kHz
     const MAX_PAD_FRAMES: usize = 4_800; // 100 ms @ 48 kHz
-    const SCAN_INTERVAL: Duration = Duration::from_millis(1_000);
+    const SCAN_INTERVAL: Duration = Duration::from_millis(350);
+    const INACTIVE_DETACH_GRACE: Duration = Duration::from_secs(15);
     const ACTIVATE_TIMEOUT: Duration = Duration::from_millis(2_000);
 
     #[repr(C)]
@@ -696,36 +845,6 @@ mod imp {
         Remove(u32),
     }
 
-    fn compute_desired_targets(
-        mixer_state: &PerAppAudioMixerState,
-        parent_map: &HashMap<u32, u32>,
-        sessions: &[RawAudioSession],
-    ) -> HashMap<u32, String> {
-        let cfg = mixer_state.snapshot();
-        let mut by_exe: HashMap<String, (String, Vec<u32>)> = HashMap::new();
-        for s in sessions {
-            let (included, _) =
-                effective_app_gain(&s.exe, &cfg.rules, cfg.auto_include_new);
-            if !included {
-                continue;
-            }
-            let key = normalize_exe_key(&s.exe);
-            let entry = by_exe
-                .entry(key)
-                .or_insert_with(|| (s.exe.clone(), Vec::new()));
-            entry.1.push(s.pid);
-        }
-
-        let mut desired = HashMap::new();
-        for (_, (exe, pids)) in by_exe {
-            let deduped = deduplicate_session_pids_by_tree(&pids, parent_map);
-            for pid in deduped {
-                desired.insert(pid, exe.clone());
-            }
-        }
-        desired
-    }
-
     fn run_scanner_thread(
         stop_flag: Arc<AtomicBool>,
         mixer_state: Arc<PerAppAudioMixerState>,
@@ -734,11 +853,13 @@ mod imp {
     ) {
         let _com = ComGuard::init_mta();
         let mut tracked: HashSet<u32> = HashSet::new();
+        let mut inactive_since: HashMap<u32, Instant> = HashMap::new();
         let mut failed_cooldown: HashMap<u32, Instant> = HashMap::new();
 
         while !stop_flag.load(Ordering::Relaxed) {
             while let Ok(dead_pid) = failed_rx.try_recv() {
                 tracked.remove(&dead_pid);
+                inactive_since.remove(&dead_pid);
                 failed_cooldown.insert(dead_pid, Instant::now() + Duration::from_secs(3));
             }
             let now = Instant::now();
@@ -746,21 +867,53 @@ mod imp {
 
             let (parent_map, names_fallback) = snapshot_process_parent_map();
             let sessions = enumerate_render_sessions(&names_fallback);
-            let desired = compute_desired_targets(&mixer_state, &parent_map, &sessions);
+            let candidates: Vec<SessionCandidate> = sessions
+                .iter()
+                .map(|s| SessionCandidate {
+                    pid: s.pid,
+                    exe: s.exe.clone(),
+                    is_active: s.is_active,
+                })
+                .collect();
+            let cfg = mixer_state.snapshot();
+            let plan = compute_desired_capture_plan(
+                &cfg.rules,
+                cfg.auto_include_new,
+                &parent_map,
+                &candidates,
+                &tracked,
+            );
 
-            // Remove streams no longer desired (process exited, rule muted, or superseded by parent).
+            // Reset inactive timers for active PIDs; start/check timers for eligible inactive PIDs.
+            let mut keep_pids: HashSet<u32> = plan.active_targets.keys().copied().collect();
+            for pid in &keep_pids {
+                inactive_since.remove(pid);
+            }
+            for pid in plan.eligible_inactive.keys().copied() {
+                if !tracked.contains(&pid) {
+                    continue;
+                }
+                let first_idle = *inactive_since.entry(pid).or_insert(now);
+                if now.duration_since(first_idle) < INACTIVE_DETACH_GRACE {
+                    keep_pids.insert(pid);
+                }
+            }
+
+            // Remove streams no longer desired (process exited, rule muted, long-inactive, or
+            // superseded as a cross-EXE ancestor of a child session such as steam.exe -> cs2.exe).
             let to_remove: Vec<u32> = tracked
                 .iter()
                 .copied()
-                .filter(|pid| !desired.contains_key(pid))
+                .filter(|pid| !keep_pids.contains(pid))
                 .collect();
             for pid in to_remove {
                 tracked.remove(&pid);
+                inactive_since.remove(&pid);
                 let _ = tx.send(ScannerMsg::Remove(pid));
             }
 
-            // Open newly eligible streams off the real-time mixer thread.
-            for (pid, exe) in desired {
+            // Open newly active, disjoint streams off the real-time mixer thread.
+            for (pid, exe) in plan.active_targets {
                 if stop_flag.load(Ordering::Relaxed) {
                     return;
                 }
@@ -770,6 +923,7 @@ mod imp {
                 match activate_process_loopback_client(pid) {
                     Ok((client, capture)) => {
                         tracked.insert(pid);
+                        inactive_since.remove(&pid);
                         crate::logger::info(&format!(
                             "Per-app audio attached: {exe} (pid={pid})"
                         ));
@@ -798,7 +952,7 @@ mod imp {
 
             let wake = Instant::now() + SCAN_INTERVAL;
             while !stop_flag.load(Ordering::Relaxed) && Instant::now() < wake {
-                thread::sleep(Duration::from_millis(100));
+                thread::sleep(Duration::from_millis(50));
             }
         }
     }
@@ -1150,14 +1304,145 @@ mod tests {
         assert_eq!(effective_app_gain("Discord.exe", &rules, true), (true, 1.0));
         assert_eq!(effective_app_gain("Discord.exe", &rules, false), (false, 0.0));
 
-        // Soft-clip transparency below 0.85 and strict bounding above 0.85
-        assert!((soft_clip_sample(0.5) - 0.5).abs() < 1e-6);
-        assert!((soft_clip_sample(-0.85) + 0.85).abs() < 1e-6);
+        // Soft-clip transparency up to 0.92 and strict bounding above 0.92
+        for x in [-0.92f32, -0.5, -0.1, 0.0, 0.1, 0.5, 0.92] {
+            let out = soft_clip_sample(x);
+            assert!((out - x).abs() < 1e-6, "expected linear at {x}, got {out}");
+        }
         let mid = soft_clip_sample(1.0);
         assert!(mid > 0.95 && mid < 1.0, "expected soft curve at 1.0, got {mid}");
+        assert!(soft_clip_sample(1.25).abs() < 1.0 && soft_clip_sample(1.25) > 0.99);
+        assert!(soft_clip_sample(-1.25).abs() < 1.0 && soft_clip_sample(-1.25) < -0.99);
         assert!(soft_clip_sample(4.0) <= 1.0 && soft_clip_sample(4.0) > 0.99);
         assert!(soft_clip_sample(-4.0) >= -1.0 && soft_clip_sample(-4.0) < -0.99);
         assert_eq!(soft_clip_sample(f32::NAN), 0.0);
+    }
+
+    #[test]
+    fn excludes_cross_exe_ancestor_and_inactive_sessions_from_capture() {
+        // launcher tree: explorer(50) -> steam.exe(100) -> cs2.exe(200)
+        // plus sibling game/app: discord.exe(300) under explorer(50)
+        let mut parents = HashMap::new();
+        parents.insert(100, 50);
+        parents.insert(200, 100);
+        parents.insert(300, 50);
+
+        let rules = Vec::new();
+        let tracked = HashSet::new();
+
+        // Case 1: steam.exe inactive, cs2.exe active -> ONLY cs2.exe captured (no steam loopback).
+        let sessions_inactive_parent = vec![
+            SessionCandidate {
+                pid: 100,
+                exe: "steam.exe".to_string(),
+                is_active: false,
+            },
+            SessionCandidate {
+                pid: 200,
+                exe: "cs2.exe".to_string(),
+                is_active: true,
+            },
+        ];
+        let plan1 =
+            compute_desired_capture_plan(&rules, true, &parents, &sessions_inactive_parent, &tracked);
+        assert_eq!(plan1.active_targets.len(), 1);
+        assert_eq!(plan1.active_targets.get(&200).map(String::as_str), Some("cs2.exe"));
+        assert!(!plan1.active_targets.contains_key(&100));
+        assert!(plan1.eligible_inactive.is_empty());
+
+        // Case 2: BOTH steam.exe and cs2.exe active -> steam.exe excluded because it is an
+        // ancestor of cs2.exe, preventing double-capture echo on cs2.exe.
+        let sessions_both_active = vec![
+            SessionCandidate {
+                pid: 100,
+                exe: "steam.exe".to_string(),
+                is_active: true,
+            },
+            SessionCandidate {
+                pid: 200,
+                exe: "cs2.exe".to_string(),
+                is_active: true,
+            },
+            SessionCandidate {
+                pid: 300,
+                exe: "discord.exe".to_string(),
+                is_active: true,
+            },
+        ];
+        let plan2 =
+            compute_desired_capture_plan(&rules, true, &parents, &sessions_both_active, &tracked);
+        assert_eq!(plan2.active_targets.len(), 2);
+        assert!(!plan2.active_targets.contains_key(&100));
+        assert_eq!(plan2.active_targets.get(&200).map(String::as_str), Some("cs2.exe"));
+        assert_eq!(plan2.active_targets.get(&300).map(String::as_str), Some("discord.exe"));
+
+        // Case 3: steam.exe was previously tracked while idle, then cs2.exe launches as a child ->
+        // steam.exe is immediately dropped from BOTH active and grace-period eligible_inactive.
+        let mut tracked_steam = HashSet::new();
+        tracked_steam.insert(100);
+        let plan3 = compute_desired_capture_plan(
+            &rules,
+            true,
+            &parents,
+            &sessions_inactive_parent,
+            &tracked_steam,
+        );
+        assert!(!plan3.active_targets.contains_key(&100));
+        assert!(!plan3.eligible_inactive.contains_key(&100));
+        assert_eq!(plan3.active_targets.get(&200).map(String::as_str), Some("cs2.exe"));
+
+        // Case 4: standalone inactive steam.exe (no child session) -> never started when untracked,
+        // kept in eligible_inactive only if already tracked.
+        let sessions_only_idle_steam = vec![SessionCandidate {
+            pid: 100,
+            exe: "steam.exe".to_string(),
+            is_active: false,
+        }];
+        let plan4_untracked = compute_desired_capture_plan(
+            &rules,
+            true,
+            &parents,
+            &sessions_only_idle_steam,
+            &tracked,
+        );
+        assert!(plan4_untracked.active_targets.is_empty());
+        assert!(plan4_untracked.eligible_inactive.is_empty());
+
+        let plan4_tracked = compute_desired_capture_plan(
+            &rules,
+            true,
+            &parents,
+            &sessions_only_idle_steam,
+            &tracked_steam,
+        );
+        assert!(plan4_tracked.active_targets.is_empty());
+        assert_eq!(plan4_tracked.eligible_inactive.get(&100).map(String::as_str), Some("steam.exe"));
+
+        // Case 5: grandchild game under launcher->helper->game still excludes launcher.
+        parents.insert(150, 100);
+        parents.insert(200, 150);
+        let plan5 =
+            compute_desired_capture_plan(&rules, true, &parents, &sessions_both_active, &tracked);
+        assert!(!plan5.active_targets.contains_key(&100));
+        assert_eq!(plan5.active_targets.get(&200).map(String::as_str), Some("cs2.exe"));
+
+        // Case 6: cs2.exe muted by rule while steam.exe active -> steam.exe still excluded so
+        // muted child game never leaks through launcher's process tree!
+        let mute_cs2 = vec![AppAudioRule {
+            exe: "cs2.exe".to_string(),
+            volume: 100,
+            muted: true,
+        }];
+        let plan6 = compute_desired_capture_plan(
+            &mute_cs2,
+            true,
+            &parents,
+            &sessions_both_active,
+            &tracked,
+        );
+        assert!(!plan6.active_targets.contains_key(&100));
+        assert!(!plan6.active_targets.contains_key(&200));
+        assert_eq!(plan6.active_targets.get(&300).map(String::as_str), Some("discord.exe"));
     }
 
     #[cfg(windows)]

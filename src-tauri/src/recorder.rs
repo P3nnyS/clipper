@@ -1061,12 +1061,12 @@ fn build_audio_filter_and_map(
         [sys, mic] if multi_track => {
             let sys_filters = build_channel_gain_filters(*sys);
             let mic_filters = build_channel_gain_filters(*mic);
-            // Always apply soft limiter on Track 1 (Mix) so simultaneous loud game + mic
-            // audio never hard-clips even at default 100% + 100%.
+            // Always apply transparent peak limiter on Track 1 (Mix) so simultaneous loud game +
+            // mic audio never hard-clips while remaining untouched at normal levels.
             let chains = vec![
                 format!("[1:a]aresample=async=1:first_pts=0{sys_filters},asplit=2[sys_m][sys_t]"),
                 format!("[2:a]aresample=async=1:first_pts=0{mic_filters},asplit=2[mic_m][mic_t]"),
-                "[sys_m][mic_m]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0,alimiter=level=disabled:limit=0.95[a_mix]".to_string(),
+                "[sys_m][mic_m]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0,alimiter=level=disabled:limit=0.98:attack=2:release=40[a_mix]".to_string(),
             ];
             (
                 chains,
@@ -3236,7 +3236,7 @@ mod tests {
         assert_eq!(chains[0], "[1:a]aresample=async=1:first_pts=0,asplit=2[sys_m][sys_t]");
         assert_eq!(chains[1], "[2:a]aresample=async=1:first_pts=0,asplit=2[mic_m][mic_t]");
         assert!(chains[2].contains("amix=inputs=2:duration=longest:dropout_transition=0:normalize=0"));
-        assert!(chains[2].contains("alimiter=level=disabled:limit=0.95"));
+        assert!(chains[2].contains("alimiter=level=disabled:limit=0.98:attack=2:release=40"));
         assert_eq!(
             maps,
             vec![
@@ -3260,7 +3260,7 @@ mod tests {
         assert!(!chains_gain[1].contains("dynaudnorm="));
         assert!(chains_gain[1].contains("volume=4.00"));
         assert!(chains_gain[1].contains("alimiter=level=disabled:limit=0.95,asplit=2[mic_m][mic_t]"));
-        assert!(chains_gain[2].contains("alimiter=level=disabled:limit=0.95"));
+        assert!(chains_gain[2].contains("alimiter=level=disabled:limit=0.98:attack=2:release=40"));
 
         // 90 / 120 FPS allowed on 180 Hz monitor, capped safely on 90 Hz / 60 Hz monitors.
         assert_eq!(effective_fps_for_monitor(120, Some(180)), (120, None));
