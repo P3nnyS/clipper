@@ -67,6 +67,16 @@ pub fn video_media_kind_for_path(root_dir: &Path, media_path: &Path) -> MediaKin
     }
 }
 
+/// Resolves the output category folder for a new edited/compressed MP4 (`overwrite == false`):
+/// sources inside `recordings/` stay in `recordings/`; sources inside `clips/` or the legacy
+/// root folder write into `clips/`.
+pub fn video_output_dir_for_source(root_dir: &Path, source_path: &Path) -> PathBuf {
+    match video_media_kind_for_path(root_dir, source_path) {
+        MediaKind::Recording => recordings_subdir(root_dir),
+        _ => clips_subdir(root_dir),
+    }
+}
+
 fn strip_verbatim_prefix(path: &Path) -> PathBuf {
     #[cfg(windows)]
     {
@@ -2149,9 +2159,9 @@ pub fn trim_clip_with_mode(
         // Keep caller's display path format (without Windows `\\?\` verbatim prefix).
         strip_verbatim_prefix(source_path)
     } else {
-        let target_dir = clips_subdir(clips_dir);
+        let target_dir = video_output_dir_for_source(clips_dir, &canonical_source);
         std::fs::create_dir_all(&target_dir)
-            .map_err(|err| format!("Failed to create clips folder: {err}"))?;
+            .map_err(|err| format!("Failed to create output folder: {err}"))?;
         generate_trimmed_path(&target_dir, &canonical_source, target_size_mb)
     };
 
@@ -3381,6 +3391,117 @@ mod tests {
         assert!(delete_clip(&root, &txt).is_err());
         assert!(delete_clip(&root, &thumb_png).is_err());
         assert!(is_allowed_media_delete_path(&root, &valid_mp4.canonicalize().unwrap()).is_ok());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn saves_edited_and_compressed_videos_into_source_category_folder() {
+        let nonce = unique_temp_nonce();
+        let root = std::env::temp_dir().join(format!("clipper_category_out_{nonce}"));
+        let clips = clips_subdir(&root);
+        let recs = recordings_subdir(&root);
+        std::fs::create_dir_all(&clips).unwrap();
+        std::fs::create_dir_all(&recs).unwrap();
+
+        let rec_src = recs.join("javaw_2027-01-01_20-51-18.mp4");
+        let clip_src = clips.join("cs2_2027-01-01_20-51-18.mp4");
+        let legacy_src = root.join("legacy_clip.mp4");
+
+        // Pure path resolution checks for normal trim & Target Size exports.
+        let rec_out_dir = video_output_dir_for_source(&root, &rec_src);
+        assert_eq!(rec_out_dir, recs);
+        let rec_trim = generate_trimmed_path(&rec_out_dir, &rec_src, None);
+        let rec_20mb = generate_trimmed_path(&rec_out_dir, &rec_src, Some(20.0));
+        assert_eq!(rec_trim.parent(), Some(recs.as_path()));
+        assert_eq!(rec_20mb.parent(), Some(recs.as_path()));
+        assert!(rec_20mb.file_name().unwrap().to_string_lossy().ends_with("_20mb.mp4"));
+        assert_eq!(video_media_kind_for_path(&root, &rec_trim), MediaKind::Recording);
+        assert_eq!(video_media_kind_for_path(&root, &rec_20mb), MediaKind::Recording);
+
+        let clip_out_dir = video_output_dir_for_source(&root, &clip_src);
+        assert_eq!(clip_out_dir, clips);
+        let clip_trim = generate_trimmed_path(&clip_out_dir, &clip_src, None);
+        assert_eq!(clip_trim.parent(), Some(clips.as_path()));
+        assert_eq!(video_media_kind_for_path(&root, &clip_trim), MediaKind::Video);
+
+        let legacy_out_dir = video_output_dir_for_source(&root, &legacy_src);
+        assert_eq!(legacy_out_dir, clips);
+        let legacy_trim = generate_trimmed_path(&legacy_out_dir, &legacy_src, Some(10.0));
+        assert_eq!(legacy_trim.parent(), Some(clips.as_path()));
+        assert_eq!(video_media_kind_for_path(&root, &legacy_trim), MediaKind::Video);
+
+        // End-to-end FFmpeg trim check for both recordings/ and clips/ sources.
+        if let Some(ffmpeg_path) = crate::ffmpeg::resolve_sidecar_path() {
+            let gen = Command::new(&ffmpeg_path)
+                .args([
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-y",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "color=c=green:s=320x180:r=15:d=2",
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "ultrafast",
+                    "-pix_fmt",
+                    "yuv420p",
+                ])
+                .arg(&rec_src)
+                .status()
+                .unwrap();
+            assert!(gen.success());
+            std::fs::copy(&rec_src, &clip_src).unwrap();
+
+            let rec_item = trim_clip_with_mode(
+                &ffmpeg_path,
+                &root,
+                &rec_src,
+                0.0,
+                1.0,
+                false,
+                TrimMode::LosslessCopy,
+                EncoderKind::Libx264,
+                30,
+                QualityProfile::Balanced,
+                None,
+                true,
+                None,
+                None,
+                1.0,
+                None,
+                false,
+            )
+            .unwrap();
+            assert_eq!(rec_item.media_kind, MediaKind::Recording);
+            assert_eq!(Path::new(&rec_item.path).parent(), Some(recs.as_path()));
+
+            let clip_item = trim_clip_with_mode(
+                &ffmpeg_path,
+                &root,
+                &clip_src,
+                0.0,
+                1.0,
+                false,
+                TrimMode::LosslessCopy,
+                EncoderKind::Libx264,
+                30,
+                QualityProfile::Balanced,
+                None,
+                true,
+                None,
+                None,
+                1.0,
+                None,
+                false,
+            )
+            .unwrap();
+            assert_eq!(clip_item.media_kind, MediaKind::Video);
+            assert_eq!(Path::new(&clip_item.path).parent(), Some(clips.as_path()));
+        }
 
         let _ = std::fs::remove_dir_all(&root);
     }
