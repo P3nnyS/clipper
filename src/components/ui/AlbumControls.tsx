@@ -275,6 +275,7 @@ interface AlbumMenuButtonProps {
   onCreateAlbum?: (name: string, color?: string) => Promise<void> | void;
   darkSurface?: boolean;
   compact?: boolean;
+  menuPlacement?: "bottom" | "top";
 }
 
 export function AlbumMenuButton({
@@ -284,11 +285,13 @@ export function AlbumMenuButton({
   onCreateAlbum,
   darkSurface = false,
   compact = false,
+  menuPlacement = "bottom",
 }: AlbumMenuButtonProps) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [newName, setNewName] = useState("");
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -298,13 +301,17 @@ export function AlbumMenuButton({
       }
     };
     const onEsc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(false);
+      }
     };
     document.addEventListener("mousedown", onOutside);
-    window.addEventListener("keydown", onEsc);
+    window.addEventListener("keydown", onEsc, true);
     return () => {
       document.removeEventListener("mousedown", onOutside);
-      window.removeEventListener("keydown", onEsc);
+      window.removeEventListener("keydown", onEsc, true);
     };
   }, [open]);
 
@@ -316,10 +323,22 @@ export function AlbumMenuButton({
     }
   };
 
+  const handleCreate = () => {
+    const clean = newName.trim();
+    if (!clean || !onCreateAlbum) {
+      inputRef.current?.focus();
+      return;
+    }
+    void onCreateAlbum(clean);
+    setNewName("");
+  };
+
   return (
-    <div ref={containerRef} className="relative inline-flex">
+    <div ref={containerRef} className={cn("relative inline-flex", open && "z-30")}>
       <button
         type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
         onClick={(e) => {
           e.stopPropagation();
           setOpen((prev) => !prev);
@@ -344,41 +363,57 @@ export function AlbumMenuButton({
 
       {open && (
         <div
+          role="menu"
           onClick={(e) => e.stopPropagation()}
-          className="absolute end-0 top-full z-40 mt-1.5 w-52 rounded-xl border border-line-strong bg-[#151a23] p-2 shadow-2xl"
+          className={cn(
+            "absolute end-0 z-50 w-56 rounded-xl border border-line-strong bg-[#151a23] p-2 shadow-2xl",
+            menuPlacement === "top" ? "bottom-full mb-1.5" : "top-full mt-1.5",
+          )}
         >
           <p className="mb-1.5 px-1 text-[10px] font-semibold uppercase tracking-wide text-ink-subtle">
             {t("albums.addToAlbum")}
           </p>
           {albums.length === 0 ? (
-            <p className="px-1 py-1.5 text-[11px] text-ink-subtle">{t("albums.empty")}</p>
+            <div className="space-y-1.5 px-1 py-1">
+              <p className="text-[11px] text-ink-subtle">{t("albums.empty")}</p>
+              {onCreateAlbum && (
+                <button
+                  type="button"
+                  onClick={() => inputRef.current?.focus()}
+                  className="inline-flex w-full items-center justify-center gap-1 rounded-md border border-dashed border-accent/45 bg-accent-soft px-2 py-1 text-[11px] font-semibold text-accent-bright transition-colors hover:bg-accent/25"
+                >
+                  <Plus className="h-3 w-3" />
+                  {t("albums.new")}
+                </button>
+              )}
+            </div>
           ) : (
             <div className="max-h-40 space-y-0.5 overflow-y-auto">
               {albums.map((alb) => {
                 const checked = assignedIds.includes(alb.id);
                 return (
-                    <button
-                      key={alb.id}
-                      type="button"
-                      role="menuitemcheckbox"
-                      aria-checked={checked}
-                      onClick={() => toggleAlbum(alb.id)}
-                      className={cn(
-                        "flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-start text-xs transition-colors",
-                        checked
-                          ? "bg-accent-soft text-accent-bright"
-                          : "text-ink-muted hover:bg-elevated hover:text-ink",
-                      )}
-                    >
-                      <span className="flex min-w-0 items-center gap-2">
-                        <span
-                          className="h-2.5 w-2.5 shrink-0 rounded-full"
-                          style={{ backgroundColor: alb.color }}
-                        />
-                        <span className="truncate">{alb.name}</span>
-                      </span>
-                      {checked && <Check className="h-3.5 w-3.5 shrink-0 text-accent-bright" />}
-                    </button>
+                  <button
+                    key={alb.id}
+                    type="button"
+                    role="menuitemcheckbox"
+                    aria-checked={checked}
+                    onClick={() => toggleAlbum(alb.id)}
+                    className={cn(
+                      "flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-start text-xs transition-colors",
+                      checked
+                        ? "bg-accent-soft text-accent-bright"
+                        : "text-ink-muted hover:bg-elevated hover:text-ink",
+                    )}
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span
+                        className="h-2.5 w-2.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: alb.color }}
+                      />
+                      <span className="truncate">{alb.name}</span>
+                    </span>
+                    {checked && <Check className="h-3.5 w-3.5 shrink-0 text-accent-bright" />}
+                  </button>
                 );
               })}
             </div>
@@ -387,15 +422,19 @@ export function AlbumMenuButton({
           {onCreateAlbum && (
             <div className="mt-2 flex items-center gap-1 border-t border-line pt-2">
               <input
+                ref={inputRef}
                 type="text"
+                autoFocus={albums.length === 0}
                 maxLength={32}
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
                 onKeyDown={(e) => {
                   e.stopPropagation();
-                  if (e.key === "Enter" && newName.trim()) {
-                    void onCreateAlbum(newName.trim());
-                    setNewName("");
+                  if (e.key === "Enter") {
+                    handleCreate();
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    setOpen(false);
                   }
                 }}
                 placeholder={t("albums.namePlaceholder")}
@@ -404,11 +443,7 @@ export function AlbumMenuButton({
               <button
                 type="button"
                 aria-label={t("albums.create")}
-                onClick={() => {
-                  if (!newName.trim()) return;
-                  void onCreateAlbum(newName.trim());
-                  setNewName("");
-                }}
+                onClick={handleCreate}
                 className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-accent text-[#141008]"
               >
                 <Plus className="h-3.5 w-3.5" />

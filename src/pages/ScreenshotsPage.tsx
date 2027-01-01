@@ -14,6 +14,7 @@ import {
   Loader2,
   Maximize2,
   Minimize2,
+  Plus,
   RefreshCw,
   Search,
   Square,
@@ -99,6 +100,8 @@ export function ScreenshotsPage({
   const [albumFilter, setAlbumFilter] = useState<string | null>(null);
   const [showBulkAlbum, setShowBulkAlbum] = useState(false);
   const [showBulkRemoveAlbum, setShowBulkRemoveAlbum] = useState(false);
+  const [bulkAlbumName, setBulkAlbumName] = useState("");
+  const bulkAlbumInputRef = useRef<HTMLInputElement | null>(null);
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [bulkTagInput, setBulkTagInput] = useState("");
@@ -155,15 +158,17 @@ export function ScreenshotsPage({
     };
     const onEsc = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
         setShowBulkAlbum(false);
         setShowBulkRemoveAlbum(false);
       }
     };
     document.addEventListener("mousedown", onOutside);
-    window.addEventListener("keydown", onEsc);
+    window.addEventListener("keydown", onEsc, true);
     return () => {
       document.removeEventListener("mousedown", onOutside);
-      window.removeEventListener("keydown", onEsc);
+      window.removeEventListener("keydown", onEsc, true);
     };
   }, [showBulkAlbum, showBulkRemoveAlbum]);
 
@@ -726,13 +731,13 @@ export function ScreenshotsPage({
               <article
                 key={item.id}
                 className={cn(
-                  "group relative flex flex-col overflow-hidden rounded-xl border bg-surface transition-all hover:bg-elevated/80",
+                  "group relative flex flex-col rounded-xl border bg-surface transition-all hover:bg-elevated/80 focus-within:z-20",
                   isSelected
                     ? "border-accent ring-1 ring-accent/50"
                     : "border-line hover:border-accent/45",
                 )}
               >
-                <div className="relative aspect-video w-full overflow-hidden bg-[#0a0c10]">
+                <div className="relative aspect-video w-full overflow-hidden rounded-t-[11px] bg-[#0a0c10]">
                   <button
                     type="button"
                     onClick={() => {
@@ -884,6 +889,7 @@ export function ScreenshotsPage({
                       onChange={(next) => onUpdateAlbums(item.id, next)}
                       onCreateAlbum={onCreateAlbum}
                       compact
+                      menuPlacement="top"
                     />
 
                     <button
@@ -1045,7 +1051,9 @@ export function ScreenshotsPage({
             <div className="relative">
               <button
                 type="button"
-                disabled={selectedItems.length === 0 || albums.length === 0}
+                aria-haspopup="menu"
+                aria-expanded={showBulkAlbum}
+                disabled={selectedItems.length === 0}
                 onClick={() => {
                   setShowBulkRemoveAlbum(false);
                   setShowBulkAlbum((prev) => !prev);
@@ -1055,28 +1063,84 @@ export function ScreenshotsPage({
                 <FolderHeart className="h-3 w-3 text-accent-bright" />
                 {t("albums.bulkAdd")}
               </button>
-              {showBulkAlbum && albums.length > 0 && (
-                <div className="absolute bottom-full end-0 mb-1.5 w-48 rounded-xl border border-line-strong bg-[#151a23] p-1.5 shadow-2xl">
-                  {albums.map((alb) => (
-                    <button
-                      key={alb.id}
-                      type="button"
-                      onClick={() => {
-                        onBulkAddToAlbum(
-                          selectedItems.map((s) => s.id),
-                          alb.id,
-                        );
-                        setShowBulkAlbum(false);
+              {showBulkAlbum && (
+                <div
+                  role="menu"
+                  className="absolute bottom-full end-0 z-50 mb-1.5 w-56 rounded-xl border border-line-strong bg-[#151a23] p-2 shadow-2xl"
+                >
+                  {albums.length === 0 ? (
+                    <div className="space-y-1.5 px-1 py-1">
+                      <p className="text-[11px] text-ink-subtle">{t("albums.empty")}</p>
+                      <button
+                        type="button"
+                        onClick={() => bulkAlbumInputRef.current?.focus()}
+                        className="inline-flex w-full items-center justify-center gap-1 rounded-md border border-dashed border-accent/45 bg-accent-soft px-2 py-1 text-[11px] font-semibold text-accent-bright transition-colors hover:bg-accent/25"
+                      >
+                        <Plus className="h-3 w-3" />
+                        {t("albums.new")}
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="max-h-40 space-y-0.5 overflow-y-auto">
+                      {albums.map((alb) => (
+                        <button
+                          key={alb.id}
+                          type="button"
+                          onClick={() => {
+                            onBulkAddToAlbum(
+                              selectedItems.map((s) => s.id),
+                              alb.id,
+                            );
+                            setShowBulkAlbum(false);
+                          }}
+                          className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-ink hover:bg-elevated"
+                        >
+                          <span
+                            className="h-2.5 w-2.5 shrink-0 rounded-full"
+                            style={{ backgroundColor: alb.color }}
+                          />
+                          <span className="truncate">{alb.name}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <div className="mt-2 flex items-center gap-1 border-t border-line pt-2">
+                    <input
+                      ref={bulkAlbumInputRef}
+                      type="text"
+                      autoFocus={albums.length === 0}
+                      maxLength={32}
+                      value={bulkAlbumName}
+                      onChange={(e) => setBulkAlbumName(e.target.value)}
+                      onKeyDown={(e) => {
+                        e.stopPropagation();
+                        if (e.key === "Enter" && bulkAlbumName.trim()) {
+                          void onCreateAlbum(bulkAlbumName.trim());
+                          setBulkAlbumName("");
+                        } else if (e.key === "Escape") {
+                          e.preventDefault();
+                          setShowBulkAlbum(false);
+                        }
                       }}
-                      className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-ink hover:bg-elevated"
+                      placeholder={t("albums.namePlaceholder")}
+                      className="h-7 min-w-0 flex-1 rounded-md border border-line-strong bg-canvas px-2 text-[11px] text-ink placeholder:text-ink-subtle focus:border-accent/60 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      aria-label={t("albums.create")}
+                      onClick={() => {
+                        if (!bulkAlbumName.trim()) {
+                          bulkAlbumInputRef.current?.focus();
+                          return;
+                        }
+                        void onCreateAlbum(bulkAlbumName.trim());
+                        setBulkAlbumName("");
+                      }}
+                      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-accent text-[#141008]"
                     >
-                      <span
-                        className="h-2.5 w-2.5 shrink-0 rounded-full"
-                        style={{ backgroundColor: alb.color }}
-                      />
-                      <span className="truncate">{alb.name}</span>
+                      <Plus className="h-3.5 w-3.5" />
                     </button>
-                  ))}
+                  </div>
                 </div>
               )}
             </div>
