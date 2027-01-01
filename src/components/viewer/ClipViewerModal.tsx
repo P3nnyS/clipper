@@ -156,10 +156,12 @@ export function ClipViewerModal({
 
   const activeVideoKey = `${clip.path}:${mediaVersion ?? 0}:${reloadNonce}`;
 
-  // Reset per-clip metadata without tearing down the mounted <video> node.
+  // Reset per-clip metadata (including playbackRate so 2× never leaks onto another clip)
+  // without tearing down the mounted <video> node.
   useEffect(() => {
     setDuration(clip.durationSecs || 0);
     setCurrentTime(0);
+    setPlaybackRate(1);
     setNotice(null);
     setError(null);
     setReloadNonce(0);

@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::ffmpeg::configure_background_command;
-use crate::settings::QualityProfile;
+use crate::settings::{QualityProfile, VideoCodec};
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(6);
 
@@ -93,10 +93,22 @@ pub enum EncoderDetectionState {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct CodecSupportInfo {
+    pub codec: VideoCodec,
+    pub label: String,
+    pub available: bool,
+    pub ffmpeg_encoder: Option<String>,
+    pub native_mft_available: bool,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct EncoderReport {
     pub state: EncoderDetectionState,
     pub active: Option<EncoderProbeResult>,
     pub probes: Vec<EncoderProbeResult>,
+    pub codecs: Vec<CodecSupportInfo>,
 }
 
 impl Default for EncoderReport {
@@ -105,6 +117,7 @@ impl Default for EncoderReport {
             state: EncoderDetectionState::Detecting,
             active: None,
             probes: Vec::new(),
+            codecs: Vec::new(),
         }
     }
 }
@@ -124,6 +137,7 @@ impl EncoderReport {
                 available: false,
                 error: Some(reason),
             }],
+            codecs: Vec::new(),
         }
     }
 
@@ -147,7 +161,7 @@ fn build_probe_result(kind: EncoderKind, available: bool, error: Option<String>)
 
 const MAX_PROBE_STDERR_BYTES: usize = 64 * 1024;
 
-fn run_single_probe(ffmpeg_path: &Path, kind: EncoderKind) -> EncoderProbeResult {
+fn run_ffmpeg_encoder_probe(ffmpeg_path: &Path, encoder_name: &str, pix_fmt: &str) -> Result<(), String> {
     let mut cmd = Command::new(ffmpeg_path);
     cmd.args([
         "-hide_banner",
@@ -160,14 +174,14 @@ fn run_single_probe(ffmpeg_path: &Path, kind: EncoderKind) -> EncoderProbeResult
         "-frames:v",
         "1",
         "-c:v",
-        kind.ffmpeg_name(),
+        encoder_name,
     ]);
 
-    if matches!(kind, EncoderKind::Libx264) {
+    if encoder_name == "libx264" {
         cmd.args(["-preset", "ultrafast"]);
     }
 
-    cmd.args(["-pix_fmt", kind.probe_pix_fmt(), "-f", "null", "-"])
+    cmd.args(["-pix_fmt", pix_fmt, "-f", "null", "-"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
@@ -175,7 +189,7 @@ fn run_single_probe(ffmpeg_path: &Path, kind: EncoderKind) -> EncoderProbeResult
 
     let mut child = match cmd.spawn() {
         Ok(child) => child,
-        Err(err) => return build_probe_result(kind, false, Some(err.to_string())),
+        Err(err) => return Err(err.to_string()),
     };
 
     // Drain stderr concurrently (bounded to 64 KiB) so FFmpeg never blocks on a full pipe.
@@ -212,16 +226,22 @@ fn run_single_probe(ffmpeg_path: &Path, kind: EncoderKind) -> EncoderProbeResult
 
     let exit_status = match status {
         Ok(Some(st)) => st,
-        Ok(None) => return build_probe_result(kind, false, Some("Timed out (6 s).".to_string())),
-        Err(err) => return build_probe_result(kind, false, Some(err)),
+        Ok(None) => return Err("Timed out (6 s).".to_string()),
+        Err(err) => return Err(err),
     };
 
     if exit_status.success() {
-        return build_probe_result(kind, true, None);
+        Ok(())
+    } else {
+        Err(summarize_probe_error(&stderr_buf, exit_status.code()))
     }
+}
 
-    let summary = summarize_probe_error(&stderr_buf, exit_status.code());
-    build_probe_result(kind, false, Some(summary))
+fn run_single_probe(ffmpeg_path: &Path, kind: EncoderKind) -> EncoderProbeResult {
+    match run_ffmpeg_encoder_probe(ffmpeg_path, kind.ffmpeg_name(), kind.probe_pix_fmt()) {
+        Ok(()) => build_probe_result(kind, true, None),
+        Err(err) => build_probe_result(kind, false, Some(err)),
+    }
 }
 
 fn summarize_probe_error(stderr: &str, code: Option<i32>) -> String {
@@ -243,13 +263,84 @@ fn summarize_probe_error(stderr: &str, code: Option<i32>) -> String {
     }
 }
 
-/// Probes NVIDIA NVENC, AMD AMF, Intel QSV, and libx264 in priority order via real 1-frame encodes.
+/// Probes NVIDIA NVENC, AMD AMF, Intel QSV, and libx264 in priority order via real 1-frame encodes,
+/// plus optional hardware HEVC / AV1 codec availability.
 pub fn detect_best_encoder(ffmpeg_path: &Path) -> EncoderReport {
     let mut probes = Vec::with_capacity(EncoderKind::PRIORITY_ORDER.len());
     for kind in EncoderKind::PRIORITY_ORDER {
         probes.push(run_single_probe(ffmpeg_path, kind));
     }
-    select_best_from_probes(probes)
+    let mut report = select_best_from_probes(probes);
+    report.codecs = probe_available_codecs(ffmpeg_path, report.active.as_ref());
+    report
+}
+
+pub fn hevc_encoder_name_for(kind: EncoderKind) -> Option<&'static str> {
+    match kind {
+        EncoderKind::Nvenc => Some("hevc_nvenc"),
+        EncoderKind::Amf => Some("hevc_amf"),
+        EncoderKind::Qsv => Some("hevc_qsv"),
+        EncoderKind::Libx264 => None,
+    }
+}
+
+pub fn probe_available_codecs(
+    ffmpeg_path: &Path,
+    active_h264: Option<&EncoderProbeResult>,
+) -> Vec<CodecSupportInfo> {
+    let h264_info = CodecSupportInfo {
+        codec: VideoCodec::H264,
+        label: "H.264".to_string(),
+        available: active_h264.is_some(),
+        ffmpeg_encoder: active_h264.map(|p| p.ffmpeg_name.clone()),
+        native_mft_available: crate::native_capture::has_hardware_mft_encoder(VideoCodec::H264),
+        reason: active_h264.is_none().then(|| "No H.264 encoder available.".to_string()),
+    };
+
+    let hevc_mft = crate::native_capture::has_hardware_mft_encoder(VideoCodec::Hevc);
+    let mut hevc_ffmpeg = None;
+    for name in ["hevc_nvenc", "hevc_amf", "hevc_qsv"] {
+        if run_ffmpeg_encoder_probe(ffmpeg_path, name, "nv12").is_ok() {
+            hevc_ffmpeg = Some(name.to_string());
+            break;
+        }
+    }
+    let hevc_avail = hevc_mft || hevc_ffmpeg.is_some();
+    let hevc_info = CodecSupportInfo {
+        codec: VideoCodec::Hevc,
+        label: "HEVC (H.265)".to_string(),
+        available: hevc_avail,
+        ffmpeg_encoder: hevc_ffmpeg,
+        native_mft_available: hevc_mft,
+        reason: (!hevc_avail).then(|| "No hardware HEVC encoder detected.".to_string()),
+    };
+
+    let av1_mft = crate::native_capture::has_hardware_mft_encoder(VideoCodec::Av1);
+    let mut av1_ffmpeg = None;
+    for name in ["av1_nvenc", "av1_amf", "av1_qsv"] {
+        if run_ffmpeg_encoder_probe(ffmpeg_path, name, "nv12").is_ok() {
+            av1_ffmpeg = Some(name.to_string());
+            break;
+        }
+    }
+    // FFmpeg's MPEG-TS ring buffer muxes AV1 as an unreadable private data stream (`ts -> mp4`
+    // fails with zero video streams). Expose hardware status honestly while keeping AV1 disabled
+    // until a fragmented-MP4/CMAF ring buffer is added.
+    let av1_reason = if av1_mft || av1_ffmpeg.is_some() {
+        "Hardware AV1 detected, but MPEG-TS ring buffer cannot remux AV1 to MP4 yet. Use H.264 or HEVC."
+    } else {
+        "No hardware AV1 encoder detected."
+    };
+    let av1_info = CodecSupportInfo {
+        codec: VideoCodec::Av1,
+        label: "AV1".to_string(),
+        available: false,
+        ffmpeg_encoder: av1_ffmpeg,
+        native_mft_available: av1_mft,
+        reason: Some(av1_reason.to_string()),
+    };
+
+    vec![h264_info, hevc_info, av1_info]
 }
 
 pub fn select_best_from_probes(probes: Vec<EncoderProbeResult>) -> EncoderReport {
@@ -268,6 +359,7 @@ pub fn select_best_from_probes(probes: Vec<EncoderProbeResult>) -> EncoderReport
         state,
         active,
         probes,
+        codecs: Vec::new(),
     }
 }
 
@@ -312,6 +404,40 @@ pub fn fps_bitrate_scale(fps: u32) -> f64 {
     } else {
         1.45
     }
+}
+
+/// Builds low-latency encoder args for the requested `VideoCodec` (`H.264` or `HEVC` on HW).
+/// Falls back cleanly to `build_encoder_args` (`H.264`) for `libx264` or `AV1`.
+pub fn build_encoder_args_for_codec(
+    kind: EncoderKind,
+    codec: VideoCodec,
+    fps: u32,
+    segment_duration_secs: u32,
+    profile: QualityProfile,
+    resolution: Option<(u32, u32)>,
+) -> Vec<String> {
+    if codec == VideoCodec::Hevc {
+        if let Some(hevc_name) = hevc_encoder_name_for(kind) {
+            let mut args = build_encoder_args(kind, fps, segment_duration_secs, profile, resolution);
+            if args.len() >= 2 && args[0] == "-c:v" {
+                args[1] = hevc_name.to_string();
+            }
+            // Replace H.264-specific profile/level with HEVC Main.
+            let mut cleaned = Vec::with_capacity(args.len());
+            let mut i = 0;
+            while i < args.len() {
+                if matches!(args[i].as_str(), "-profile:v" | "-level:v") {
+                    i += 2;
+                    continue;
+                }
+                cleaned.push(args[i].clone());
+                i += 1;
+            }
+            cleaned.extend(["-profile:v".to_string(), "main".to_string()]);
+            return cleaned;
+        }
+    }
+    build_encoder_args(kind, fps, segment_duration_secs, profile, resolution)
 }
 
 /// Returns tuned low-latency H.264 encoder arguments aligned to `segment_duration_secs`
@@ -848,5 +974,53 @@ mod tests {
         assert_eq!(report.state, EncoderDetectionState::Ready);
         assert!(report.active.is_some());
         assert_eq!(report.probes.len(), 4);
+        assert_eq!(report.codecs.len(), 3);
+        let h264 = report.codecs.iter().find(|c| c.codec == VideoCodec::H264).unwrap();
+        assert!(h264.available);
+        let hevc = report.codecs.iter().find(|c| c.codec == VideoCodec::Hevc).unwrap();
+        let av1 = report.codecs.iter().find(|c| c.codec == VideoCodec::Av1).unwrap();
+        assert!(!av1.available);
+        println!(
+            "CODEC_PROBE | h264={} (mft={}) | hevc={} (ff={:?}, mft={}) | av1_hw=(ff={:?}, mft={}, enabled={})",
+            h264.available, h264.native_mft_available, hevc.available, hevc.ffmpeg_encoder, hevc.native_mft_available, av1.ffmpeg_encoder, av1.native_mft_available, av1.available
+        );
+    }
+
+    #[test]
+    fn builds_hevc_args_with_main_profile_and_bt709_fallback_safe() {
+        let hevc = build_encoder_args_for_codec(
+            EncoderKind::Nvenc,
+            VideoCodec::Hevc,
+            60,
+            1,
+            QualityProfile::High,
+            Some((2560, 1440)),
+        );
+        assert!(hevc.windows(2).any(|w| w == ["-c:v", "hevc_nvenc"]));
+        assert!(hevc.windows(2).any(|w| w == ["-profile:v", "main"]));
+        assert!(!hevc.windows(2).any(|w| w == ["-profile:v", "high"]));
+        assert!(hevc.windows(2).any(|w| w == ["-colorspace", "bt709"]));
+
+        // Software fallback ignores HEVC and stays H.264 libx264.
+        let sw = build_encoder_args_for_codec(
+            EncoderKind::Libx264,
+            VideoCodec::Hevc,
+            60,
+            1,
+            QualityProfile::High,
+            Some((1920, 1080)),
+        );
+        assert!(sw.windows(2).any(|w| w == ["-c:v", "libx264"]));
+
+        // AV1 falls back cleanly to H.264.
+        let av1 = build_encoder_args_for_codec(
+            EncoderKind::Nvenc,
+            VideoCodec::Av1,
+            60,
+            1,
+            QualityProfile::High,
+            Some((1920, 1080)),
+        );
+        assert!(av1.windows(2).any(|w| w == ["-c:v", "h264_nvenc"]));
     }
 }

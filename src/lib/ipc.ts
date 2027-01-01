@@ -3,6 +3,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type {
   Album,
+  AppAudioSessionInfo,
   AppSnapshot,
   AudioDeviceInfo,
   AudioMixOptions,
@@ -62,12 +63,17 @@ const BROWSER_PREVIEW_SNAPSHOT: AppSnapshot = {
     micEnabled: true,
     systemAudioEnabled: true,
     multiTrackAudio: true,
+    perAppAudioEnabled: false,
+    perAppAudioRules: [],
+    perAppAutoIncludeNewApps: true,
     systemAudioVolumePct: 100,
     micVolumePct: 100,
     micBoostEnabled: false,
     micDeviceId: "",
     qualityProfile: "high",
+    videoCodec: "h264",
     maxStorageGb: 0,
+    storageLimitIncludeScreenshots: false,
     clipsDir: "Videos\\Clipper",
     minimizeToTray: true,
     showTrayStatusBadge: true,
@@ -108,6 +114,7 @@ const BROWSER_PREVIEW_SNAPSHOT: AppSnapshot = {
     state: "detecting",
     active: null,
     probes: [],
+    codecs: [],
   },
   recorder: {
     captureBackend: null,
@@ -133,7 +140,7 @@ const BROWSER_PREVIEW_SNAPSHOT: AppSnapshot = {
       micAudioAvailable: false,
     },
   },
-  appVersion: "0.3.1",
+  appVersion: "0.4.0",
   platform: "browser-preview",
   phase: 3,
   trayActive: false,
@@ -216,6 +223,13 @@ export async function listMicDevices(): Promise<AudioDeviceInfo[]> {
     return [];
   }
   return invoke<AudioDeviceInfo[]>("list_mic_devices");
+}
+
+export async function listAudioApps(): Promise<AppAudioSessionInfo[]> {
+  if (!isTauriRuntime()) {
+    return [];
+  }
+  return invoke<AppAudioSessionInfo[]>("list_audio_apps");
 }
 
 export async function startMicLevelMonitor(deviceId?: string): Promise<void> {

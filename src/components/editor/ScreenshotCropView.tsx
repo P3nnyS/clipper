@@ -233,6 +233,7 @@ export function ScreenshotCropView({
             sourceHeight={srcH}
             region={region}
             aspectRatio={aspect}
+            targetKey={`${shot.path}:${version ?? 0}`}
             snapEven={false}
             minPixels={8}
             onChange={setRegion}

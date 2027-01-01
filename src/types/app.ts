@@ -12,12 +12,25 @@ export interface MonitorInfo {
   displayName: string;
   width: number;
   height: number;
+  nativeWidth?: number;
+  nativeHeight?: number;
   refreshHz: number;
   isPrimary: boolean;
   left: number;
   top: number;
   right: number;
   bottom: number;
+}
+
+export type VideoCodec = "h264" | "hevc" | "av1";
+
+export interface CodecSupportInfo {
+  codec: VideoCodec;
+  label: string;
+  available: boolean;
+  ffmpegEncoder: string | null;
+  nativeMftAvailable: boolean;
+  reason: string | null;
 }
 
 export type QualityProfile = "balanced" | "high" | "ultra";
@@ -96,6 +109,22 @@ export interface MediaMetaEntry {
 
 export type LibraryMetaMap = Record<string, MediaMetaEntry>;
 
+export interface AppAudioRule {
+  exe: string;
+  volume: number;
+  muted: boolean;
+}
+
+export interface AppAudioSessionInfo {
+  exe: string;
+  displayName: string;
+  isActive: boolean;
+  pidCount: number;
+  volume: number;
+  muted: boolean;
+  hasRule: boolean;
+}
+
 export interface AppSettings {
   language: string;
   clipDurationSecs: number;
@@ -110,12 +139,17 @@ export interface AppSettings {
   micEnabled: boolean;
   systemAudioEnabled: boolean;
   multiTrackAudio: boolean;
+  perAppAudioEnabled: boolean;
+  perAppAudioRules: AppAudioRule[];
+  perAppAutoIncludeNewApps: boolean;
   systemAudioVolumePct: number;
   micVolumePct: number;
   micBoostEnabled: boolean;
   micDeviceId: string;
   qualityProfile: QualityProfile;
+  videoCodec: VideoCodec;
   maxStorageGb: number;
+  storageLimitIncludeScreenshots: boolean;
   clipsDir: string;
   minimizeToTray: boolean;
   showTrayStatusBadge: boolean;
@@ -149,12 +183,17 @@ export interface SettingsPatch {
   micEnabled?: boolean;
   systemAudioEnabled?: boolean;
   multiTrackAudio?: boolean;
+  perAppAudioEnabled?: boolean;
+  perAppAudioRules?: AppAudioRule[];
+  perAppAutoIncludeNewApps?: boolean;
   systemAudioVolumePct?: number;
   micVolumePct?: number;
   micBoostEnabled?: boolean;
   micDeviceId?: string;
   qualityProfile?: QualityProfile;
+  videoCodec?: VideoCodec;
   maxStorageGb?: number;
+  storageLimitIncludeScreenshots?: boolean;
   clipsDir?: string;
   minimizeToTray?: boolean;
   showTrayStatusBadge?: boolean;
@@ -198,6 +237,7 @@ export interface EncoderReport {
   state: EncoderDetectionState;
   active: EncoderProbeResult | null;
   probes: EncoderProbeResult[];
+  codecs: CodecSupportInfo[];
 }
 
 export interface AudioAvailability {

@@ -14,6 +14,7 @@ import {
   Loader2,
   Maximize2,
   Minimize2,
+  Plus,
   RefreshCw,
   Search,
   Square,
@@ -99,6 +100,8 @@ export function ScreenshotsPage({
   const [albumFilter, setAlbumFilter] = useState<string | null>(null);
   const [showBulkAlbum, setShowBulkAlbum] = useState(false);
   const [showBulkRemoveAlbum, setShowBulkRemoveAlbum] = useState(false);
+  const [bulkAlbumName, setBulkAlbumName] = useState("");
+  const bulkAlbumInputRef = useRef<HTMLInputElement | null>(null);
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [bulkTagInput, setBulkTagInput] = useState("");
@@ -115,6 +118,63 @@ export function ScreenshotsPage({
   const [copyToast, setCopyToast] = useState<{ ok: boolean; text: string } | null>(null);
   const [copying, setCopying] = useState(false);
   const [brokenThumbs, setBrokenThumbs] = useState<Set<string>>(() => new Set());
+  const bulkAlbumsRef = useRef<HTMLDivElement | null>(null);
+  const prevThumbPathsRef = useRef<Map<string, string>>(new Map());
+
+  // Reset brokenThumbs entry whenever a fresh thumbnail path or mediaVersion arrives.
+  useEffect(() => {
+    const prevMap = prevThumbPathsRef.current;
+    const recoveredIds: string[] = [];
+    const nextMap = new Map<string, string>();
+    for (const s of screenshots) {
+      const key = `${s.thumbnailPath ?? ""}:${mediaVersions[s.path] ?? 0}`;
+      nextMap.set(s.id, key);
+      if (prevMap.get(s.id) !== key && s.thumbnailPath) {
+        recoveredIds.push(s.id);
+      }
+    }
+    prevThumbPathsRef.current = nextMap;
+    if (recoveredIds.length > 0) {
+      setBrokenThumbs((prev) => {
+        if (prev.size === 0) return prev;
+        let changed = false;
+        const copy = new Set(prev);
+        for (const id of recoveredIds) {
+          if (copy.delete(id)) changed = true;
+        }
+        return changed ? copy : prev;
+      });
+    }
+  }, [mediaVersions, screenshots]);
+
+  // Close bulk album dropdowns on outside click / Escape.
+  useEffect(() => {
+    if (!showBulkAlbum && !showBulkRemoveAlbum) return;
+    const onOutside = (event: MouseEvent) => {
+      if (bulkAlbumsRef.current && !bulkAlbumsRef.current.contains(event.target as Node)) {
+        setShowBulkAlbum(false);
+        setShowBulkRemoveAlbum(false);
+      }
+    };
+    const onEsc = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        setShowBulkAlbum(false);
+        setShowBulkRemoveAlbum(false);
+      }
+    };
+    document.addEventListener("mousedown", onOutside);
+    window.addEventListener("keydown", onEsc, true);
+    return () => {
+      document.removeEventListener("mousedown", onOutside);
+      window.removeEventListener("keydown", onEsc, true);
+    };
+  }, [showBulkAlbum, showBulkRemoveAlbum]);
+
+  const hasActiveFilter = Boolean(
+    query.trim() || favoritesOnly || appFilter || tagFilter || albumFilter,
+  );
   const panDragRef = useRef<{ startX: number; startY: number; ox: number; oy: number } | null>(
     null,
   );
@@ -367,7 +427,10 @@ export function ScreenshotsPage({
           <button
             type="button"
             disabled={loading}
-            onClick={onRefresh}
+            onClick={() => {
+              setBrokenThumbs(new Set());
+              onRefresh();
+            }}
             title={t("common.refresh")}
             className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-line-strong bg-elevated text-ink-muted transition-colors hover:bg-interactive hover:text-ink disabled:opacity-50"
           >
@@ -621,20 +684,20 @@ export function ScreenshotsPage({
             <ImageIcon className="h-7 w-7" />
           </div>
           <h2 className="text-lg font-semibold tracking-tight text-ink">
-            {query
+            {hasActiveFilter
               ? t("screenshots.noMatch")
               : activeTab === "gifs"
                 ? t("gifs.emptyTitle")
                 : t("screenshots.emptyTitle")}
           </h2>
           <p className="mt-2 max-w-md text-xs leading-relaxed text-ink-muted">
-            {query
+            {hasActiveFilter
               ? t("screenshots.noMatchDesc")
               : activeTab === "gifs"
                 ? t("gifs.emptyDesc")
                 : t("screenshots.emptyDesc", { hotkey: screenshotHotkey })}
           </p>
-          {!query && activeTab === "screenshots" && (
+          {!hasActiveFilter && activeTab === "screenshots" && (
             <button
               type="button"
               disabled={isTakingScreenshot}
@@ -668,13 +731,13 @@ export function ScreenshotsPage({
               <article
                 key={item.id}
                 className={cn(
-                  "group relative flex flex-col overflow-hidden rounded-xl border bg-surface transition-all hover:bg-elevated/80",
+                  "group relative flex flex-col rounded-xl border bg-surface transition-all hover:bg-elevated/80 focus-within:z-20",
                   isSelected
                     ? "border-accent ring-1 ring-accent/50"
                     : "border-line hover:border-accent/45",
                 )}
               >
-                <div className="relative aspect-video w-full overflow-hidden bg-[#0a0c10]">
+                <div className="relative aspect-video w-full overflow-hidden rounded-t-[11px] bg-[#0a0c10]">
                   <button
                     type="button"
                     onClick={() => {
@@ -752,7 +815,7 @@ export function ScreenshotsPage({
                           "flex h-7 w-7 items-center justify-center rounded-lg border transition-colors",
                           isFav
                             ? "border-accent/60 bg-black/80 text-accent-bright"
-                            : "border-white/20 bg-black/65 text-white/75 opacity-0 hover:text-accent-bright group-hover:opacity-100",
+                            : "border-white/20 bg-black/65 text-white/75 opacity-0 hover:text-accent-bright group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100",
                         )}
                       >
                         <Star className={cn("h-3.5 w-3.5", isFav && "fill-current")} />
@@ -826,6 +889,7 @@ export function ScreenshotsPage({
                       onChange={(next) => onUpdateAlbums(item.id, next)}
                       onCreateAlbum={onCreateAlbum}
                       compact
+                      menuPlacement="top"
                     />
 
                     <button
@@ -983,10 +1047,13 @@ export function ScreenshotsPage({
                 {t("library.bulkAddTag")}
               </button>
             )}
+            <div ref={bulkAlbumsRef} className="flex items-center gap-1.5">
             <div className="relative">
               <button
                 type="button"
-                disabled={selectedItems.length === 0 || albums.length === 0}
+                aria-haspopup="menu"
+                aria-expanded={showBulkAlbum}
+                disabled={selectedItems.length === 0}
                 onClick={() => {
                   setShowBulkRemoveAlbum(false);
                   setShowBulkAlbum((prev) => !prev);
@@ -996,28 +1063,84 @@ export function ScreenshotsPage({
                 <FolderHeart className="h-3 w-3 text-accent-bright" />
                 {t("albums.bulkAdd")}
               </button>
-              {showBulkAlbum && albums.length > 0 && (
-                <div className="absolute bottom-full end-0 mb-1.5 w-48 rounded-xl border border-line-strong bg-[#151a23] p-1.5 shadow-2xl">
-                  {albums.map((alb) => (
-                    <button
-                      key={alb.id}
-                      type="button"
-                      onClick={() => {
-                        onBulkAddToAlbum(
-                          selectedItems.map((s) => s.id),
-                          alb.id,
-                        );
-                        setShowBulkAlbum(false);
+              {showBulkAlbum && (
+                <div
+                  role="menu"
+                  className="absolute bottom-full end-0 z-50 mb-1.5 w-56 rounded-xl border border-line-strong bg-[#151a23] p-2 shadow-2xl"
+                >
+                  {albums.length === 0 ? (
+                    <div className="space-y-1.5 px-1 py-1">
+                      <p className="text-[11px] text-ink-subtle">{t("albums.empty")}</p>
+                      <button
+                        type="button"
+                        onClick={() => bulkAlbumInputRef.current?.focus()}
+                        className="inline-flex w-full items-center justify-center gap-1 rounded-md border border-dashed border-accent/45 bg-accent-soft px-2 py-1 text-[11px] font-semibold text-accent-bright transition-colors hover:bg-accent/25"
+                      >
+                        <Plus className="h-3 w-3" />
+                        {t("albums.new")}
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="max-h-40 space-y-0.5 overflow-y-auto">
+                      {albums.map((alb) => (
+                        <button
+                          key={alb.id}
+                          type="button"
+                          onClick={() => {
+                            onBulkAddToAlbum(
+                              selectedItems.map((s) => s.id),
+                              alb.id,
+                            );
+                            setShowBulkAlbum(false);
+                          }}
+                          className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-ink hover:bg-elevated"
+                        >
+                          <span
+                            className="h-2.5 w-2.5 shrink-0 rounded-full"
+                            style={{ backgroundColor: alb.color }}
+                          />
+                          <span className="truncate">{alb.name}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <div className="mt-2 flex items-center gap-1 border-t border-line pt-2">
+                    <input
+                      ref={bulkAlbumInputRef}
+                      type="text"
+                      autoFocus={albums.length === 0}
+                      maxLength={32}
+                      value={bulkAlbumName}
+                      onChange={(e) => setBulkAlbumName(e.target.value)}
+                      onKeyDown={(e) => {
+                        e.stopPropagation();
+                        if (e.key === "Enter" && bulkAlbumName.trim()) {
+                          void onCreateAlbum(bulkAlbumName.trim());
+                          setBulkAlbumName("");
+                        } else if (e.key === "Escape") {
+                          e.preventDefault();
+                          setShowBulkAlbum(false);
+                        }
                       }}
-                      className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-ink hover:bg-elevated"
+                      placeholder={t("albums.namePlaceholder")}
+                      className="h-7 min-w-0 flex-1 rounded-md border border-line-strong bg-canvas px-2 text-[11px] text-ink placeholder:text-ink-subtle focus:border-accent/60 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      aria-label={t("albums.create")}
+                      onClick={() => {
+                        if (!bulkAlbumName.trim()) {
+                          bulkAlbumInputRef.current?.focus();
+                          return;
+                        }
+                        void onCreateAlbum(bulkAlbumName.trim());
+                        setBulkAlbumName("");
+                      }}
+                      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-accent text-[#141008]"
                     >
-                      <span
-                        className="h-2.5 w-2.5 shrink-0 rounded-full"
-                        style={{ backgroundColor: alb.color }}
-                      />
-                      <span className="truncate">{alb.name}</span>
+                      <Plus className="h-3.5 w-3.5" />
                     </button>
-                  ))}
+                  </div>
                 </div>
               )}
             </div>
@@ -1067,6 +1190,7 @@ export function ScreenshotsPage({
                 </div>
               )}
             </div>
+            </div>
             {confirmBulkDelete ? (
               <div className="flex items-center gap-1">
                 <button
@@ -1109,6 +1233,7 @@ export function ScreenshotsPage({
         <div
           role="dialog"
           aria-modal="true"
+          aria-label={previewScreenshot.fileName}
           onClick={handleClosePreview}
           className="fixed inset-0 z-50 flex flex-col bg-[#050608]/95 p-4"
         >

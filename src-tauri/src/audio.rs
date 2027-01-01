@@ -82,6 +82,21 @@ pub struct AudioBridge {
 }
 
 impl AudioBridge {
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn from_parts(
+        url: String,
+        format: AudioFormat,
+        handle: JoinHandle<()>,
+        stop_flag: Arc<AtomicBool>,
+    ) -> Self {
+        Self {
+            url,
+            format,
+            handle: Some(handle),
+            stop_flag,
+        }
+    }
+
     pub fn url(&self) -> &str {
         &self.url
     }
@@ -413,6 +428,7 @@ mod imp {
     }
 
     /// Probes mix format quickly before spawning FFmpeg so exact `-ar`/`-ac`/`-f` args match.
+    #[allow(dead_code)]
     pub fn probe_endpoint_format(
         loopback: bool,
         device_id: Option<&str>,
@@ -621,7 +637,6 @@ mod imp {
         session_t0_100ns: Arc<AtomicI64>,
         device_id: Option<String>,
     ) -> Result<AudioBridge, String> {
-        let format = probe_endpoint_format(loopback, device_id.as_deref())?;
         let listener = TcpListener::bind("127.0.0.1:0")
             .map_err(|err| format!("Failed to open audio loopback socket: {err}"))?;
         let port = listener
@@ -639,11 +654,37 @@ mod imp {
             "clipper-wasapi-mic"
         };
 
+        // Open and initialize IAudioClient once on the worker thread and send its format back
+        // so we avoid opening/closing a redundant throwaway client just to probe mix format.
+        let (fmt_tx, fmt_rx) = std::sync::mpsc::sync_channel::<Result<AudioFormat, String>>(1);
+
         let handle = thread::Builder::new()
             .name(thread_name.to_string())
             .spawn(move || {
                 let _com = ComGuard::init_mta();
                 crate::power::boost_realtime_capture_thread();
+
+                // Open and initialize IAudioClient once on the worker thread and send its format back
+                // without calling Start() yet so WASAPI does not buffer stale pre-t0 audio while FFmpeg spawns.
+                let initial = unsafe { open_client(loopback, device_id.as_deref()) }.and_then(
+                    |(client, raw_fmt)| {
+                        let capture: IAudioCaptureClient = unsafe { client.GetService() }
+                            .map_err(|e| format!("WASAPI GetService error: {e}"))?;
+                        Ok((client, capture, raw_fmt))
+                    },
+                );
+                let (init_client, init_capture, init_raw_fmt) = match initial {
+                    Ok(tuple) => tuple,
+                    Err(err) => {
+                        let _ = fmt_tx.send(Err(err));
+                        return;
+                    }
+                };
+                let format = init_raw_fmt.format;
+                if fmt_tx.send(Ok(format)).is_err() {
+                    return;
+                }
+                let mut active = Some((init_client, init_capture, init_raw_fmt));
 
                 // Wait for FFmpeg to connect (bounded timeout so orphaned threads never linger).
                 let accept_deadline = Instant::now() + Duration::from_secs(10);
@@ -656,7 +697,9 @@ mod imp {
                         Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
                             thread::sleep(Duration::from_millis(10));
                         }
-                        Err(_) => return,
+                        Err(_) => {
+                            return;
+                        }
                     }
                 };
                 drop(listener);
@@ -709,11 +752,6 @@ mod imp {
                     }
                     Some((client, capture, raw_fmt))
                 };
-
-                let mut active = open_active();
-                if active.is_none() {
-                    return;
-                }
                 let mut next_reopen_at = Instant::now() + REOPEN_RETRY_INTERVAL;
                 let mut last_discontinuity_log: Option<Instant> = None;
 
@@ -727,6 +765,16 @@ mod imp {
                 let mut send_buf = Vec::with_capacity(batch_bytes * 4);
                 let silence_buf = vec![0u8; max_pad_frames * frame_bytes];
                 let mut last_packet_at = Instant::now();
+                // Start the already-initialized WASAPI client right at t0 anchoring so zero stale
+                // pre-connect audio accumulates while FFmpeg initializes.
+                if let Some((ref client, _, _)) = active {
+                    if let Err(e) = unsafe { client.Start() } {
+                        crate::logger::warn(&format!(
+                            "Audio bridge ({thread_name}) failed to start client: {e}"
+                        ));
+                        active = None;
+                    }
+                }
                 let now_100ns = crate::power::qpc_now_100ns();
                 let t0_100ns = crate::power::anchor_session_t0(&session_t0_100ns, now_100ns);
                 let mut total_frames_sent: u64 = 0;
@@ -742,6 +790,8 @@ mod imp {
                         let chunk = gap_frames.min(max_pad_frames);
                         let bytes = chunk * frame_bytes;
                         if !write_pcm_resilient(&mut stream, &silence_buf[..bytes]) {
+                            let _ = stream.shutdown(std::net::Shutdown::Both);
+                            drop(stream);
                             if let Some((client, _, _)) = active.take() {
                                 let _ = unsafe { client.Stop() };
                             }
@@ -800,21 +850,25 @@ mod imp {
                             let frames_usize = frames_read as usize;
                             let is_silent = (flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32) != 0
                                 || data_ptr.is_null();
-                            if is_silent {
-                                let new_len = send_buf.len() + frames_usize * frame_bytes;
-                                send_buf.resize(new_len, 0);
-                            } else {
-                                convert_packet_bytes(
-                                    data_ptr.cast_const(),
-                                    frames_usize,
-                                    raw_fmt,
-                                    &mut send_buf,
-                                );
+                            if frames_usize > 0 {
+                                if is_silent {
+                                    let new_len = send_buf.len() + frames_usize * frame_bytes;
+                                    send_buf.resize(new_len, 0);
+                                } else {
+                                    convert_packet_bytes(
+                                        data_ptr.cast_const(),
+                                        frames_usize,
+                                        raw_fmt,
+                                        &mut send_buf,
+                                    );
+                                }
                             }
 
                             let _ = unsafe { capture.ReleaseBuffer(frames_read) };
-                            last_packet_at = Instant::now();
-                            read_any = true;
+                            if frames_usize > 0 {
+                                last_packet_at = Instant::now();
+                                read_any = true;
+                            }
                         }
                     } else if Instant::now() >= next_reopen_at {
                         next_reopen_at = Instant::now() + REOPEN_RETRY_INTERVAL;
@@ -860,6 +914,8 @@ mod imp {
                     if send_buf.len() >= batch_bytes {
                         let frames_in_chunk = (send_buf.len() / frame_bytes) as u64;
                         if !write_pcm_resilient(&mut stream, &send_buf) {
+                            let _ = stream.shutdown(std::net::Shutdown::Both);
+                            drop(stream);
                             if let Some((client, _, _)) = active.take() {
                                 let _ = unsafe { client.Stop() };
                             }
@@ -872,16 +928,24 @@ mod imp {
                     thread::sleep(POLL_SLEEP);
                 }
 
-                if !send_buf.is_empty() {
-                    let _ = write_pcm_resilient(&mut stream, &send_buf);
-                    send_buf.clear();
-                }
+                // Close the TCP socket immediately so FFmpeg receives clean EOF before WASAPI teardown.
+                let _ = stream.shutdown(std::net::Shutdown::Both);
+                drop(stream);
 
                 if let Some((client, _, _)) = active.take() {
                     let _ = unsafe { client.Stop() };
                 }
             })
             .map_err(|err| format!("Failed to start audio capture thread: {err}"))?;
+
+        let format = match fmt_rx.recv_timeout(Duration::from_secs(5)) {
+            Ok(res) => res?,
+            Err(_) => {
+                stop_flag.store(true, Ordering::SeqCst);
+                let _ = handle.join();
+                return Err("Timed out opening WASAPI audio client.".to_string());
+            }
+        };
 
         Ok(AudioBridge {
             url: format!("tcp://127.0.0.1:{port}"),

@@ -173,6 +173,9 @@ export function EditorPage({
   const audioPanelRef = useRef<HTMLDivElement | null>(null);
   const timelineRef = useRef<HTMLDivElement | null>(null);
   const shortcutsRef = useRef<HTMLDivElement | null>(null);
+  const shareBtnRef = useRef<HTMLButtonElement | null>(null);
+  const shareModalRef = useRef<HTMLDivElement | null>(null);
+  const shareWasOpenRef = useRef(false);
   const activeDragRef = useRef<
     "start" | "end" | "playhead" | "effect-start" | "effect-end" | "effect-band" | null
   >(null);
@@ -385,6 +388,10 @@ export function EditorPage({
   const singleFxActive =
     !isMultiTrack && audioMix.micEffect !== "off" && effectAudioPath.length > 0;
 
+  const activeVideoPath = clip?.path ?? "";
+  const effectiveCacheBust = Math.max(cacheBust, activeVideoPath ? (mediaVersions[activeVideoPath] ?? 0) : 0);
+  const activeVideoKey = `${activeVideoPath}:${effectiveCacheBust}:${reloadNonce}`;
+
   useEffect(() => {
     if (isMultiTrack) {
       syncedAudioRefs.current = [sysAudioRef.current, micAudioRef.current];
@@ -393,7 +400,7 @@ export function EditorPage({
     } else {
       syncedAudioRefs.current = [];
     }
-  });
+  }, [isMultiTrack, singleFxActive, effectAudioPath, timelineAssets?.systemAudioPath, editorMode, activeVideoKey]);
 
   const constraintRef = useRef<PlaybackRangeConstraint | null>(null);
   constraintRef.current = {
@@ -414,9 +421,6 @@ export function EditorPage({
     bindSeekListeners,
     resetSeekState,
   } = useVideoPlayback(videoRef, duration, constraintRef, syncedAudioRefs);
-
-  const activeVideoPath = clip?.path ?? "";
-  const activeVideoKey = `${activeVideoPath}:${cacheBust}:${reloadNonce}`;
 
   // Reset editor metadata/trim state when switching clips (never touches <video>.src).
   useEffect(() => {
@@ -525,7 +529,7 @@ export function EditorPage({
     return () => {
       cancelled = true;
     };
-  }, [clip?.path, cacheBust, editorMode]);
+  }, [clip?.path, effectiveCacheBust, editorMode]);
 
   // Render/fetch cached FFmpeg-processed preview audio (`_mic_hs2009.m4a` / `_mic_dogshit.m4a`).
   // Zero Web Audio / AudioContext nodes are attached so WebView2 never stutters or corrupts audio.
@@ -558,12 +562,12 @@ export function EditorPage({
     return () => {
       cancelled = true;
     };
-  }, [editorMode, clip?.path, cacheBust, audioMix.micEffect]);
+  }, [editorMode, clip?.path, effectiveCacheBust, audioMix.micEffect]);
 
   // Reset cached effect preview path whenever clip/overwrite changes.
   useEffect(() => {
     setEffectAudioPath("");
-  }, [clip?.path, cacheBust, editorMode]);
+  }, [clip?.path, effectiveCacheBust, editorMode]);
 
   // Sync native HTML5 volume, mute, and playback rate without Web Audio API distortion.
   useEffect(() => {
@@ -601,7 +605,7 @@ export function EditorPage({
       el.volume = Math.max(0, Math.min(1, volume * (audioMix.volumePct / 100)));
       el.muted = muted || volume === 0 || audioMix.volumePct === 0 || muteExportAudio;
     }
-  }, [volume, muted, audioMix, isMultiTrack, singleFxActive, effectAudioPath, playbackRate, muteExportAudio, clip?.path, editorMode, cacheBust]);
+  }, [volume, muted, audioMix, isMultiTrack, singleFxActive, effectAudioPath, playbackRate, muteExportAudio, clip?.path, editorMode, effectiveCacheBust]);
 
   useEffect(() => {
     const el = videoRef.current;
@@ -620,9 +624,9 @@ export function EditorPage({
     return () => document.removeEventListener("fullscreenchange", onFullscreenChange);
   }, []);
 
-  // Close shortcuts / audio popovers on outside click / Esc
+  // Close shortcuts / audio popovers / share modal on outside click / Esc
   useEffect(() => {
-    if (!shortcutsOpen && !audioPanelOpen) return;
+    if (!shortcutsOpen && !audioPanelOpen && !shareOpen) return;
     const onOutside = (event: MouseEvent) => {
       const target = event.target as Node;
       if (shortcutsOpen && shortcutsRef.current && !shortcutsRef.current.contains(target)) {
@@ -636,6 +640,7 @@ export function EditorPage({
       if (event.key === "Escape") {
         setShortcutsOpen(false);
         setAudioPanelOpen(false);
+        setShareOpen(false);
       }
     };
     document.addEventListener("mousedown", onOutside);
@@ -644,7 +649,24 @@ export function EditorPage({
       document.removeEventListener("mousedown", onOutside);
       window.removeEventListener("keydown", onEsc);
     };
-  }, [shortcutsOpen, audioPanelOpen]);
+  }, [shortcutsOpen, audioPanelOpen, shareOpen]);
+
+  // Move focus into the Share/Export modal on open so Space never flashes or re-triggers
+  // the background trigger button, and safely restore focus when it closes.
+  useEffect(() => {
+    if (shareOpen) {
+      shareWasOpenRef.current = true;
+      shareBtnRef.current?.blur();
+      const raf = window.requestAnimationFrame(() => {
+        shareModalRef.current?.focus({ preventScroll: true });
+      });
+      return () => window.cancelAnimationFrame(raf);
+    }
+    if (shareWasOpenRef.current) {
+      shareWasOpenRef.current = false;
+      shareBtnRef.current?.focus({ preventScroll: true });
+    }
+  }, [shareOpen]);
 
   const handleSplitAtPlayhead = useCallback(() => {
     if (duration <= 0) return;
@@ -711,6 +733,7 @@ export function EditorPage({
 
   // Keyboard shortcuts: Space, I, O, S, Del/Backspace, Ctrl+Z, ArrowLeft/Right, M
   useEffect(() => {
+    if (editorMode === "screenshot" || shareOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       const tag = target?.tagName;
@@ -771,11 +794,13 @@ export function EditorPage({
     clip,
     currentTime,
     duration,
+    editorMode,
     handleSplitAtPlayhead,
     handleToggleSelectedSegmentRemoved,
     handleUndo,
     seekTo,
     selectedSegmentId,
+    shareOpen,
     togglePlay,
     trimEnd,
     trimStart,
@@ -1166,21 +1191,21 @@ export function EditorPage({
   }
 
   const videoSrc = !releaseVideoForOverwrite
-    ? cacheBust > 0
-      ? `${toAssetUrl(clip.path)}?v=${cacheBust}`
+    ? effectiveCacheBust > 0
+      ? `${toAssetUrl(clip.path)}?v=${effectiveCacheBust}`
       : toAssetUrl(clip.path)
     : "";
 
   const filmstripUrl = timelineAssets?.filmstripPath
-    ? cacheBust > 0
-      ? `${toAssetUrl(timelineAssets.filmstripPath)}?v=${cacheBust}`
+    ? effectiveCacheBust > 0
+      ? `${toAssetUrl(timelineAssets.filmstripPath)}?v=${effectiveCacheBust}`
       : toAssetUrl(timelineAssets.filmstripPath)
     : "";
 
   const sysAudioUrl =
     isMultiTrack && timelineAssets?.systemAudioPath
-      ? cacheBust > 0
-        ? `${toAssetUrl(timelineAssets.systemAudioPath)}?v=${cacheBust}`
+      ? effectiveCacheBust > 0
+        ? `${toAssetUrl(timelineAssets.systemAudioPath)}?v=${effectiveCacheBust}`
         : toAssetUrl(timelineAssets.systemAudioPath)
       : "";
   const activeMicAudioPath =
@@ -1189,14 +1214,14 @@ export function EditorPage({
       : timelineAssets?.micAudioPath ?? "";
   const micAudioUrl =
     isMultiTrack && activeMicAudioPath
-      ? cacheBust > 0
-        ? `${toAssetUrl(activeMicAudioPath)}?v=${cacheBust}`
+      ? effectiveCacheBust > 0
+        ? `${toAssetUrl(activeMicAudioPath)}?v=${effectiveCacheBust}`
         : toAssetUrl(activeMicAudioPath)
       : "";
   const singleEffectAudioUrl =
     singleFxActive && effectAudioPath
-      ? cacheBust > 0
-        ? `${toAssetUrl(effectAudioPath)}?v=${cacheBust}`
+      ? effectiveCacheBust > 0
+        ? `${toAssetUrl(effectAudioPath)}?v=${effectiveCacheBust}`
         : toAssetUrl(effectAudioPath)
       : "";
 
@@ -1309,13 +1334,14 @@ export function EditorPage({
               onDoubleClick={() => void handleToggleFullscreen()}
               onLoadedMetadata={(e) => {
                 const dur = e.currentTarget.duration;
-                e.currentTarget.volume = isMultiTrack
+                const dryVideoMuted = isMultiTrack || singleFxActive;
+                e.currentTarget.volume = dryVideoMuted
                   ? 0
                   : Math.max(0, Math.min(1, volume * (audioMix.volumePct / 100)));
-                e.currentTarget.muted = isMultiTrack || muted || volume === 0 || muteExportAudio;
+                e.currentTarget.muted = dryVideoMuted || muted || volume === 0 || audioMix.volumePct === 0 || muteExportAudio;
                 e.currentTarget.playbackRate = playbackRate;
                 if (Number.isFinite(dur) && dur > 0) {
-                  const contentKey = `${activeVideoPath}:${cacheBust}`;
+                  const contentKey = `${activeVideoPath}:${effectiveCacheBust}`;
                   setDuration(dur);
                   if (loadedClipKeyRef.current !== contentKey) {
                     loadedClipKeyRef.current = contentKey;
@@ -1473,6 +1499,7 @@ export function EditorPage({
               sourceHeight={videoNaturalSize.h || clip.height || 1080}
               region={cropRegion}
               aspectRatio={cropAspect}
+              targetKey={activeVideoKey}
               effectActive={
                 (cropRegion.scope ?? "whole_clip") === "whole_clip" ||
                 isDraggingEffect ||
@@ -2574,9 +2601,13 @@ export function EditorPage({
 
             <div className="flex items-center gap-2">
               <button
+                ref={shareBtnRef}
                 type="button"
                 disabled={isTrimming || isExportingGif || netKeptDuration < MIN_TRIM_GAP_SECS}
-                onClick={() => setShareOpen(true)}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  setShareOpen(true);
+                }}
                 className={cn(
                   "inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors disabled:opacity-50",
                   shareOpen || isCustomExportSpeed || effectiveTargetMb
@@ -2615,10 +2646,22 @@ export function EditorPage({
 
           {shareOpen && (
             <div
+              ref={shareModalRef}
+              tabIndex={-1}
               role="dialog"
               aria-modal="true"
+              aria-labelledby="share-export-title"
               onClick={() => setShareOpen(false)}
-              className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+              onKeyDown={(e) => {
+                if (e.code === "Space") {
+                  const tag = (e.target as HTMLElement | null)?.tagName;
+                  if (tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "BUTTON" && tag !== "SELECT") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                  }
+                }
+              }}
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 outline-none"
             >
               <div
                 onClick={(e) => e.stopPropagation()}
@@ -2627,12 +2670,13 @@ export function EditorPage({
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <Share2 className="h-4 w-4 text-accent-bright" />
-                    <h2 className="text-sm font-semibold text-ink">
+                    <h2 id="share-export-title" className="text-sm font-semibold text-ink">
                       {t("editor.shareExportTitle")}
                     </h2>
                   </div>
                   <button
                     type="button"
+                    aria-label={t("common.close")}
                     onClick={() => setShareOpen(false)}
                     className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-canvas text-ink-muted hover:text-ink"
                   >
@@ -2911,7 +2955,12 @@ export function EditorPage({
             >
               {videoClips.map((item) => {
                 const selected = item.id === clip.id;
-                const thumb = item.thumbnailPath ? toAssetUrl(item.thumbnailPath) : "";
+                const thumbVer = mediaVersions[item.path] ?? (selected ? effectiveCacheBust : 0);
+                const thumb = item.thumbnailPath
+                  ? thumbVer > 0
+                    ? `${toAssetUrl(item.thumbnailPath)}?v=${thumbVer}`
+                    : toAssetUrl(item.thumbnailPath)
+                  : "";
                 return (
                   <button
                     key={item.id}

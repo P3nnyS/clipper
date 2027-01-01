@@ -67,6 +67,16 @@ pub fn video_media_kind_for_path(root_dir: &Path, media_path: &Path) -> MediaKin
     }
 }
 
+/// Resolves the output category folder for a new edited/compressed MP4 (`overwrite == false`):
+/// sources inside `recordings/` stay in `recordings/`; sources inside `clips/` or the legacy
+/// root folder write into `clips/`.
+pub fn video_output_dir_for_source(root_dir: &Path, source_path: &Path) -> PathBuf {
+    match video_media_kind_for_path(root_dir, source_path) {
+        MediaKind::Recording => recordings_subdir(root_dir),
+        _ => clips_subdir(root_dir),
+    }
+}
+
 fn strip_verbatim_prefix(path: &Path) -> PathBuf {
     #[cfg(windows)]
     {
@@ -212,9 +222,29 @@ fn rename_with_retry(from: &Path, to: &Path) -> std::io::Result<()> {
     Err(last_err.unwrap_or_else(|| std::io::Error::other("rename failed")))
 }
 
-fn metadata_cache() -> &'static Mutex<HashMap<PathBuf, CachedMediaEntry>> {
-    static CACHE: OnceLock<Mutex<HashMap<PathBuf, CachedMediaEntry>>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+struct MetadataCacheState {
+    entries: HashMap<PathBuf, CachedMediaEntry>,
+    last_sweep: Instant,
+}
+
+const METADATA_CACHE_SWEEP_INTERVAL: Duration = Duration::from_secs(60);
+
+fn metadata_cache() -> &'static Mutex<MetadataCacheState> {
+    static CACHE: OnceLock<Mutex<MetadataCacheState>> = OnceLock::new();
+    CACHE.get_or_init(|| {
+        Mutex::new(MetadataCacheState {
+            entries: HashMap::new(),
+            last_sweep: Instant::now(),
+        })
+    })
+}
+
+fn remove_metadata_cache_path(cache: &mut MetadataCacheState, target: &Path) {
+    let norm = strip_verbatim_prefix(target);
+    let needle = crate::library_meta::normalize_media_id_key(&norm.to_string_lossy());
+    cache
+        .entries
+        .retain(|k, _| crate::library_meta::normalize_media_id_key(&k.to_string_lossy()) != needle);
 }
 
 struct FailedThumbEntry {
@@ -246,7 +276,7 @@ fn probe_media_metadata_cached(
 ) -> MediaMetadata {
     let norm_key = strip_verbatim_prefix(clip_path);
     if let Ok(cache) = metadata_cache().lock() {
-        if let Some(entry) = cache.get(&norm_key) {
+        if let Some(entry) = cache.entries.get(&norm_key) {
             if entry.size_bytes == size_bytes && entry.modified_nanos == modified_nanos {
                 return entry.metadata.clone();
             }
@@ -255,10 +285,11 @@ fn probe_media_metadata_cached(
 
     let metadata = probe_media_metadata(ffmpeg_path, clip_path);
     if let Ok(mut cache) = metadata_cache().lock() {
-        if cache.len() > 64 {
-            cache.retain(|path, _| path.exists());
+        if cache.entries.len() > 256 && cache.last_sweep.elapsed() >= METADATA_CACHE_SWEEP_INTERVAL {
+            cache.entries.retain(|path, _| path.exists());
+            cache.last_sweep = Instant::now();
         }
-        cache.insert(
+        cache.entries.insert(
             norm_key,
             CachedMediaEntry {
                 size_bytes,
@@ -1165,13 +1196,25 @@ pub fn ensure_thumbnail(
     let thumb_path = thumbs_dir.join(format!("{stem}.jpg"));
 
     if !force_regenerate && thumb_path.is_file() {
-        return Some(thumb_path);
+        let thumb_fresh = match (std::fs::metadata(&thumb_path), std::fs::metadata(clip_path)) {
+            (Ok(tm), Ok(cm)) if tm.len() > 0 => {
+                file_modified_nanos(&cm) <= file_modified_nanos(&tm)
+            }
+            (Ok(tm), Err(_)) => tm.len() > 0,
+            _ => false,
+        };
+        if thumb_fresh {
+            return Some(thumb_path);
+        }
     }
 
     let norm_key = strip_verbatim_prefix(clip_path);
     let (size_bytes, modified_nanos) = std::fs::metadata(clip_path)
         .map(|m| (m.len(), file_modified_nanos(&m)))
         .unwrap_or((0, 0));
+    if size_bytes == 0 {
+        return None;
+    }
 
     if !force_regenerate {
         if let Ok(mut failed) = failed_thumbnail_cache().lock() {
@@ -1344,13 +1387,18 @@ pub fn build_clip_item(
         .unwrap_or(0);
 
     let media = probe_media_metadata_cached(ffmpeg_path, clip_path, size_bytes, modified_nanos);
-    let thumb = ensure_thumbnail(
-        ffmpeg_path,
-        clips_dir,
-        clip_path,
-        media.duration_secs,
-        force_thumbnail,
-    );
+    // Avoid repeatedly spawning thumbnail FFmpeg on unreadable/corrupted 0:00 files.
+    let thumb = if media.duration_secs <= 0.0 && media.width.is_none() {
+        None
+    } else {
+        ensure_thumbnail(
+            ffmpeg_path,
+            clips_dir,
+            clip_path,
+            media.duration_secs,
+            force_thumbnail,
+        )
+    };
 
     Ok(ClipItem {
         id: media_item_id(clips_dir, clip_path),
@@ -1585,24 +1633,58 @@ pub fn delete_clip(clips_dir: &Path, target_path: &Path) -> Result<(), String> {
     move_to_recycle_bin(&canonical)?;
     remove_cached_sidecars(clips_dir, &canonical);
     if let Ok(mut cache) = metadata_cache().lock() {
-        cache.remove(&strip_verbatim_prefix(&canonical));
-        cache.remove(&strip_verbatim_prefix(target_path));
+        remove_metadata_cache_path(&mut cache, &canonical);
+        remove_metadata_cache_path(&mut cache, target_path);
     }
     Ok(())
 }
 
-/// Removes the oldest clips (and matching `.thumbs/*.jpg` files) until total folder size
-/// fits within `max_storage_gb` (`0` = disabled). Never removes `protected_path`.
+/// Removes the oldest non-favorite clips (and matching `.thumbs/*.jpg` + `metadata_cache` entries)
+/// until total folder size fits within `max_storage_gb` (`0` = disabled). Never removes
+/// `protected_path` or IDs present in `favorite_ids`.
+#[allow(dead_code)]
 pub fn enforce_storage_limit_with_ids(
     clips_dir: &Path,
     max_storage_gb: u32,
     protected_path: Option<&Path>,
 ) -> Vec<String> {
+    enforce_storage_limit_with_favorites(clips_dir, max_storage_gb, false, protected_path, None)
+}
+
+#[allow(dead_code)]
+pub fn enforce_storage_limit_with_options(
+    clips_dir: &Path,
+    max_storage_gb: u32,
+    include_screenshots: bool,
+    protected_path: Option<&Path>,
+) -> Vec<String> {
+    enforce_storage_limit_with_favorites(
+        clips_dir,
+        max_storage_gb,
+        include_screenshots,
+        protected_path,
+        None,
+    )
+}
+
+pub fn enforce_storage_limit_with_favorites(
+    clips_dir: &Path,
+    max_storage_gb: u32,
+    include_screenshots: bool,
+    protected_path: Option<&Path>,
+    favorite_ids: Option<&std::collections::HashSet<String>>,
+) -> Vec<String> {
     if max_storage_gb == 0 {
         return Vec::new();
     }
     let limit_bytes = u64::from(max_storage_gb) * 1024 * 1024 * 1024;
-    enforce_storage_limit_bytes_with_ids(clips_dir, limit_bytes, protected_path)
+    enforce_storage_limit_bytes_with_favorites(
+        clips_dir,
+        limit_bytes,
+        include_screenshots,
+        protected_path,
+        favorite_ids,
+    )
 }
 
 #[cfg(test)]
@@ -1614,19 +1696,50 @@ pub fn enforce_storage_limit_bytes(
     enforce_storage_limit_bytes_with_ids(clips_dir, limit_bytes, protected_path).len()
 }
 
+#[cfg(test)]
 pub fn enforce_storage_limit_bytes_with_ids(
     clips_dir: &Path,
     limit_bytes: u64,
     protected_path: Option<&Path>,
 ) -> Vec<String> {
+    enforce_storage_limit_bytes_with_options(clips_dir, limit_bytes, false, protected_path)
+}
+
+#[cfg(test)]
+pub fn enforce_storage_limit_bytes_with_options(
+    clips_dir: &Path,
+    limit_bytes: u64,
+    include_screenshots: bool,
+    protected_path: Option<&Path>,
+) -> Vec<String> {
+    enforce_storage_limit_bytes_with_favorites(
+        clips_dir,
+        limit_bytes,
+        include_screenshots,
+        protected_path,
+        None,
+    )
+}
+
+pub fn enforce_storage_limit_bytes_with_favorites(
+    clips_dir: &Path,
+    limit_bytes: u64,
+    include_screenshots: bool,
+    protected_path: Option<&Path>,
+    favorite_ids: Option<&std::collections::HashSet<String>>,
+) -> Vec<String> {
     if !clips_dir.exists() {
         return Vec::new();
     }
-    let scan_dirs = [
+    let mut scan_dirs = vec![
         clips_dir.to_path_buf(),
         clips_subdir(clips_dir),
         recordings_subdir(clips_dir),
     ];
+    if include_screenshots {
+        scan_dirs.push(screenshots_subdir(clips_dir));
+        scan_dirs.push(exports_subdir(clips_dir));
+    }
     let protected_canon = protected_path.and_then(|p| p.canonicalize().ok());
     let mut files: Vec<(PathBuf, u64, std::time::SystemTime)> = Vec::new();
     let mut total_bytes: u64 = 0;
@@ -1644,7 +1757,15 @@ pub fn enforce_storage_limit_bytes_with_ids(
                 continue;
             };
             let lower = name.to_lowercase();
-            if !lower.ends_with(".mp4") || lower.ends_with(".part.mp4") {
+            if lower.contains(".part.") {
+                continue;
+            }
+            let eligible = if include_screenshots {
+                lower.ends_with(".mp4") || lower.ends_with(".png") || lower.ends_with(".gif")
+            } else {
+                lower.ends_with(".mp4")
+            };
+            if !eligible {
                 continue;
             }
             if let Ok(meta) = entry.metadata() {
@@ -1679,8 +1800,16 @@ pub fn enforce_storage_limit_bytes_with_ids(
             }
         }
         let id = media_item_id(clips_dir, &path);
+        if let Some(favs) = favorite_ids {
+            if favs.contains(&crate::library_meta::normalize_media_id_key(&id)) {
+                continue;
+            }
+        }
         if std::fs::remove_file(&path).is_ok() {
             remove_cached_sidecars(clips_dir, &path);
+            if let Ok(mut cache) = metadata_cache().lock() {
+                remove_metadata_cache_path(&mut cache, &path);
+            }
             total_bytes = total_bytes.saturating_sub(size);
             removed_ids.push(id);
         }
@@ -2030,9 +2159,9 @@ pub fn trim_clip_with_mode(
         // Keep caller's display path format (without Windows `\\?\` verbatim prefix).
         strip_verbatim_prefix(source_path)
     } else {
-        let target_dir = clips_subdir(clips_dir);
+        let target_dir = video_output_dir_for_source(clips_dir, &canonical_source);
         std::fs::create_dir_all(&target_dir)
-            .map_err(|err| format!("Failed to create clips folder: {err}"))?;
+            .map_err(|err| format!("Failed to create output folder: {err}"))?;
         generate_trimmed_path(&target_dir, &canonical_source, target_size_mb)
     };
 
@@ -2210,8 +2339,8 @@ pub fn trim_clip_with_mode(
         let _ = std::fs::remove_file(&backup);
         remove_cached_sidecars(clips_dir, &dest_path);
         if let Ok(mut cache) = metadata_cache().lock() {
-            cache.remove(&strip_verbatim_prefix(&dest_path));
-            cache.remove(&strip_verbatim_prefix(source_path));
+            remove_metadata_cache_path(&mut cache, &dest_path);
+            remove_metadata_cache_path(&mut cache, source_path);
         }
     } else {
         rename_with_retry(&tmp_output, &dest_path).map_err(|err| {
@@ -3143,6 +3272,104 @@ mod tests {
     }
 
     #[test]
+    fn storage_limit_respects_include_screenshots_flag() {
+        let nonce = unique_temp_nonce();
+        let root = std::env::temp_dir().join(format!("clipper_storage_scope_{nonce}"));
+        let clips = clips_subdir(&root);
+        let shots = screenshots_subdir(&root);
+        let exports = exports_subdir(&root);
+        std::fs::create_dir_all(&clips).unwrap();
+        std::fs::create_dir_all(&shots).unwrap();
+        std::fs::create_dir_all(&exports).unwrap();
+
+        let old_shot = shots.join("Old_Shot.png");
+        let old_gif = exports.join("Old_Clip.gif");
+        let new_mp4 = clips.join("New_Clip.mp4");
+        std::fs::write(&old_shot, vec![1u8; 5_000]).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&old_gif, vec![2u8; 5_000]).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&new_mp4, vec![3u8; 5_000]).unwrap();
+
+        // When disabled, screenshots and GIFs are excluded from the budget.
+        let removed_off = enforce_storage_limit_bytes_with_options(&root, 6_000, false, Some(&new_mp4));
+        assert!(removed_off.is_empty());
+        assert!(old_shot.is_file());
+        assert!(old_gif.is_file());
+
+        // When enabled, oldest PNG/GIF files are pruned to fit the 6 KB budget while protecting new_mp4.
+        let removed_on = enforce_storage_limit_bytes_with_options(&root, 6_000, true, Some(&new_mp4));
+        assert_eq!(removed_on.len(), 2);
+        assert!(!old_shot.exists());
+        assert!(!old_gif.exists());
+        assert!(new_mp4.is_file());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn storage_limit_protects_favorites_and_cleans_sidecars_and_cache() {
+        let nonce = unique_temp_nonce();
+        let root = std::env::temp_dir().join(format!("clipper_storage_fav_{nonce}"));
+        let clips = clips_subdir(&root);
+        let thumbs = clips.join(THUMBS_DIR_NAME);
+        std::fs::create_dir_all(&thumbs).unwrap();
+
+        let fav_clip = clips.join("Old_Favorite.mp4");
+        let old_clip = clips.join("Old_Regular.mp4");
+        let new_clip = clips.join("New_Regular.mp4");
+        let old_thumb = thumbs.join("Old_Regular.jpg");
+        let fav_thumb = thumbs.join("Old_Favorite.jpg");
+        std::fs::write(&fav_clip, vec![1u8; 5_000]).unwrap();
+        std::fs::write(&fav_thumb, b"fav_thumb").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&old_clip, vec![2u8; 5_000]).unwrap();
+        std::fs::write(&old_thumb, b"old_thumb").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&new_clip, vec![3u8; 5_000]).unwrap();
+
+        // Seed metadata_cache for old_clip and verify eviction on storage cap pruning.
+        if let Ok(mut cache) = metadata_cache().lock() {
+            cache.entries.insert(
+                strip_verbatim_prefix(&old_clip),
+                CachedMediaEntry {
+                    size_bytes: 5_000,
+                    modified_nanos: 1,
+                    metadata: MediaMetadata::default(),
+                },
+            );
+        }
+
+        let mut favs = std::collections::HashSet::new();
+        favs.insert(crate::library_meta::normalize_media_id_key(
+            &media_item_id(&root, &fav_clip),
+        ));
+
+        let removed = enforce_storage_limit_bytes_with_favorites(
+            &root,
+            10_500,
+            false,
+            Some(&new_clip),
+            Some(&favs),
+        );
+        assert_eq!(removed.len(), 1);
+        assert_eq!(removed[0], media_item_id(&root, &old_clip));
+        assert!(fav_clip.is_file(), "favorite clip must be preserved");
+        assert!(fav_thumb.is_file(), "favorite thumbnail must be preserved");
+        assert!(!old_clip.exists(), "oldest non-favorite clip must be pruned");
+        assert!(!old_thumb.exists(), "pruned clip thumbnail must be removed");
+        assert!(new_clip.is_file());
+        if let Ok(cache) = metadata_cache().lock() {
+            assert!(
+                !cache.entries.contains_key(&strip_verbatim_prefix(&old_clip)),
+                "pruned clip must be removed from metadata_cache"
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn delete_clip_rejects_directories_non_media_and_thumbs() {
         let nonce = unique_temp_nonce();
         let root = std::env::temp_dir().join(format!("clipper_delete_guard_{nonce}"));
@@ -3164,6 +3391,117 @@ mod tests {
         assert!(delete_clip(&root, &txt).is_err());
         assert!(delete_clip(&root, &thumb_png).is_err());
         assert!(is_allowed_media_delete_path(&root, &valid_mp4.canonicalize().unwrap()).is_ok());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn saves_edited_and_compressed_videos_into_source_category_folder() {
+        let nonce = unique_temp_nonce();
+        let root = std::env::temp_dir().join(format!("clipper_category_out_{nonce}"));
+        let clips = clips_subdir(&root);
+        let recs = recordings_subdir(&root);
+        std::fs::create_dir_all(&clips).unwrap();
+        std::fs::create_dir_all(&recs).unwrap();
+
+        let rec_src = recs.join("javaw_2027-01-01_20-51-18.mp4");
+        let clip_src = clips.join("cs2_2027-01-01_20-51-18.mp4");
+        let legacy_src = root.join("legacy_clip.mp4");
+
+        // Pure path resolution checks for normal trim & Target Size exports.
+        let rec_out_dir = video_output_dir_for_source(&root, &rec_src);
+        assert_eq!(rec_out_dir, recs);
+        let rec_trim = generate_trimmed_path(&rec_out_dir, &rec_src, None);
+        let rec_20mb = generate_trimmed_path(&rec_out_dir, &rec_src, Some(20.0));
+        assert_eq!(rec_trim.parent(), Some(recs.as_path()));
+        assert_eq!(rec_20mb.parent(), Some(recs.as_path()));
+        assert!(rec_20mb.file_name().unwrap().to_string_lossy().ends_with("_20mb.mp4"));
+        assert_eq!(video_media_kind_for_path(&root, &rec_trim), MediaKind::Recording);
+        assert_eq!(video_media_kind_for_path(&root, &rec_20mb), MediaKind::Recording);
+
+        let clip_out_dir = video_output_dir_for_source(&root, &clip_src);
+        assert_eq!(clip_out_dir, clips);
+        let clip_trim = generate_trimmed_path(&clip_out_dir, &clip_src, None);
+        assert_eq!(clip_trim.parent(), Some(clips.as_path()));
+        assert_eq!(video_media_kind_for_path(&root, &clip_trim), MediaKind::Video);
+
+        let legacy_out_dir = video_output_dir_for_source(&root, &legacy_src);
+        assert_eq!(legacy_out_dir, clips);
+        let legacy_trim = generate_trimmed_path(&legacy_out_dir, &legacy_src, Some(10.0));
+        assert_eq!(legacy_trim.parent(), Some(clips.as_path()));
+        assert_eq!(video_media_kind_for_path(&root, &legacy_trim), MediaKind::Video);
+
+        // End-to-end FFmpeg trim check for both recordings/ and clips/ sources.
+        if let Some(ffmpeg_path) = crate::ffmpeg::resolve_sidecar_path() {
+            let gen = Command::new(&ffmpeg_path)
+                .args([
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-y",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "color=c=green:s=320x180:r=15:d=2",
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "ultrafast",
+                    "-pix_fmt",
+                    "yuv420p",
+                ])
+                .arg(&rec_src)
+                .status()
+                .unwrap();
+            assert!(gen.success());
+            std::fs::copy(&rec_src, &clip_src).unwrap();
+
+            let rec_item = trim_clip_with_mode(
+                &ffmpeg_path,
+                &root,
+                &rec_src,
+                0.0,
+                1.0,
+                false,
+                TrimMode::LosslessCopy,
+                EncoderKind::Libx264,
+                30,
+                QualityProfile::Balanced,
+                None,
+                true,
+                None,
+                None,
+                1.0,
+                None,
+                false,
+            )
+            .unwrap();
+            assert_eq!(rec_item.media_kind, MediaKind::Recording);
+            assert_eq!(Path::new(&rec_item.path).parent(), Some(recs.as_path()));
+
+            let clip_item = trim_clip_with_mode(
+                &ffmpeg_path,
+                &root,
+                &clip_src,
+                0.0,
+                1.0,
+                false,
+                TrimMode::LosslessCopy,
+                EncoderKind::Libx264,
+                30,
+                QualityProfile::Balanced,
+                None,
+                true,
+                None,
+                None,
+                1.0,
+                None,
+                false,
+            )
+            .unwrap();
+            assert_eq!(clip_item.media_kind, MediaKind::Video);
+            assert_eq!(Path::new(&clip_item.path).parent(), Some(clips.as_path()));
+        }
 
         let _ = std::fs::remove_dir_all(&root);
     }

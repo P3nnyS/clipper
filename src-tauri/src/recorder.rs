@@ -62,7 +62,8 @@ const PRUNE_INTERVAL: Duration = Duration::from_millis(1000);
 const STALE_STARTUP_GRACE: Duration = Duration::from_millis(4500);
 const STALE_BUFFER_TIMEOUT: Duration = Duration::from_secs(5);
 const HEALTHY_RECOVERY_RESET: Duration = Duration::from_secs(10);
-const GRACEFUL_STOP_TIMEOUT: Duration = Duration::from_millis(2500);
+const GRACEFUL_STOP_TIMEOUT: Duration = Duration::from_millis(3500);
+const MANUAL_GRACEFUL_STOP_TIMEOUT: Duration = Duration::from_secs(20);
 const STARTUP_HEALTH_CHECK: Duration = Duration::from_millis(650);
 
 /// Snapshot of ring-buffer directory progress across all active and completed segments.
@@ -295,6 +296,7 @@ struct RunningSession {
     started_instant: Instant,
     _timer_guard: HighResTimerGuard,
     pid: u32,
+    is_manual: bool,
     terminated: bool,
 }
 
@@ -305,13 +307,30 @@ impl RunningSession {
         self.video_stop.store(true, Ordering::SeqCst);
         self.audio_stop.store(true, Ordering::SeqCst);
 
+        // 1. Signal FFmpeg to finish cleanly via stdin `q`.
         if let Some(mut stdin) = self.child.stdin.take() {
             let _ = stdin.write_all(b"q\n");
             let _ = stdin.flush();
             drop(stdin);
         }
 
-        let deadline = Instant::now() + GRACEFUL_STOP_TIMEOUT;
+        // 2. Close all TCP input bridges BEFORE waiting on FFmpeg so every demuxer input
+        //    (video MPEG-TS + per-app/system PCM + mic PCM) receives an immediate clean EOF.
+        if let Some(mut bridge) = self.video_bridge.take() {
+            bridge.stop();
+        }
+        for bridge in &mut self.audio_bridges {
+            bridge.stop();
+        }
+
+        // 3. Give FFmpeg generous time (20s for manual MP4 flush, 3.5s for ring buffer)
+        //    so it never gets killed while flushing the final fragment or container trailers.
+        let timeout = if self.is_manual {
+            MANUAL_GRACEFUL_STOP_TIMEOUT
+        } else {
+            GRACEFUL_STOP_TIMEOUT
+        };
+        let deadline = Instant::now() + timeout;
         let exited = loop {
             match self.child.try_wait() {
                 Ok(Some(_)) => break true,
@@ -323,16 +342,20 @@ impl RunningSession {
         };
 
         if !exited {
+            let tail = self.format_stderr_tail().unwrap_or_default();
+            crate::logger::warn(&format!(
+                "FFmpeg (pid={}, manual={}) did not exit within {}ms; killing.{}",
+                self.pid,
+                self.is_manual,
+                timeout.as_millis(),
+                if tail.is_empty() {
+                    String::new()
+                } else {
+                    format!(" stderr: {tail}")
+                }
+            ));
             let _ = self.child.kill();
             let _ = self.child.wait();
-        }
-
-        if let Some(mut bridge) = self.video_bridge.take() {
-            bridge.stop();
-        }
-
-        for bridge in &mut self.audio_bridges {
-            bridge.stop();
         }
 
         if let Some(handle) = self.stderr_thread.take() {
@@ -406,6 +429,7 @@ pub struct RecorderManager {
     consecutive_empty_failures: AtomicU32,
     privacy_masked: Arc<AtomicBool>,
     privacy_mask_state: Arc<crate::privacy_mask::PrivacyMaskState>,
+    per_app_audio_state: Arc<crate::per_app_audio::PerAppAudioMixerState>,
     user_paused: AtomicBool,
     paused_tail_saved: AtomicBool,
     op_lock: tokio::sync::Mutex<()>,
@@ -423,6 +447,7 @@ impl RecorderManager {
             consecutive_empty_failures: AtomicU32::new(0),
             privacy_masked: Arc::new(AtomicBool::new(false)),
             privacy_mask_state: Arc::new(crate::privacy_mask::PrivacyMaskState::new()),
+            per_app_audio_state: Arc::new(crate::per_app_audio::PerAppAudioMixerState::default()),
             user_paused: AtomicBool::new(false),
             paused_tail_saved: AtomicBool::new(false),
             op_lock: tokio::sync::Mutex::new(()),
@@ -436,6 +461,10 @@ impl RecorderManager {
 
     pub fn privacy_mask_state(&self) -> Arc<crate::privacy_mask::PrivacyMaskState> {
         Arc::clone(&self.privacy_mask_state)
+    }
+
+    pub fn per_app_audio_state(&self) -> Arc<crate::per_app_audio::PerAppAudioMixerState> {
+        Arc::clone(&self.per_app_audio_state)
     }
 
     pub fn active_backend(&self) -> Option<CaptureBackend> {
@@ -1055,19 +1084,12 @@ fn build_audio_filter_and_map(
         [sys, mic] if multi_track => {
             let sys_filters = build_channel_gain_filters(*sys);
             let mic_filters = build_channel_gain_filters(*mic);
-            let needs_mix_limiter =
-                sys.volume_pct > 100 || mic.volume_pct > 100 || (mic.is_mic && mic.boost_enabled);
-            let mix_limiter = if needs_mix_limiter {
-                ",alimiter=level=disabled:limit=0.95"
-            } else {
-                ""
-            };
+            // Always apply transparent peak limiter on Track 1 (Mix) so simultaneous loud game +
+            // mic audio never hard-clips while remaining untouched at normal levels.
             let chains = vec![
                 format!("[1:a]aresample=async=1:first_pts=0{sys_filters},asplit=2[sys_m][sys_t]"),
                 format!("[2:a]aresample=async=1:first_pts=0{mic_filters},asplit=2[mic_m][mic_t]"),
-                format!(
-                    "[sys_m][mic_m]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0{mix_limiter}[a_mix]"
-                ),
+                "[sys_m][mic_m]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0,alimiter=level=disabled:limit=0.98:attack=2:release=40[a_mix]".to_string(),
             ];
             (
                 chains,
@@ -1117,7 +1139,9 @@ fn build_ffmpeg_args_impl(
     backend: CaptureBackend,
     output_idx: u32,
     monitor_resolution: Option<(u32, u32)>,
+    monitor_rect: Option<(i32, i32, u32, u32)>,
     encoder_kind: EncoderKind,
+    video_codec: crate::settings::VideoCodec,
     settings: &AppSettings,
     capture_fps: u32,
     native_video_url: Option<&str>,
@@ -1172,9 +1196,20 @@ fn build_ffmpeg_args_impl(
                 fps.to_string(),
                 "-draw_mouse".to_string(),
                 "1".to_string(),
-                "-i".to_string(),
-                "desktop".to_string(),
             ]);
+            if let Some((ox, oy, w, h)) = monitor_rect {
+                let even_w = (w & !1).max(2);
+                let even_h = (h & !1).max(2);
+                args.extend([
+                    "-offset_x".to_string(),
+                    ox.to_string(),
+                    "-offset_y".to_string(),
+                    oy.to_string(),
+                    "-video_size".to_string(),
+                    format!("{even_w}x{even_h}"),
+                ]);
+            }
+            args.extend(["-i".to_string(), "desktop".to_string()]);
         }
     }
 
@@ -1210,7 +1245,7 @@ fn build_ffmpeg_args_impl(
                 format!("[0:v]hwdownload,format=bgra,fps={fps},format={target_pix}[vout]")
             }
             CaptureBackend::Gdigrab => {
-                format!("[0:v]scale='min(1920,iw)':-2,fps={fps},format={target_pix}[vout]")
+                format!("[0:v]fps={fps},format={target_pix}[vout]")
             }
         };
         filter_chains.push(vf);
@@ -1235,13 +1270,18 @@ fn build_ffmpeg_args_impl(
         // Native WGC MFT outputs real-clock H.264 wrapped in MPEG-TS (90 kHz QPC PTS/PCR,
         // 1s IDR keyframes). Preserve hardware timestamps untouched via `-fps_mode passthrough`
         // and apply lossless BT.709 VUI + AUD metadata tagging.
+        let bsf = if video_codec == crate::settings::VideoCodec::Hevc {
+            "hevc_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1:video_full_range_flag=0:aud=insert"
+        } else {
+            "h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1:video_full_range_flag=0:aud=insert"
+        };
         args.extend([
             "-c:v".to_string(),
             "copy".to_string(),
             "-fps_mode".to_string(),
             "passthrough".to_string(),
             "-bsf:v".to_string(),
-            "h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1:video_full_range_flag=0:aud=insert".to_string(),
+            bsf.to_string(),
         ]);
     } else {
         // Lock strict constant frame rate across FFmpeg capture backends (including zero-copy D3D11 NVENC).
@@ -1252,8 +1292,9 @@ fn build_ffmpeg_args_impl(
             fps.to_string(),
         ]);
 
-        args.extend(encoder::build_encoder_args(
+        args.extend(encoder::build_encoder_args_for_codec(
             encoder_kind,
+            video_codec,
             fps,
             SEGMENT_DURATION_SECS,
             settings.quality_profile,
@@ -1283,11 +1324,17 @@ fn build_ffmpeg_args_impl(
     }
 
     if let Some(manual_path) = manual_mp4_path {
+        // Write crash-safe Fragmented MP4 with immediate packet flushing during live capture so
+        // every completed 1s keyframe fragment is flushed straight to disk (even sudden power
+        // loss or process kill never yields a 0:00 missing-moov file). On clean stop,
+        // `finalize_manual_recording_file` losslessly remuxes to `+faststart`.
         args.extend([
+            "-flush_packets".to_string(),
+            "1".to_string(),
             "-f".to_string(),
             "mp4".to_string(),
             "-movflags".to_string(),
-            "+faststart".to_string(),
+            "+frag_keyframe+empty_moov+default_base_moof".to_string(),
             manual_path.to_string_lossy().into_owned(),
         ]);
     } else {
@@ -1350,6 +1397,7 @@ fn spawn_session_target(
         None,
         None,
         None,
+        None,
     )
 }
 
@@ -1369,6 +1417,7 @@ fn spawn_session_target_with_canvas(
     overlay_source: Option<Arc<crate::input_overlay::InputOverlayFrameSource>>,
     privacy_masked: Option<Arc<AtomicBool>>,
     privacy_mask_state: Option<Arc<crate::privacy_mask::PrivacyMaskState>>,
+    per_app_audio_state: Option<Arc<crate::per_app_audio::PerAppAudioMixerState>>,
 ) -> Result<RunningSession, String> {
     if manual_mp4_path.is_none() {
         std::fs::create_dir_all(temp_buffer_dir)
@@ -1396,6 +1445,7 @@ fn spawn_session_target_with_canvas(
                 fps: capture_fps.clamp(15, 120),
                 segment_duration_secs: SEGMENT_DURATION_SECS,
                 quality_profile: settings.quality_profile,
+                codec: settings.video_codec,
                 draw_mouse: true,
                 overlay_source,
                 privacy_masked,
@@ -1415,9 +1465,39 @@ fn spawn_session_target_with_canvas(
     let mut has_mic = false;
 
     if settings.system_audio_enabled {
-        if let Ok(bridge) =
-            audio::start_system_audio_bridge(Arc::clone(&audio_stop), Arc::clone(&session_t0_100ns))
-        {
+        let mut sys_bridge = None;
+        if settings.per_app_audio_enabled {
+            let mixer_state = per_app_audio_state.unwrap_or_else(|| {
+                Arc::new(crate::per_app_audio::PerAppAudioMixerState::new(
+                    settings.per_app_audio_rules.clone(),
+                    settings.per_app_auto_include_new_apps,
+                ))
+            });
+            mixer_state.update(
+                settings.per_app_audio_rules.clone(),
+                settings.per_app_auto_include_new_apps,
+            );
+            match crate::per_app_audio::start_per_app_audio_bridge(
+                Arc::clone(&audio_stop),
+                Arc::clone(&session_t0_100ns),
+                mixer_state,
+            ) {
+                Ok(bridge) => sys_bridge = Some(bridge),
+                Err(err) => {
+                    crate::logger::warn(&format!(
+                        "Per-App Audio unavailable ({err}); falling back to standard System Loopback."
+                    ));
+                }
+            }
+        }
+        if sys_bridge.is_none() {
+            sys_bridge = audio::start_system_audio_bridge(
+                Arc::clone(&audio_stop),
+                Arc::clone(&session_t0_100ns),
+            )
+            .ok();
+        }
+        if let Some(bridge) = sys_bridge {
             audio_bridges.push(bridge);
             audio_inputs.push(AudioInputSpec::sys(settings.system_audio_volume_pct));
             has_system = true;
@@ -1440,12 +1520,24 @@ fn spawn_session_target_with_canvas(
         }
     }
 
+    let gdigrab_rect = if matches!(backend, CaptureBackend::Gdigrab) {
+        let mons = monitor::list_monitors();
+        mons.iter()
+            .find(|m| m.output_idx == output_idx)
+            .or_else(|| mons.first())
+            .map(|m| (m.left, m.top, m.width, m.height))
+    } else {
+        None
+    };
+
     let output_pattern = temp_buffer_dir.join("seg_%06d.ts");
     let args = build_ffmpeg_args_impl(
         backend,
         output_idx,
         effective_res,
+        gdigrab_rect,
         encoder_kind,
+        settings.video_codec,
         settings,
         capture_fps,
         video_bridge.as_ref().map(|b| b.url()),
@@ -1538,6 +1630,7 @@ fn spawn_session_target_with_canvas(
         started_instant: Instant::now(),
         _timer_guard: timer_guard,
         pid,
+        is_manual: manual_mp4_path.is_some(),
         terminated: false,
     })
 }
@@ -1868,7 +1961,13 @@ async fn start_recording_internal_locked(
             };
             let dims = target_mon.map(|m| (m.width, m.height));
             let canvas_ov = if is_auto {
-                canvas_mon.and_then(|m| crate::native_capture::physical_monitor_size(m.output_idx))
+                canvas_mon.and_then(|m| {
+                    if m.native_width >= 64 && m.native_height >= 64 {
+                        Some((m.native_width & !1, m.native_height & !1))
+                    } else {
+                        crate::native_capture::physical_monitor_size(m.output_idx)
+                    }
+                })
             } else {
                 None
             };
@@ -1921,20 +2020,58 @@ async fn start_recording_internal_locked(
         .try_state::<crate::input_overlay::InputOverlayManager>()
         .map(|m| m.frame_source());
     let privacy_mask_state = Some(recorder.privacy_mask_state());
+    let per_app_audio_state = Some(recorder.per_app_audio_state());
+
+    if settings.per_app_audio_enabled && !recorder.per_app_audio_state().is_supported() {
+        let _ = app.emit(
+            RECORDER_NOTICE_EVENT,
+            build_recorder_notice(
+                "per_app_fallback",
+                "Per-App Audio unsupported",
+                "Windows 10 Build 19041+ required — using standard System Loopback.",
+            ),
+        );
+    }
 
     let start_result = tokio::task::spawn_blocking(move || -> Result<RunningSession, String> {
-        let mut attempts: Vec<(CaptureBackend, EncoderKind)> = vec![
-            (CaptureBackend::NativeWgc, encoder_kind),
-            (CaptureBackend::Ddagrab, encoder_kind),
-            (CaptureBackend::Gdigrab, encoder_kind),
+        let req_codec = settings.video_codec;
+        let mut attempts: Vec<(CaptureBackend, EncoderKind, crate::settings::VideoCodec)> = vec![
+            (CaptureBackend::NativeWgc, encoder_kind, req_codec),
         ];
+        if req_codec != crate::settings::VideoCodec::H264 {
+            attempts.push((
+                CaptureBackend::NativeWgc,
+                encoder_kind,
+                crate::settings::VideoCodec::H264,
+            ));
+        }
+        attempts.push((CaptureBackend::Ddagrab, encoder_kind, req_codec));
+        attempts.push((CaptureBackend::Gdigrab, encoder_kind, req_codec));
         if encoder_kind.is_hardware() {
-            attempts.push((CaptureBackend::Ddagrab, EncoderKind::Libx264));
-            attempts.push((CaptureBackend::Gdigrab, EncoderKind::Libx264));
+            attempts.push((
+                CaptureBackend::Ddagrab,
+                EncoderKind::Libx264,
+                crate::settings::VideoCodec::H264,
+            ));
+            attempts.push((
+                CaptureBackend::Gdigrab,
+                EncoderKind::Libx264,
+                crate::settings::VideoCodec::H264,
+            ));
         }
         let mut last_err = String::from("Failed to start capture.");
 
-        for (backend, enc) in attempts {
+        for (backend, enc, codec) in attempts {
+            if req_codec != crate::settings::VideoCodec::H264
+                && codec == crate::settings::VideoCodec::H264
+            {
+                crate::logger::warn(&format!(
+                    "Requested video codec {:?} unavailable on {:?}; falling back to H.264.",
+                    req_codec, backend
+                ));
+            }
+            let mut attempt_settings = settings.clone();
+            attempt_settings.video_codec = codec;
             match spawn_session_target_with_canvas(
                 &ffmpeg_path,
                 backend,
@@ -1942,7 +2079,7 @@ async fn start_recording_internal_locked(
                 monitor_resolution,
                 canvas_override,
                 enc,
-                &settings,
+                &attempt_settings,
                 capture_fps,
                 &buffer_dir,
                 !effective_preserve,
@@ -1950,6 +2087,7 @@ async fn start_recording_internal_locked(
                 overlay_source.clone(),
                 None,
                 privacy_mask_state.clone(),
+                per_app_audio_state.clone(),
             ) {
                 Ok(mut session) => {
                     thread::sleep(STARTUP_HEALTH_CHECK);
@@ -2155,10 +2293,12 @@ pub async fn switch_monitor_live_or_restart(
     notice: Option<String>,
 ) -> Result<(), String> {
     let recorder = app.state::<RecorderManager>();
+    let op_guard = recorder.op_lock.lock().await;
     let state = app.state::<AppState>();
     if recorder.try_hot_swap_native_monitor(target_output_idx) {
         state.set_active_output_idx(target_output_idx);
         state.set_monitor_notice(notice);
+        drop(op_guard);
         crate::input_overlay::sync_from_settings(app);
         if let Ok(snapshot) = state.snapshot(app) {
             let _ = app.emit(APP_STATE_CHANGED_EVENT, snapshot);
@@ -2166,26 +2306,21 @@ pub async fn switch_monitor_live_or_restart(
         return Ok(());
     }
     if recorder.is_running() {
-        let res = restart_for_monitor(app, target_output_idx, notice).await;
+        pause_recording_locked(app, false, &op_guard).await;
+        let res = start_recording_internal_locked(
+            app,
+            Some(target_output_idx),
+            notice,
+            true,
+            false,
+            &op_guard,
+        )
+        .await;
+        drop(op_guard);
         crate::input_overlay::sync_from_settings(app);
         return res;
     }
     Ok(())
-}
-
-pub async fn restart_for_monitor(
-    app: &AppHandle,
-    target_output_idx: u32,
-    notice: Option<String>,
-) -> Result<(), String> {
-    let recorder = app.state::<RecorderManager>();
-    let op_guard = recorder.op_lock.lock().await;
-    if !recorder.is_running() {
-        return Ok(());
-    }
-    pause_recording_locked(app, false, &op_guard).await;
-    start_recording_internal_locked(app, Some(target_output_idx), notice, true, false, &op_guard)
-        .await
 }
 
 pub async fn start_manual_recording(app: &AppHandle) -> Result<(), String> {
@@ -2230,7 +2365,13 @@ pub async fn start_manual_recording(app: &AppHandle) -> Result<(), String> {
             };
             let dims = target_mon.map(|m| (m.width, m.height));
             let canvas_ov = if is_auto {
-                canvas_mon.and_then(|m| crate::native_capture::physical_monitor_size(m.output_idx))
+                canvas_mon.and_then(|m| {
+                    if m.native_width >= 64 && m.native_height >= 64 {
+                        Some((m.native_width & !1, m.native_height & !1))
+                    } else {
+                        crate::native_capture::physical_monitor_size(m.output_idx)
+                    }
+                })
             } else {
                 None
             };
@@ -2246,19 +2387,46 @@ pub async fn start_manual_recording(app: &AppHandle) -> Result<(), String> {
         .map(|m| m.frame_source());
     let privacy_masked = Some(recorder.privacy_masked_flag());
     let privacy_mask_state = Some(recorder.privacy_mask_state());
+    let per_app_audio_state = Some(recorder.per_app_audio_state());
     recorder.set_privacy_masked(false);
     let start_result = tokio::task::spawn_blocking(move || -> Result<RunningSession, String> {
-        let mut attempts: Vec<(CaptureBackend, EncoderKind)> = vec![
-            (CaptureBackend::NativeWgc, encoder_kind),
-            (CaptureBackend::Ddagrab, encoder_kind),
-            (CaptureBackend::Gdigrab, encoder_kind),
+        let req_codec = settings.video_codec;
+        let mut attempts: Vec<(CaptureBackend, EncoderKind, crate::settings::VideoCodec)> = vec![
+            (CaptureBackend::NativeWgc, encoder_kind, req_codec),
         ];
+        if req_codec != crate::settings::VideoCodec::H264 {
+            attempts.push((
+                CaptureBackend::NativeWgc,
+                encoder_kind,
+                crate::settings::VideoCodec::H264,
+            ));
+        }
+        attempts.push((CaptureBackend::Ddagrab, encoder_kind, req_codec));
+        attempts.push((CaptureBackend::Gdigrab, encoder_kind, req_codec));
         if encoder_kind.is_hardware() {
-            attempts.push((CaptureBackend::Ddagrab, EncoderKind::Libx264));
-            attempts.push((CaptureBackend::Gdigrab, EncoderKind::Libx264));
+            attempts.push((
+                CaptureBackend::Ddagrab,
+                EncoderKind::Libx264,
+                crate::settings::VideoCodec::H264,
+            ));
+            attempts.push((
+                CaptureBackend::Gdigrab,
+                EncoderKind::Libx264,
+                crate::settings::VideoCodec::H264,
+            ));
         }
         let mut last_err = String::from("Failed to start manual recording.");
-        for (backend, enc) in attempts {
+        for (backend, enc, codec) in attempts {
+            if req_codec != crate::settings::VideoCodec::H264
+                && codec == crate::settings::VideoCodec::H264
+            {
+                crate::logger::warn(&format!(
+                    "Manual recording: requested codec {:?} unavailable on {:?}; falling back to H.264.",
+                    req_codec, backend
+                ));
+            }
+            let mut attempt_settings = settings.clone();
+            attempt_settings.video_codec = codec;
             match spawn_session_target_with_canvas(
                 &ffmpeg_path,
                 backend,
@@ -2266,7 +2434,7 @@ pub async fn start_manual_recording(app: &AppHandle) -> Result<(), String> {
                 monitor_resolution,
                 canvas_override,
                 enc,
-                &settings,
+                &attempt_settings,
                 capture_fps,
                 &buffer_dir,
                 false,
@@ -2274,6 +2442,7 @@ pub async fn start_manual_recording(app: &AppHandle) -> Result<(), String> {
                 overlay_source.clone(),
                 privacy_masked.clone(),
                 privacy_mask_state.clone(),
+                per_app_audio_state.clone(),
             ) {
                 Ok(mut session) => {
                     thread::sleep(STARTUP_HEALTH_CHECK);
@@ -2367,6 +2536,7 @@ pub async fn start_manual_recording(app: &AppHandle) -> Result<(), String> {
             if let Ok((st, s)) = state.set_recording_status(RecordingStatus::Active) {
                 tray::sync_tray(app, st, s.show_tray_status_badge);
             }
+            spawn_manual_watchdog_task(app.clone());
             if let Ok(snapshot) = state.snapshot(app) {
                 let _ = app.emit(APP_STATE_CHANGED_EVENT, snapshot);
             }
@@ -2382,12 +2552,150 @@ pub async fn start_manual_recording(app: &AppHandle) -> Result<(), String> {
     }
 }
 
+fn spawn_manual_watchdog_task(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let mut ticker = tokio::time::interval(Duration::from_millis(500));
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            ticker.tick().await;
+            let state = app.state::<AppState>();
+            if state.is_quitting() {
+                break;
+            }
+            let recorder = app.state::<RecorderManager>();
+            let crash_reason = {
+                let Ok(mut guard) = recorder.manual_session.lock() else {
+                    break;
+                };
+                let Some(ref mut manual) = *guard else {
+                    break;
+                };
+                let exited = manual
+                    .session
+                    .child
+                    .try_wait()
+                    .ok()
+                    .flatten()
+                    .map(|st| format!("FFmpeg exited unexpectedly ({st})"));
+                let native_err = manual
+                    .session
+                    .video_bridge
+                    .as_ref()
+                    .and_then(|b| b.take_error())
+                    .map(|e| format!("Native capture error ({e})"));
+                let native_died = manual
+                    .session
+                    .video_bridge
+                    .as_ref()
+                    .is_some_and(|b| !b.is_alive())
+                    .then(|| "Native capture thread stopped unexpectedly".to_string());
+                exited.or(native_err).or(native_died)
+            };
+
+            if let Some(reason) = crash_reason {
+                crate::logger::error(&format!("Manual recording watchdog tripped: {reason}"));
+                let _ = stop_manual_recording_with_notice(&app, Some(reason)).await;
+                break;
+            }
+        }
+    });
+}
+
 pub async fn stop_manual_recording(app: &AppHandle) -> Result<Option<crate::clipper::ClipSavePayload>, String> {
-    let maybe_manual = {
-        let recorder = app.state::<RecorderManager>();
-        let _op_guard = recorder.op_lock.lock().await;
-        recorder.manual_session.lock().ok().and_then(|mut g| g.take())
-    };
+    stop_manual_recording_with_notice(app, None).await
+}
+
+/// Finalizes a crash-safe fragmented manual recording (`part_path`) into `final_path`.
+///
+/// 1. Attempts a lossless faststart remux (`-map 0 -map_metadata 0 -c copy -movflags +faststart`)
+///    so WebView2, Discord, and Windows players get exact header duration and instant seeking with
+///    zero re-encoding and no premature shutdown timeout.
+/// 2. If the remux succeeds and produces a non-empty file, atomically renames it into `final_path`
+///    and removes `part_path`.
+/// 3. If the remux fails (e.g. tight free disk space on a multi-GB recording), cleans up the temp
+///    file and atomically renames the already-playable fragmented `part_path` directly to
+///    `final_path` so the user never loses their recording.
+pub(crate) fn finalize_manual_recording_file(
+    ffmpeg_path: Option<&Path>,
+    part_path: &Path,
+    final_path: &Path,
+) -> Result<bool, String> {
+    if !part_path.is_file()
+        || std::fs::metadata(part_path)
+            .map(|m| m.len() == 0)
+            .unwrap_or(true)
+    {
+        let _ = std::fs::remove_file(part_path);
+        return Ok(false);
+    }
+
+    if let Some(ff) = ffmpeg_path {
+        let faststart_tmp = final_path.with_extension("faststart.mp4");
+        let _ = std::fs::remove_file(&faststart_tmp);
+        let mut cmd = Command::new(ff);
+        cmd.args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+            .arg(part_path)
+            .args([
+                "-map",
+                "0",
+                "-map_metadata",
+                "0",
+                "-c",
+                "copy",
+                "-movflags",
+                "+faststart",
+            ])
+            .arg(&faststart_tmp)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped());
+        crate::ffmpeg::configure_background_command(&mut cmd);
+
+        match cmd.output() {
+            Ok(out)
+                if out.status.success()
+                    && faststart_tmp.is_file()
+                    && std::fs::metadata(&faststart_tmp)
+                        .map(|m| m.len() > 0)
+                        .unwrap_or(false) =>
+            {
+                if std::fs::rename(&faststart_tmp, final_path).is_ok() {
+                    let _ = std::fs::remove_file(part_path);
+                    return Ok(true);
+                }
+                let _ = std::fs::remove_file(&faststart_tmp);
+            }
+            Ok(out) => {
+                let err_txt = String::from_utf8_lossy(&out.stderr);
+                crate::logger::warn(&format!(
+                    "Manual recording faststart remux failed (keeping playable fragmented MP4): {}",
+                    err_txt.trim()
+                ));
+                let _ = std::fs::remove_file(&faststart_tmp);
+            }
+            Err(err) => {
+                crate::logger::warn(&format!(
+                    "Manual recording faststart remux spawn error (keeping playable fragmented MP4): {err}"
+                ));
+                let _ = std::fs::remove_file(&faststart_tmp);
+            }
+        }
+    }
+
+    std::fs::rename(part_path, final_path).map_err(|err| {
+        let _ = std::fs::remove_file(part_path);
+        format!("Failed to finalize manual recording: {err}")
+    })?;
+    Ok(true)
+}
+
+async fn stop_manual_recording_with_notice(
+    app: &AppHandle,
+    crash_reason: Option<String>,
+) -> Result<Option<crate::clipper::ClipSavePayload>, String> {
+    let recorder = app.state::<RecorderManager>();
+    let op_guard = recorder.op_lock.lock().await;
+    let maybe_manual = recorder.manual_session.lock().ok().and_then(|mut g| g.take());
     let Some(manual) = maybe_manual else {
         return Ok(None);
     };
@@ -2404,14 +2712,9 @@ pub async fn stop_manual_recording(app: &AppHandle) -> Result<Option<crate::clip
 
     let finalized = tokio::task::spawn_blocking(move || -> Result<Option<crate::library::ClipItem>, String> {
         manual.session.terminate_gracefully();
-        if !part_path.is_file() || std::fs::metadata(&part_path).map(|m| m.len() == 0).unwrap_or(true) {
-            let _ = std::fs::remove_file(&part_path);
+        if !finalize_manual_recording_file(ffmpeg_path.as_deref(), &part_path, &final_path)? {
             return Ok(None);
         }
-        std::fs::rename(&part_path, &final_path).map_err(|err| {
-            let _ = std::fs::remove_file(&part_path);
-            format!("Failed to finalize manual recording: {err}")
-        })?;
         let Some(ff) = ffmpeg_path else {
             return Ok(None);
         };
@@ -2482,6 +2785,13 @@ pub async fn stop_manual_recording(app: &AppHandle) -> Result<Option<crate::clip
         }
     }
 
+    if let Some(ref reason) = crash_reason {
+        let _ = app.emit(
+            RECORDER_NOTICE_EVENT,
+            build_recorder_notice("manual_crashed", "Recording interrupted", reason),
+        );
+    }
+
     if let Ok(snapshot) = state.snapshot(app) {
         let _ = app.emit(APP_STATE_CHANGED_EVENT, snapshot);
     }
@@ -2492,7 +2802,7 @@ pub async fn stop_manual_recording(app: &AppHandle) -> Result<Option<crate::clip
         resume_buffer_after,
         app.state::<RecorderManager>().is_user_paused(),
     ) {
-        let _ = start_recording(app).await;
+        let _ = start_recording_internal_locked(app, None, None, false, false, &op_guard).await;
     }
 
     Ok(payload_opt)
@@ -2606,8 +2916,7 @@ pub fn spawn_privacy_watcher(app: AppHandle) {
         let mut last_mon_refresh: Option<Instant> = None;
         let mut pid_cache = crate::privacy_mask::PidExeCache::new();
         let win_event_notify = Arc::new(tokio::sync::Notify::new());
-        let mut hook_stop: Option<Arc<AtomicBool>> = None;
-        let mut hook_handle: Option<std::thread::JoinHandle<()>> = None;
+        let mut hook_notifier: Option<crate::privacy_mask::WinEventNotifier> = None;
         let mut wait_ms: u64 = 400;
 
         loop {
@@ -2625,11 +2934,8 @@ pub fn spawn_privacy_watcher(app: AppHandle) {
 
             if settings.privacy_blacklist.is_empty() {
                 wait_ms = 400;
-                if let Some(stop) = hook_stop.take() {
-                    stop.store(true, Ordering::Release);
-                }
-                if let Some(h) = hook_handle.take() {
-                    let _ = h.join();
+                if let Some(notifier) = hook_notifier.take() {
+                    notifier.stop();
                 }
                 recorder.privacy_mask_state().clear();
                 recorder.set_privacy_masked(false);
@@ -2653,13 +2959,12 @@ pub fn spawn_privacy_watcher(app: AppHandle) {
 
             if use_window_mask {
                 // Lazily attach out-of-context WinEventHook only while Mask mode + blacklist are active.
-                if hook_handle.is_none() {
+                if hook_notifier.is_none() {
                     let stop = Arc::new(AtomicBool::new(false));
-                    hook_handle = crate::privacy_mask::spawn_win_event_notifier(
+                    hook_notifier = crate::privacy_mask::spawn_win_event_notifier(
                         Arc::clone(&win_event_notify),
-                        Arc::clone(&stop),
+                        stop,
                     );
-                    hook_stop = Some(stop);
                 }
 
                 // Transitioning out of Pause mode resumes buffer automatically.
@@ -2745,11 +3050,8 @@ pub fn spawn_privacy_watcher(app: AppHandle) {
             }
 
             // Explicit `Pause Buffer` mode (or fallback `ddagrab`/`gdigrab` backend).
-            if let Some(stop) = hook_stop.take() {
-                stop.store(true, Ordering::Release);
-            }
-            if let Some(h) = hook_handle.take() {
-                let _ = h.join();
+            if let Some(notifier) = hook_notifier.take() {
+                notifier.stop();
             }
             wait_ms = 400;
             recorder.privacy_mask_state().clear();
@@ -2843,11 +3145,8 @@ pub fn spawn_privacy_watcher(app: AppHandle) {
                 }
             }
         }
-        if let Some(stop) = hook_stop.take() {
-            stop.store(true, Ordering::Release);
-        }
-        if let Some(h) = hook_handle.take() {
-            let _ = h.join();
+        if let Some(notifier) = hook_notifier.take() {
+            notifier.stop();
         }
     });
 }
@@ -2869,7 +3168,9 @@ fn build_ffmpeg_args(
         backend,
         output_idx,
         monitor_resolution,
+        None,
         encoder_kind,
+        settings.video_codec,
         settings,
         settings.fps,
         None,
@@ -2930,7 +3231,9 @@ mod tests {
             CaptureBackend::NativeWgc,
             0,
             Some((2560, 1440)),
+            None,
             EncoderKind::Nvenc,
+            crate::settings::VideoCodec::H264,
             &settings,
             90,
             Some("tcp://127.0.0.1:41234"),
@@ -2962,7 +3265,9 @@ mod tests {
             CaptureBackend::NativeWgc,
             0,
             Some((2560, 1440)),
+            None,
             EncoderKind::Nvenc,
+            crate::settings::VideoCodec::H264,
             &settings,
             120,
             Some("tcp://127.0.0.1:41235"),
@@ -2975,9 +3280,79 @@ mod tests {
         assert!(manual_args.windows(2).any(|w| w == ["-c:v", "copy"]));
         assert!(manual_args.windows(2).any(|w| w == ["-fps_mode", "passthrough"]));
         assert!(manual_args.windows(2).any(|w| w == ["-f", "mp4"]));
-        assert!(manual_args.windows(2).any(|w| w == ["-movflags", "+faststart"]));
+        assert!(manual_args
+            .windows(2)
+            .any(|w| w == ["-movflags", "+frag_keyframe+empty_moov+default_base_moof"]));
         assert!(!manual_args.windows(2).any(|w| w == ["-fps_mode", "cfr"]));
         assert!(!manual_args.contains(&"-r".to_string()));
+    }
+
+    #[test]
+    fn finalizes_fragmented_mp4_to_faststart_and_falls_back_safely() {
+        let ffmpeg = crate::ffmpeg::resolve_sidecar_path().expect("sidecar ffmpeg");
+        let dir = std::env::temp_dir().join(format!(
+            "clipper_manual_finalize_unit_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let part1 = dir.join("rec1.part.mp4");
+        let final1 = dir.join("rec1.mp4");
+        let gen = Command::new(&ffmpeg)
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=320x180:rate=30:duration=2",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:sample_rate=48000:duration=2",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-g",
+                "30",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "128k",
+                "-f",
+                "mp4",
+                "-movflags",
+                "+frag_keyframe+empty_moov+default_base_moof",
+            ])
+            .arg(&part1)
+            .status()
+            .expect("generate fragmented mp4");
+        assert!(gen.success() && part1.is_file());
+
+        // 1) With FFmpeg -> losslessly remuxes to +faststart (moov before mdat) and removes part1.
+        assert!(finalize_manual_recording_file(Some(&ffmpeg), &part1, &final1).unwrap());
+        assert!(!part1.exists(), "part file should be cleaned up after faststart remux");
+        assert!(final1.is_file());
+        let bytes = std::fs::read(&final1).unwrap();
+        let moov_pos = bytes.windows(4).position(|w| w == b"moov").expect("moov atom");
+        let mdat_pos = bytes.windows(4).position(|w| w == b"mdat").expect("mdat atom");
+        assert!(moov_pos < mdat_pos, "faststart moov ({moov_pos}) must precede mdat ({mdat_pos})");
+
+        // 2) Fallback without FFmpeg -> renames fragmented MP4 directly and preserves playability.
+        let part2 = dir.join("rec2.part.mp4");
+        let final2 = dir.join("rec2.mp4");
+        std::fs::copy(&final1, &part2).unwrap();
+        assert!(finalize_manual_recording_file(None, &part2, &final2).unwrap());
+        assert!(!part2.exists());
+        assert!(final2.is_file() && std::fs::metadata(&final2).unwrap().len() > 0);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -3052,7 +3427,7 @@ mod tests {
         assert_eq!(chains[0], "[1:a]aresample=async=1:first_pts=0,asplit=2[sys_m][sys_t]");
         assert_eq!(chains[1], "[2:a]aresample=async=1:first_pts=0,asplit=2[mic_m][mic_t]");
         assert!(chains[2].contains("amix=inputs=2:duration=longest:dropout_transition=0:normalize=0"));
-        assert!(!chains[2].contains("alimiter"));
+        assert!(chains[2].contains("alimiter=level=disabled:limit=0.98:attack=2:release=40"));
         assert_eq!(
             maps,
             vec![
@@ -3076,7 +3451,7 @@ mod tests {
         assert!(!chains_gain[1].contains("dynaudnorm="));
         assert!(chains_gain[1].contains("volume=4.00"));
         assert!(chains_gain[1].contains("alimiter=level=disabled:limit=0.95,asplit=2[mic_m][mic_t]"));
-        assert!(chains_gain[2].contains("alimiter=level=disabled:limit=0.95"));
+        assert!(chains_gain[2].contains("alimiter=level=disabled:limit=0.98:attack=2:release=40"));
 
         // 90 / 120 FPS allowed on 180 Hz monitor, capped safely on 90 Hz / 60 Hz monitors.
         assert_eq!(effective_fps_for_monitor(120, Some(180)), (120, None));
@@ -3152,22 +3527,30 @@ mod tests {
     }
 
     #[test]
-    fn builds_gdigrab_fallback_with_safe_width_clamp() {
+    fn builds_gdigrab_fallback_with_monitor_offset_and_full_size() {
         let settings = AppSettings::default();
         let out = PathBuf::from("C:\\temp\\seg_%06d.ts");
-        let args = build_ffmpeg_args(
+        let args = build_ffmpeg_args_impl(
             CaptureBackend::Gdigrab,
-            0,
-            Some((1920, 1080)),
+            1,
+            Some((2560, 1440)),
+            Some((1920, -180, 2560, 1440)),
             EncoderKind::Libx264,
+            crate::settings::VideoCodec::H264,
             &settings,
+            settings.fps,
+            None,
             &[],
             &[],
             &out,
             0,
+            None,
         );
         assert!(args.contains(&"gdigrab".to_string()));
-        assert!(args.iter().any(|a| a.contains("scale='min(1920,iw)':-2")));
+        assert!(args.windows(2).any(|w| w == ["-offset_x", "1920"]));
+        assert!(args.windows(2).any(|w| w == ["-offset_y", "-180"]));
+        assert!(args.windows(2).any(|w| w == ["-video_size", "2560x1440"]));
+        assert!(!args.iter().any(|a| a.contains("scale='min(1920,iw)':-2")));
         assert!(args.contains(&"libx264".to_string()));
         assert!(args.contains(&"superfast".to_string()));
     }
@@ -3718,6 +4101,7 @@ mod tests {
                 fps,
                 segment_duration_secs: SEGMENT_DURATION_SECS,
                 quality_profile: settings.quality_profile,
+                codec: settings.video_codec,
                 draw_mouse: true,
                 overlay_source: None,
                 privacy_masked: None,
@@ -3761,7 +4145,9 @@ mod tests {
                 CaptureBackend::NativeWgc,
                 output_idx,
                 Some((video_bridge.width(), video_bridge.height())),
+                None,
                 EncoderKind::Nvenc,
+                settings.video_codec,
                 &settings,
                 fps,
                 Some(video_bridge.url()),
@@ -4306,6 +4692,7 @@ mod tests {
                     fps: eff_fps,
                     segment_duration_secs: SEGMENT_DURATION_SECS,
                     quality_profile: settings.quality_profile,
+                    codec: settings.video_codec,
                     draw_mouse: true,
                     overlay_source: None,
                     privacy_masked: None,
@@ -4331,7 +4718,9 @@ mod tests {
                 CaptureBackend::NativeWgc,
                 d2.output_idx,
                 Some((video_bridge.width(), video_bridge.height())),
+                None,
                 EncoderKind::Nvenc,
+                settings.video_codec,
                 &settings,
                 eff_fps,
                 Some(video_bridge.url()),
@@ -4617,6 +5006,7 @@ mod tests {
                 &dir,
                 true,
                 is_manual.then_some(manual_part.as_path()),
+                None,
                 None,
                 None,
                 None,
@@ -5089,5 +5479,309 @@ mod tests {
             "expected ~30s clip duration in 29.0..=32.5s, got {tail_dur:.2}s"
         );
         let _ = std::fs::remove_dir_all(&d_tail);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "Live manual recording integrity test: Per-App Audio ON + mid-recording F10 screenshot & F9 guard + clean stop + abrupt kill crash resilience"]
+    fn live_manual_recording_integrity_with_per_app_f9_f10_verify() {
+        let ffmpeg = crate::ffmpeg::resolve_sidecar_path().expect("sidecar ffmpeg");
+        let ffprobe_candidate = ffmpeg.with_file_name(
+            ffmpeg
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .replace("ffmpeg", "ffprobe"),
+        );
+        let ffprobe = if ffprobe_candidate.is_file() {
+            ffprobe_candidate
+        } else {
+            PathBuf::from("ffprobe")
+        };
+
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("clipper_manual_integrity_{nonce}"));
+        let buf_dir = dir.join("buf");
+        let shots_dir = dir.join("screenshots");
+        std::fs::create_dir_all(&buf_dir).unwrap();
+        std::fs::create_dir_all(&shots_dir).unwrap();
+
+        let monitors = monitor::list_monitors();
+        assert!(!monitors.is_empty(), "expected at least one monitor");
+        let d1 = &monitors[0];
+        let d1_phys = crate::native_capture::physical_monitor_size(d1.output_idx)
+            .unwrap_or((d1.width, d1.height));
+
+        let settings = AppSettings {
+            fps: 60,
+            multi_track_audio: true,
+            system_audio_enabled: true,
+            mic_enabled: true,
+            per_app_audio_enabled: true,
+            per_app_auto_include_new_apps: true,
+            ..AppSettings::default()
+        };
+        let per_app_state = Arc::new(crate::per_app_audio::PerAppAudioMixerState::new(
+            Vec::new(),
+            true,
+        ));
+
+        // --- PART 1: Clean 9.5s manual recording with Per-App Audio ON + mid-recording F10 & F9 ---
+        let part_path = dir.join("manual_clean.part.mp4");
+        let final_path = dir.join("manual_clean.mp4");
+        let session = spawn_session_target_with_canvas(
+            &ffmpeg,
+            CaptureBackend::NativeWgc,
+            d1.output_idx,
+            Some(d1_phys),
+            None,
+            EncoderKind::Nvenc,
+            &settings,
+            60,
+            &buf_dir,
+            false,
+            Some(&part_path),
+            None,
+            None,
+            None,
+            Some(Arc::clone(&per_app_state)),
+        )
+        .expect("spawn manual NativeWgc + Per-App Audio session");
+
+        thread::sleep(Duration::from_millis(4500));
+
+        // Simulate mid-recording F10 screenshot (real Win32 GDI BitBlt -> PNG) and F9 guard check.
+        let (shot_w, shot_h, shot_path) =
+            crate::screenshot::capture_active_monitor_png_for_test(&shots_dir)
+                .expect("F10 screenshot during manual recording");
+        assert!(shot_w > 0 && shot_h > 0 && shot_path.is_file());
+        assert_eq!(
+            crate::library::parse_png_dimensions(&shot_path),
+            Some((shot_w, shot_h))
+        );
+        assert!(
+            !crate::clipper::should_allow_instant_clip_trigger_ex(false, true, false),
+            "F9 must be blocked cleanly during active manual recording"
+        );
+
+        thread::sleep(Duration::from_millis(5000));
+
+        let stop_t0 = Instant::now();
+        session.terminate_gracefully();
+        let stop_ms = stop_t0.elapsed().as_millis();
+        let fin_t0 = Instant::now();
+        let finalized = finalize_manual_recording_file(Some(&ffmpeg), &part_path, &final_path)
+            .expect("finalize manual recording");
+        let finalize_ms = fin_t0.elapsed().as_millis();
+        assert!(finalized && final_path.is_file() && !part_path.exists());
+
+        // Check faststart atom ordering (moov before mdat).
+        let raw_head = std::fs::read(&final_path).unwrap();
+        let moov_pos = raw_head.windows(4).position(|w| w == b"moov").expect("moov atom missing!");
+        let mdat_pos = raw_head.windows(4).position(|w| w == b"mdat").expect("mdat atom missing!");
+        assert!(moov_pos < mdat_pos, "moov ({moov_pos}) must precede mdat ({mdat_pos})");
+
+        // Probe streams, durations, audio titles, and A/V drift.
+        let probe = Command::new(&ffprobe)
+            .args([
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=codec_type,codec_name,duration:stream_tags=title",
+                "-of",
+                "default=noprint_wrappers=1",
+            ])
+            .arg(&final_path)
+            .output()
+            .expect("ffprobe final manual mp4");
+        assert!(probe.status.success());
+        let probe_text = String::from_utf8_lossy(&probe.stdout);
+        let mut vid_dur = 0.0f64;
+        let mut aud_durs = Vec::new();
+        let mut cur_type = String::new();
+        for line in probe_text.lines() {
+            if let Some(t) = line.strip_prefix("codec_type=") {
+                cur_type = t.trim().to_string();
+            } else if let Some(d) = line.strip_prefix("duration=") {
+                if let Ok(v) = d.trim().parse::<f64>() {
+                    if cur_type == "video" {
+                        vid_dur = v;
+                    } else if cur_type == "audio" {
+                        aud_durs.push(v);
+                    }
+                }
+            }
+        }
+        let max_drift_ms = aud_durs
+            .iter()
+            .map(|&a| ((vid_dur - a).abs() * 1000.0).round() as u64)
+            .max()
+            .unwrap_or(0);
+
+        // Full decode error check.
+        let dec = Command::new(&ffmpeg)
+            .args(["-hide_banner", "-v", "error", "-i"])
+            .arg(&final_path)
+            .args(["-fps_mode", "passthrough", "-f", "null", "-"])
+            .output()
+            .expect("full decode check");
+        let dec_stderr = String::from_utf8_lossy(&dec.stderr);
+        let dec_err: Vec<&str> = dec_stderr
+            .lines()
+            .filter(|l| !l.trim().is_empty() && !l.contains("non monotonically increasing dts to muxer"))
+            .collect();
+
+        // Mid-file seek test.
+        let seek_dec = Command::new(&ffmpeg)
+            .args(["-hide_banner", "-v", "error", "-ss", "4.0", "-i"])
+            .arg(&final_path)
+            .args(["-t", "2.0", "-fps_mode", "passthrough", "-f", "null", "-"])
+            .output()
+            .expect("seek decode check");
+        let seek_stderr = String::from_utf8_lossy(&seek_dec.stderr);
+        let seek_err: Vec<&str> = seek_stderr
+            .lines()
+            .filter(|l| !l.trim().is_empty() && !l.contains("non monotonically increasing dts to muxer"))
+            .collect();
+
+        println!(
+            "MANUAL_INTEGRITY | stop={stop_ms}ms finalize={finalize_ms}ms vid={vid_dur:.2}s aud={aud_durs:.2?} tracks={} drift={max_drift_ms}ms decode_err={} seek_err={} shot={}x{} faststart=true",
+            aud_durs.len(),
+            dec_err.len(),
+            seek_err.len(),
+            shot_w,
+            shot_h
+        );
+
+        assert!(vid_dur >= 7.5, "manual duration must be >= 7.5s, got {vid_dur:.2}s");
+        assert!(!aud_durs.is_empty(), "expected at least 1 audio track (3 when mic present)");
+        assert!(max_drift_ms < 80, "A/V drift too high: {max_drift_ms}ms");
+        assert!(dec.status.success() && dec_err.is_empty(), "decode_err: {dec_err:?}");
+        assert!(seek_dec.status.success() && seek_err.is_empty(), "seek_err: {seek_err:?}");
+
+        // --- PART 2: Abrupt crash / sudden kill resilience (fragmented MP4 must remain playable > 0s) ---
+        let crash_part = dir.join("manual_crash.part.mp4");
+        let crash_final = dir.join("manual_crash.mp4");
+        let mut crash_session = spawn_session_target_with_canvas(
+            &ffmpeg,
+            CaptureBackend::NativeWgc,
+            d1.output_idx,
+            Some(d1_phys),
+            None,
+            EncoderKind::Nvenc,
+            &settings,
+            60,
+            &buf_dir,
+            false,
+            Some(&crash_part),
+            None,
+            None,
+            None,
+            Some(Arc::clone(&per_app_state)),
+        )
+        .expect("spawn crash-test manual session");
+
+        thread::sleep(Duration::from_millis(4200));
+
+        // Simulate abrupt power loss / process crash by hard-killing FFmpeg WITHOUT sending `q`!
+        let _ = crash_session.child.kill();
+        let _ = crash_session.child.wait();
+        crash_session.terminate_gracefully();
+
+        assert!(
+            crash_part.is_file() && std::fs::metadata(&crash_part).unwrap().len() > 0,
+            "crashed fragmented mp4 must exist on disk"
+        );
+        let crash_probe = Command::new(&ffprobe)
+            .args([
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "stream=duration",
+                "-of",
+                "default=noprint_wrappers=1:nokey=1",
+            ])
+            .arg(&crash_part)
+            .output()
+            .expect("ffprobe crashed fragmented mp4");
+        let crash_raw_dur: f64 = String::from_utf8_lossy(&crash_probe.stdout)
+            .trim()
+            .parse()
+            .unwrap_or(0.0);
+        let safe_check_secs = format!("{:.2}", (crash_raw_dur - 1.5).max(1.0));
+        let crash_dec = Command::new(&ffmpeg)
+            .args(["-hide_banner", "-v", "error", "-i"])
+            .arg(&crash_part)
+            .args(["-t", &safe_check_secs, "-fps_mode", "passthrough", "-f", "null", "-"])
+            .output()
+            .expect("decode completed fragments of crashed fragmented mp4");
+        let crash_dec_stderr = String::from_utf8_lossy(&crash_dec.stderr);
+        let crash_dec_err: Vec<&str> = crash_dec_stderr
+            .lines()
+            .filter(|l| !l.trim().is_empty() && !l.contains("non monotonically increasing dts to muxer"))
+            .collect();
+
+        // Also confirm finalize_manual_recording_file cleanly rescues crashed fragmented MP4 too.
+        let crash_fin_ok =
+            finalize_manual_recording_file(Some(&ffmpeg), &crash_part, &crash_final).unwrap();
+        assert!(crash_fin_ok && crash_final.is_file());
+        let rescued_probe = Command::new(&ffprobe)
+            .args([
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "stream=duration",
+                "-of",
+                "default=noprint_wrappers=1:nokey=1",
+            ])
+            .arg(&crash_final)
+            .output()
+            .expect("ffprobe rescued mp4");
+        let rescued_dur: f64 = String::from_utf8_lossy(&rescued_probe.stdout)
+            .trim()
+            .parse()
+            .unwrap_or(0.0);
+        let rescued_dec = Command::new(&ffmpeg)
+            .args(["-hide_banner", "-v", "error", "-i"])
+            .arg(&crash_final)
+            .args(["-t", &safe_check_secs, "-fps_mode", "passthrough", "-f", "null", "-"])
+            .output()
+            .expect("decode rescued mp4");
+        let rescued_dec_stderr = String::from_utf8_lossy(&rescued_dec.stderr);
+        let rescued_dec_err: Vec<&str> = rescued_dec_stderr
+            .lines()
+            .filter(|l| !l.trim().is_empty() && !l.contains("non monotonically increasing dts to muxer"))
+            .collect();
+
+        println!(
+            "MANUAL_CRASH_RESILIENCE | raw_frag_dur={crash_raw_dur:.2}s rescued_dur={rescued_dur:.2}s verified_head={safe_check_secs}s raw_decode_err={} rescued_decode_err={}",
+            crash_dec_err.len(),
+            rescued_dec_err.len()
+        );
+        assert!(
+            crash_raw_dur >= 1.5,
+            "hard-killed fragmented MP4 must still have playable duration >= 1.5s, got {crash_raw_dur:.2}s"
+        );
+        assert!(
+            crash_dec.status.success() && crash_dec_err.is_empty(),
+            "crashed fragmented MP4 decode error in completed fragments: {crash_dec_err:?}"
+        );
+        assert!(
+            rescued_dur >= 1.5,
+            "rescued MP4 must have duration >= 1.5s, got {rescued_dur:.2}s"
+        );
+        assert!(
+            rescued_dec.status.success() && rescued_dec_err.is_empty(),
+            "rescued MP4 decode error in completed fragments: {rescued_dec_err:?}"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

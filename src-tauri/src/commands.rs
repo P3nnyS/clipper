@@ -297,6 +297,14 @@ pub async fn update_settings(
 
     tray::sync_tray(&app, status, updated.show_tray_status_badge);
 
+    // Keep live Per-App Audio rules synchronized instantly with ZERO FFmpeg/WGC restart.
+    app.state::<recorder::RecorderManager>()
+        .per_app_audio_state()
+        .update(
+            updated.per_app_audio_rules.clone(),
+            updated.per_app_auto_include_new_apps,
+        );
+
     if needs_restart {
         // User-initiated settings changes (including monitorMode) always wipe temp_buffer
         // so stale SPS/PPS headers or audio layouts never bleed into the new session.
@@ -337,6 +345,16 @@ pub async fn list_monitors() -> Result<Vec<MonitorInfo>, AppError> {
 #[tauri::command]
 pub async fn list_mic_devices() -> Result<Vec<audio::AudioDeviceInfo>, AppError> {
     tokio::task::spawn_blocking(audio::list_mic_devices)
+        .await
+        .map_err(|err| AppError::Recorder(err.to_string()))
+}
+
+#[tauri::command]
+pub async fn list_audio_apps(
+    app: AppHandle,
+) -> Result<Vec<crate::per_app_audio::AppAudioSessionInfo>, AppError> {
+    let rules = app.state::<AppState>().current_settings().per_app_audio_rules;
+    tokio::task::spawn_blocking(move || crate::per_app_audio::list_audio_apps(&rules))
         .await
         .map_err(|err| AppError::Recorder(err.to_string()))
 }
@@ -1011,8 +1029,71 @@ fn enumerate_running_app_exes() -> Vec<String> {
         PROCESS_QUERY_LIMITED_INFORMATION,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetWindowTextLengthW, GetWindowThreadProcessId, IsWindowVisible,
+        EnumChildWindows, EnumWindows, GetWindowTextLengthW, GetWindowThreadProcessId,
+        IsWindowVisible,
     };
+
+    fn exe_name_for_pid(pid: u32) -> Option<String> {
+        if pid == 0 {
+            return None;
+        }
+        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        let ok = unsafe {
+            QueryFullProcessImageNameW(
+                handle,
+                PROCESS_NAME_WIN32,
+                PWSTR(buf.as_mut_ptr()),
+                &mut len,
+            )
+        }
+        .is_ok();
+        let _ = unsafe { CloseHandle(handle) };
+        if !ok || len == 0 {
+            return None;
+        }
+        let full = String::from_utf16_lossy(&buf[..len as usize]);
+        PathBuf::from(full)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(str::to_string)
+    }
+
+    fn is_excluded_shell_app(lower: &str) -> bool {
+        !lower.ends_with(".exe")
+            || matches!(
+                lower,
+                "clipper.exe"
+                    | "explorer.exe"
+                    | "applicationframehost.exe"
+                    | "textinputhost.exe"
+                    | "systemsettings.exe"
+                    | "searchhost.exe"
+                    | "shellexperiencehost.exe"
+            )
+    }
+
+    struct UwpChildCtx {
+        host_pid: u32,
+        resolved: Option<String>,
+    }
+
+    unsafe extern "system" fn enum_uwp_child(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let ctx = &mut *(lparam.0 as *mut UwpChildCtx);
+        let mut child_pid: u32 = 0;
+        let _ = GetWindowThreadProcessId(hwnd, Some(&mut child_pid));
+        if child_pid != 0 && child_pid != ctx.host_pid {
+            if let Some(name) = exe_name_for_pid(child_pid) {
+                let lower = name.to_ascii_lowercase();
+                if !is_excluded_shell_app(&lower) {
+                    ctx.resolved = Some(name);
+                    return BOOL(0);
+                }
+            }
+        }
+        BOOL(1)
+    }
 
     unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
         if !IsWindowVisible(hwnd).as_bool() || GetWindowTextLengthW(hwnd) <= 0 {
@@ -1020,46 +1101,25 @@ fn enumerate_running_app_exes() -> Vec<String> {
         }
         let mut pid: u32 = 0;
         let _ = GetWindowThreadProcessId(hwnd, Some(&mut pid));
-        if pid == 0 {
-            return BOOL(1);
-        }
-        let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+        let Some(mut name) = exe_name_for_pid(pid) else {
             return BOOL(1);
         };
-        let mut buf = [0u16; 1024];
-        let mut len = buf.len() as u32;
-        let ok = QueryFullProcessImageNameW(
-            handle,
-            PROCESS_NAME_WIN32,
-            PWSTR(buf.as_mut_ptr()),
-            &mut len,
-        )
-        .is_ok();
-        let _ = CloseHandle(handle);
-        if ok && len > 0 {
-            let full = String::from_utf16_lossy(&buf[..len as usize]);
-            if let Some(name) = PathBuf::from(full)
-                .file_name()
-                .and_then(|n| n.to_str())
-                .map(str::to_string)
-            {
-                let lower = name.to_ascii_lowercase();
-                if lower.ends_with(".exe")
-                    && !matches!(
-                        lower.as_str(),
-                        "clipper.exe"
-                            | "explorer.exe"
-                            | "applicationframehost.exe"
-                            | "textinputhost.exe"
-                            | "systemsettings.exe"
-                            | "searchhost.exe"
-                            | "shellexperiencehost.exe"
-                    )
-                {
-                    let set = &mut *(lparam.0 as *mut BTreeSet<(String, String)>);
-                    set.insert((lower, name));
-                }
-            }
+        let mut lower = name.to_ascii_lowercase();
+        if lower == "applicationframehost.exe" {
+            let mut ctx = UwpChildCtx {
+                host_pid: pid,
+                resolved: None,
+            };
+            let _ = EnumChildWindows(Some(hwnd), Some(enum_uwp_child), LPARAM((&mut ctx as *mut _) as isize));
+            let Some(child_name) = ctx.resolved else {
+                return BOOL(1);
+            };
+            lower = child_name.to_ascii_lowercase();
+            name = child_name;
+        }
+        if !is_excluded_shell_app(&lower) {
+            let set = &mut *(lparam.0 as *mut BTreeSet<(String, String)>);
+            set.insert((lower, name));
         }
         BOOL(1)
     }

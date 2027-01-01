@@ -357,7 +357,11 @@ export function Sidebar({
             {isPrivacyPaused ? (
               <>
                 <ShieldAlert className="h-3.5 w-3.5 text-sky-400" />
-                <span className="text-sky-300">{t("capture.privacyPauseBadge")}</span>
+                <span className="text-sky-300">
+                  {isPrivacyMaskMode
+                    ? t("capture.privacyMaskShort")
+                    : t("capture.privacyPauseBadge")}
+                </span>
               </>
             ) : (
               <>

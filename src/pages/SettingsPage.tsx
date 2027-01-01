@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { ClipperLogo } from "../components/ui/ClipperLogo";
 import { HotkeyInput } from "../components/ui/HotkeyInput";
+import { PerAppAudioSection } from "../components/settings/PerAppAudioSection";
 import { StatusBadge } from "../components/ui/StatusBadge";
 import { ToggleSwitch } from "../components/ui/ToggleSwitch";
 import { SUPPORTED_LANGUAGES, useI18n } from "../i18n";
@@ -54,6 +55,7 @@ import type {
   MonitorInfo,
   QualityProfile,
   SettingsPatch,
+  VideoCodec,
 } from "../types/app";
 
 interface SettingsPageProps {
@@ -106,6 +108,32 @@ export function SettingsPage({
   const [runningApps, setRunningApps] = useState<string[]>([]);
   const [runningAppsLoading, setRunningAppsLoading] = useState(false);
   const runningAppsRef = useRef<HTMLDivElement | null>(null);
+  const lastCommittedSlidersRef = useRef<{
+    systemAudioVolumePct: number;
+    micVolumePct: number;
+    soundVolumePct: number;
+    overlayScalePct: number;
+    inputOverlayScale: number;
+    inputOverlayOpacity: number;
+  }>({
+    systemAudioVolumePct: settings?.systemAudioVolumePct ?? 100,
+    micVolumePct: settings?.micVolumePct ?? 100,
+    soundVolumePct: settings?.soundVolumePct ?? 100,
+    overlayScalePct: settings?.overlayScalePct ?? 100,
+    inputOverlayScale: settings?.inputOverlayScale ?? 100,
+    inputOverlayOpacity: settings?.inputOverlayOpacity ?? 85,
+  });
+
+  const commitSlider = (
+    key: keyof typeof lastCommittedSlidersRef.current,
+    value: number,
+  ) => {
+    if (lastCommittedSlidersRef.current[key] === value || settings?.[key] === value) {
+      return;
+    }
+    lastCommittedSlidersRef.current[key] = value;
+    void onPatchSettings({ [key]: value });
+  };
 
   // Searchable Language Picker state
   const [langOpen, setLangOpen] = useState(false);
@@ -113,27 +141,39 @@ export function SettingsPage({
   const langPickerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    setDraftSysVol(settings?.systemAudioVolumePct ?? 100);
+    const val = settings?.systemAudioVolumePct ?? 100;
+    setDraftSysVol(val);
+    lastCommittedSlidersRef.current.systemAudioVolumePct = val;
   }, [settings?.systemAudioVolumePct]);
 
   useEffect(() => {
-    setDraftMicVol(settings?.micVolumePct ?? 100);
+    const val = settings?.micVolumePct ?? 100;
+    setDraftMicVol(val);
+    lastCommittedSlidersRef.current.micVolumePct = val;
   }, [settings?.micVolumePct]);
 
   useEffect(() => {
-    setDraftSoundVol(settings?.soundVolumePct ?? 100);
+    const val = settings?.soundVolumePct ?? 100;
+    setDraftSoundVol(val);
+    lastCommittedSlidersRef.current.soundVolumePct = val;
   }, [settings?.soundVolumePct]);
 
   useEffect(() => {
-    setDraftOverlayScale(settings?.overlayScalePct ?? 100);
+    const val = settings?.overlayScalePct ?? 100;
+    setDraftOverlayScale(val);
+    lastCommittedSlidersRef.current.overlayScalePct = val;
   }, [settings?.overlayScalePct]);
 
   useEffect(() => {
-    setDraftInputScale(settings?.inputOverlayScale ?? 100);
+    const val = settings?.inputOverlayScale ?? 100;
+    setDraftInputScale(val);
+    lastCommittedSlidersRef.current.inputOverlayScale = val;
   }, [settings?.inputOverlayScale]);
 
   useEffect(() => {
-    setDraftInputOpacity(settings?.inputOverlayOpacity ?? 85);
+    const val = settings?.inputOverlayOpacity ?? 85;
+    setDraftInputOpacity(val);
+    lastCommittedSlidersRef.current.inputOverlayOpacity = val;
   }, [settings?.inputOverlayOpacity]);
 
   useEffect(() => {
@@ -857,6 +897,55 @@ export function SettingsPage({
             </div>
           </div>
 
+          <div className="space-y-2 px-5 py-4">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <p className="text-sm font-medium text-ink">{t("settings.videoCodecTitle")}</p>
+                <p className="mt-0.5 text-xs text-ink-muted">{t("settings.videoCodecDesc")}</p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-line bg-canvas p-1">
+                {(
+                  [
+                    { id: "h264", label: "H.264" },
+                    { id: "hevc", label: "HEVC" },
+                    { id: "av1", label: "AV1" },
+                  ] as Array<{ id: VideoCodec; label: string }>
+                ).map((item) => {
+                  const info = encoder?.codecs?.find((c) => c.codec === item.id);
+                  const available = item.id === "h264" ? true : (info?.available ?? false);
+                  const selected = (settings?.videoCodec ?? "h264") === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      disabled={isBusy || !snapshot || !available}
+                      title={info?.reason ?? undefined}
+                      onClick={() => void onPatchSettings({ videoCodec: item.id })}
+                      className={cn(
+                        "rounded-md px-3 py-1 font-mono text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40",
+                        selected
+                          ? "bg-accent text-[#141008]"
+                          : "text-ink-muted hover:bg-elevated hover:text-ink",
+                      )}
+                    >
+                      {item.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            {(settings?.videoCodec ?? "h264") !== "h264" && (
+              <p className="text-[11px] text-amber-300/90">
+                {t("settings.videoCodecCompatNote")}
+              </p>
+            )}
+            {encoder?.codecs?.find((c) => c.codec === "av1")?.reason && (
+              <p className="text-[10px] text-ink-subtle">
+                {t("settings.videoCodecAv1Note")}
+              </p>
+            )}
+          </div>
+
           <div className="space-y-3 px-5 py-4">
             <div className="flex items-center justify-between gap-6">
               <div>
@@ -883,32 +972,25 @@ export function SettingsPage({
                 aria-label={`${t("capture.sysAudio")} ${t("settings.gain")}`}
                 disabled={isBusy || !(settings?.systemAudioEnabled ?? true)}
                 onChange={(e) => setDraftSysVol(Number(e.target.value))}
-                onPointerUp={() => {
-                  if (draftSysVol !== settings?.systemAudioVolumePct) {
-                    void onPatchSettings({ systemAudioVolumePct: draftSysVol });
-                  }
-                }}
-                onPointerCancel={() => {
-                  if (draftSysVol !== settings?.systemAudioVolumePct) {
-                    void onPatchSettings({ systemAudioVolumePct: draftSysVol });
-                  }
-                }}
-                onBlur={() => {
-                  if (draftSysVol !== settings?.systemAudioVolumePct) {
-                    void onPatchSettings({ systemAudioVolumePct: draftSysVol });
-                  }
-                }}
-                onKeyUp={() => {
-                  if (draftSysVol !== settings?.systemAudioVolumePct) {
-                    void onPatchSettings({ systemAudioVolumePct: draftSysVol });
-                  }
-                }}
+                onPointerUp={() => commitSlider("systemAudioVolumePct", draftSysVol)}
+                onPointerCancel={() => commitSlider("systemAudioVolumePct", draftSysVol)}
+                onBlur={() => commitSlider("systemAudioVolumePct", draftSysVol)}
+                onKeyUp={() => commitSlider("systemAudioVolumePct", draftSysVol)}
                 className="flex-1 accent-amber-500 disabled:opacity-40"
               />
               <span className="w-14 text-end font-mono text-xs tabular-nums text-ink">
                 {fmtPct(draftSysVol)}
               </span>
             </div>
+
+            <PerAppAudioSection
+              enabled={settings?.perAppAudioEnabled ?? false}
+              systemAudioEnabled={settings?.systemAudioEnabled ?? true}
+              autoIncludeNewApps={settings?.perAppAutoIncludeNewApps ?? true}
+              rules={settings?.perAppAudioRules ?? []}
+              disabled={isBusy || !snapshot}
+              onPatchSettings={onPatchSettings}
+            />
           </div>
 
           <div className="space-y-3 px-5 py-4">
@@ -937,26 +1019,10 @@ export function SettingsPage({
                 aria-label={`${t("capture.mic")} ${t("settings.gain")}`}
                 disabled={isBusy || !(settings?.micEnabled ?? true)}
                 onChange={(e) => setDraftMicVol(Number(e.target.value))}
-                onPointerUp={() => {
-                  if (draftMicVol !== settings?.micVolumePct) {
-                    void onPatchSettings({ micVolumePct: draftMicVol });
-                  }
-                }}
-                onPointerCancel={() => {
-                  if (draftMicVol !== settings?.micVolumePct) {
-                    void onPatchSettings({ micVolumePct: draftMicVol });
-                  }
-                }}
-                onBlur={() => {
-                  if (draftMicVol !== settings?.micVolumePct) {
-                    void onPatchSettings({ micVolumePct: draftMicVol });
-                  }
-                }}
-                onKeyUp={() => {
-                  if (draftMicVol !== settings?.micVolumePct) {
-                    void onPatchSettings({ micVolumePct: draftMicVol });
-                  }
-                }}
+                onPointerUp={() => commitSlider("micVolumePct", draftMicVol)}
+                onPointerCancel={() => commitSlider("micVolumePct", draftMicVol)}
+                onBlur={() => commitSlider("micVolumePct", draftMicVol)}
+                onKeyUp={() => commitSlider("micVolumePct", draftMicVol)}
                 className="flex-1 accent-amber-500 disabled:opacity-40"
               />
               <span className="w-14 text-end font-mono text-xs tabular-nums text-ink">
@@ -1115,26 +1181,10 @@ export function SettingsPage({
                 aria-label={t("settings.soundVolume")}
                 disabled={isBusy || !(settings?.soundEnabled ?? true)}
                 onChange={(e) => setDraftSoundVol(Number(e.target.value))}
-                onPointerUp={() => {
-                  if (draftSoundVol !== settings?.soundVolumePct) {
-                    void onPatchSettings({ soundVolumePct: draftSoundVol });
-                  }
-                }}
-                onPointerCancel={() => {
-                  if (draftSoundVol !== settings?.soundVolumePct) {
-                    void onPatchSettings({ soundVolumePct: draftSoundVol });
-                  }
-                }}
-                onBlur={() => {
-                  if (draftSoundVol !== settings?.soundVolumePct) {
-                    void onPatchSettings({ soundVolumePct: draftSoundVol });
-                  }
-                }}
-                onKeyUp={() => {
-                  if (draftSoundVol !== settings?.soundVolumePct) {
-                    void onPatchSettings({ soundVolumePct: draftSoundVol });
-                  }
-                }}
+                onPointerUp={() => commitSlider("soundVolumePct", draftSoundVol)}
+                onPointerCancel={() => commitSlider("soundVolumePct", draftSoundVol)}
+                onBlur={() => commitSlider("soundVolumePct", draftSoundVol)}
+                onKeyUp={() => commitSlider("soundVolumePct", draftSoundVol)}
                 className="flex-1 accent-amber-500 disabled:opacity-40"
               />
               <span className="w-14 text-end font-mono text-xs tabular-nums text-ink">
@@ -1209,6 +1259,7 @@ export function SettingsPage({
                       disabled={isBusy || !snapshot || !(settings?.overlayEnabled ?? true)}
                       onClick={() => {
                         setDraftOverlayScale(preset.val);
+                        lastCommittedSlidersRef.current.overlayScalePct = preset.val;
                         void onPatchSettings({ overlayScalePct: preset.val });
                       }}
                       className={cn(
@@ -1235,26 +1286,10 @@ export function SettingsPage({
                 aria-label={t("settings.overlayScale")}
                 disabled={isBusy || !(settings?.overlayEnabled ?? true)}
                 onChange={(e) => setDraftOverlayScale(Number(e.target.value))}
-                onPointerUp={() => {
-                  if (draftOverlayScale !== settings?.overlayScalePct) {
-                    void onPatchSettings({ overlayScalePct: draftOverlayScale });
-                  }
-                }}
-                onPointerCancel={() => {
-                  if (draftOverlayScale !== settings?.overlayScalePct) {
-                    void onPatchSettings({ overlayScalePct: draftOverlayScale });
-                  }
-                }}
-                onBlur={() => {
-                  if (draftOverlayScale !== settings?.overlayScalePct) {
-                    void onPatchSettings({ overlayScalePct: draftOverlayScale });
-                  }
-                }}
-                onKeyUp={() => {
-                  if (draftOverlayScale !== settings?.overlayScalePct) {
-                    void onPatchSettings({ overlayScalePct: draftOverlayScale });
-                  }
-                }}
+                onPointerUp={() => commitSlider("overlayScalePct", draftOverlayScale)}
+                onPointerCancel={() => commitSlider("overlayScalePct", draftOverlayScale)}
+                onBlur={() => commitSlider("overlayScalePct", draftOverlayScale)}
+                onKeyUp={() => commitSlider("overlayScalePct", draftOverlayScale)}
                 className="w-full accent-amber-500 disabled:opacity-40"
               />
             </div>
@@ -1461,26 +1496,10 @@ export function SettingsPage({
                 aria-label={t("settings.inputOverlayScale")}
                 disabled={isBusy || !(settings?.inputOverlayEnabled ?? false)}
                 onChange={(e) => setDraftInputScale(Number(e.target.value))}
-                onPointerUp={() => {
-                  if (draftInputScale !== settings?.inputOverlayScale) {
-                    void onPatchSettings({ inputOverlayScale: draftInputScale });
-                  }
-                }}
-                onPointerCancel={() => {
-                  if (draftInputScale !== settings?.inputOverlayScale) {
-                    void onPatchSettings({ inputOverlayScale: draftInputScale });
-                  }
-                }}
-                onBlur={() => {
-                  if (draftInputScale !== settings?.inputOverlayScale) {
-                    void onPatchSettings({ inputOverlayScale: draftInputScale });
-                  }
-                }}
-                onKeyUp={() => {
-                  if (draftInputScale !== settings?.inputOverlayScale) {
-                    void onPatchSettings({ inputOverlayScale: draftInputScale });
-                  }
-                }}
+                onPointerUp={() => commitSlider("inputOverlayScale", draftInputScale)}
+                onPointerCancel={() => commitSlider("inputOverlayScale", draftInputScale)}
+                onBlur={() => commitSlider("inputOverlayScale", draftInputScale)}
+                onKeyUp={() => commitSlider("inputOverlayScale", draftInputScale)}
                 className="h-1.5 w-full cursor-pointer accent-accent disabled:opacity-45"
               />
             </div>
@@ -1503,26 +1522,10 @@ export function SettingsPage({
                 aria-label={t("settings.inputOverlayOpacity")}
                 disabled={isBusy || !(settings?.inputOverlayEnabled ?? false)}
                 onChange={(e) => setDraftInputOpacity(Number(e.target.value))}
-                onPointerUp={() => {
-                  if (draftInputOpacity !== settings?.inputOverlayOpacity) {
-                    void onPatchSettings({ inputOverlayOpacity: draftInputOpacity });
-                  }
-                }}
-                onPointerCancel={() => {
-                  if (draftInputOpacity !== settings?.inputOverlayOpacity) {
-                    void onPatchSettings({ inputOverlayOpacity: draftInputOpacity });
-                  }
-                }}
-                onBlur={() => {
-                  if (draftInputOpacity !== settings?.inputOverlayOpacity) {
-                    void onPatchSettings({ inputOverlayOpacity: draftInputOpacity });
-                  }
-                }}
-                onKeyUp={() => {
-                  if (draftInputOpacity !== settings?.inputOverlayOpacity) {
-                    void onPatchSettings({ inputOverlayOpacity: draftInputOpacity });
-                  }
-                }}
+                onPointerUp={() => commitSlider("inputOverlayOpacity", draftInputOpacity)}
+                onPointerCancel={() => commitSlider("inputOverlayOpacity", draftInputOpacity)}
+                onBlur={() => commitSlider("inputOverlayOpacity", draftInputOpacity)}
+                onKeyUp={() => commitSlider("inputOverlayOpacity", draftInputOpacity)}
                 className="h-1.5 w-full cursor-pointer accent-accent disabled:opacity-45"
               />
             </div>
@@ -1796,31 +1799,51 @@ export function SettingsPage({
             <p className="text-[10px] text-ink-subtle">{t("settings.legacyRootNote")}</p>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-line bg-canvas/70 px-3.5 py-3">
-            <div>
-              <p className="text-xs font-medium text-ink">{t("settings.storageCap")}</p>
-              <p className="mt-0.5 text-[11px] text-ink-muted">{t("settings.storageCapDesc")}</p>
+          <div className="space-y-3 rounded-lg border border-line bg-canvas/70 px-3.5 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <p className="text-xs font-medium text-ink">{t("settings.storageCap")}</p>
+                <p className="mt-0.5 text-[11px] text-ink-muted">{t("settings.storageCapDesc")}</p>
+              </div>
+              <div className="flex items-center gap-1.5 rounded-lg border border-line bg-canvas p-1">
+                {STORAGE_LIMITS.map((gb) => {
+                  const selected = (settings?.maxStorageGb ?? 0) === gb;
+                  return (
+                    <button
+                      key={gb}
+                      type="button"
+                      disabled={isBusy || !snapshot}
+                      onClick={() => void onPatchSettings({ maxStorageGb: gb })}
+                      className={cn(
+                        "rounded-md px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-50",
+                        selected
+                          ? "bg-accent text-[#141008]"
+                          : "text-ink-muted hover:bg-elevated hover:text-ink",
+                      )}
+                    >
+                      {gb === 0 ? t("common.disabled") : `${gb} GB`}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-            <div className="flex items-center gap-1.5 rounded-lg border border-line bg-canvas p-1">
-              {STORAGE_LIMITS.map((gb) => {
-                const selected = (settings?.maxStorageGb ?? 0) === gb;
-                return (
-                  <button
-                    key={gb}
-                    type="button"
-                    disabled={isBusy || !snapshot}
-                    onClick={() => void onPatchSettings({ maxStorageGb: gb })}
-                    className={cn(
-                      "rounded-md px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-50",
-                      selected
-                        ? "bg-accent text-[#141008]"
-                        : "text-ink-muted hover:bg-elevated hover:text-ink",
-                    )}
-                  >
-                    {gb === 0 ? t("common.disabled") : `${gb} GB`}
-                  </button>
-                );
-              })}
+            <div className="flex items-center justify-between gap-4 border-t border-line/60 pt-2.5">
+              <div>
+                <p className="text-[11px] font-medium text-ink">
+                  {t("settings.storageIncludeShots")}
+                </p>
+                <p className="text-[10px] text-ink-muted">
+                  {t("settings.storageIncludeShotsDesc")}
+                </p>
+              </div>
+              <ToggleSwitch
+                label={t("settings.storageIncludeShots")}
+                checked={settings?.storageLimitIncludeScreenshots ?? false}
+                disabled={isBusy || !snapshot || (settings?.maxStorageGb ?? 0) === 0}
+                onChange={(next) =>
+                  void onPatchSettings({ storageLimitIncludeScreenshots: next })
+                }
+              />
             </div>
           </div>
 
@@ -1988,7 +2011,7 @@ export function SettingsPage({
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <InfoRow
               label={t("settings.version")}
-              value={`Clipper v${snapshot?.appVersion ?? "0.3.1"}`}
+              value={`Clipper v${snapshot?.appVersion ?? "0.4.0"}`}
             />
             <InfoRow
               label={t("settings.activeEncoder")}
