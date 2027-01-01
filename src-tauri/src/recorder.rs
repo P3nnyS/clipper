@@ -1931,7 +1931,13 @@ async fn start_recording_internal_locked(
             };
             let dims = target_mon.map(|m| (m.width, m.height));
             let canvas_ov = if is_auto {
-                canvas_mon.and_then(|m| crate::native_capture::physical_monitor_size(m.output_idx))
+                canvas_mon.and_then(|m| {
+                    if m.native_width >= 64 && m.native_height >= 64 {
+                        Some((m.native_width & !1, m.native_height & !1))
+                    } else {
+                        crate::native_capture::physical_monitor_size(m.output_idx)
+                    }
+                })
             } else {
                 None
             };
@@ -2329,7 +2335,13 @@ pub async fn start_manual_recording(app: &AppHandle) -> Result<(), String> {
             };
             let dims = target_mon.map(|m| (m.width, m.height));
             let canvas_ov = if is_auto {
-                canvas_mon.and_then(|m| crate::native_capture::physical_monitor_size(m.output_idx))
+                canvas_mon.and_then(|m| {
+                    if m.native_width >= 64 && m.native_height >= 64 {
+                        Some((m.native_width & !1, m.native_height & !1))
+                    } else {
+                        crate::native_capture::physical_monitor_size(m.output_idx)
+                    }
+                })
             } else {
                 None
             };

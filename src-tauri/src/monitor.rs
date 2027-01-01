@@ -54,6 +54,8 @@ pub struct MonitorInfo {
     pub display_name: String,
     pub width: u32,
     pub height: u32,
+    pub native_width: u32,
+    pub native_height: u32,
     pub refresh_hz: u32,
     pub is_primary: bool,
     pub left: i32,
@@ -158,11 +160,15 @@ impl MonitorDebounceState {
     }
 }
 
-/// Picks the highest-resolution monitor (breaking ties by refresh rate, primary flag,
-/// then lowest `output_idx`) as the fixed session canvas and FPS ceiling for `AutoFocus`.
+/// Picks the highest-resolution monitor (using registry native resolution so an active
+/// non-native fullscreen game like `1280×1024` never downgrades the session canvas, breaking
+/// ties by refresh rate, primary flag, then lowest `output_idx`) as the fixed session canvas
+/// and FPS ceiling for `AutoFocus`.
 pub fn select_auto_focus_canvas_monitor(monitors: &[MonitorInfo]) -> Option<&MonitorInfo> {
     monitors.iter().max_by_key(|m| {
-        let pixels = u64::from(m.width) * u64::from(m.height);
+        let w = if m.native_width >= 64 { m.native_width } else { m.width };
+        let h = if m.native_height >= 64 { m.native_height } else { m.height };
+        let pixels = u64::from(w) * u64::from(h);
         (pixels, m.refresh_hz, m.is_primary, std::cmp::Reverse(m.output_idx))
     })
 }
@@ -223,8 +229,8 @@ mod imp {
     use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1};
     use windows::Win32::Graphics::Gdi::{
         EnumDisplayDevicesW, EnumDisplaySettingsW, GetMonitorInfoW, MonitorFromPoint,
-        MonitorFromWindow, DEVMODEW, DISPLAY_DEVICEW, ENUM_CURRENT_SETTINGS, MONITORINFOEXW,
-        MONITOR_DEFAULTTONEAREST,
+        MonitorFromWindow, DEVMODEW, DISPLAY_DEVICEW, ENUM_CURRENT_SETTINGS,
+        ENUM_REGISTRY_SETTINGS, MONITORINFOEXW, MONITOR_DEFAULTTONEAREST,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -245,14 +251,38 @@ mod imp {
             .collect()
     }
 
-    fn query_display_details(device_name: &str, fallback_idx: u32) -> (String, u32, bool) {
+    pub fn query_registry_native_size(device_name: &[u16; 32]) -> Option<(u32, u32)> {
+        let mut dev_mode = DEVMODEW {
+            dmSize: std::mem::size_of::<DEVMODEW>() as u16,
+            ..Default::default()
+        };
+        let ok = unsafe {
+            EnumDisplaySettingsW(
+                PCWSTR(device_name.as_ptr()),
+                ENUM_REGISTRY_SETTINGS,
+                &mut dev_mode,
+            )
+            .as_bool()
+        };
+        if ok && dev_mode.dmPelsWidth >= 64 && dev_mode.dmPelsHeight >= 64 {
+            Some((dev_mode.dmPelsWidth & !1, dev_mode.dmPelsHeight & !1))
+        } else {
+            None
+        }
+    }
+
+    fn query_display_details(
+        device_name: &str,
+        raw_device_name: &[u16; 32],
+        fallback_idx: u32,
+    ) -> (String, u32, bool, Option<(u32, u32)>) {
         let wide_name = string_to_wide_null(device_name);
 
         let mut dev_mode = DEVMODEW {
             dmSize: std::mem::size_of::<DEVMODEW>() as u16,
             ..Default::default()
         };
-        let refresh_hz = unsafe {
+        let (refresh_hz, current_size) = unsafe {
             if EnumDisplaySettingsW(
                 PCWSTR(wide_name.as_ptr()),
                 ENUM_CURRENT_SETTINGS,
@@ -260,11 +290,14 @@ mod imp {
             )
             .as_bool()
             {
-                dev_mode.dmDisplayFrequency
+                let cur = (dev_mode.dmPelsWidth >= 64 && dev_mode.dmPelsHeight >= 64)
+                    .then_some((dev_mode.dmPelsWidth & !1, dev_mode.dmPelsHeight & !1));
+                (dev_mode.dmDisplayFrequency, cur)
             } else {
-                60
+                (60, None)
             }
         };
+        let native_size = query_registry_native_size(raw_device_name).or(current_size);
 
         let mut dd = DISPLAY_DEVICEW {
             cb: std::mem::size_of::<DISPLAY_DEVICEW>() as u32,
@@ -309,7 +342,7 @@ mod imp {
             friendly_name = format!("Display {}", fallback_idx + 1);
         }
 
-        (friendly_name, refresh_hz.max(1), is_primary)
+        (friendly_name, refresh_hz.max(1), is_primary, native_size)
     }
 
     pub fn list_monitors() -> Vec<MonitorInfo> {
@@ -334,8 +367,10 @@ mod imp {
                             let coords = desc.DesktopCoordinates;
                             let width = (coords.right - coords.left).unsigned_abs();
                             let height = (coords.bottom - coords.top).unsigned_abs();
-                            let (display_name, refresh_hz, is_primary) =
-                                query_display_details(&device_name, current_global);
+                            let (display_name, refresh_hz, is_primary, native_size) =
+                                query_display_details(&device_name, &desc.DeviceName, current_global);
+                            let (native_width, native_height) =
+                                native_size.unwrap_or((width, height));
 
                             monitors.push(MonitorInfo {
                                 output_idx: current_global,
@@ -343,6 +378,8 @@ mod imp {
                                 display_name,
                                 width,
                                 height,
+                                native_width,
+                                native_height,
                                 refresh_hz,
                                 is_primary,
                                 left: coords.left,
@@ -459,10 +496,18 @@ mod imp {
     }
 
     pub fn prime_mouse_click_state() {}
+
+    pub fn query_registry_native_size(_device_name: &[u16; 32]) -> Option<(u32, u32)> {
+        None
+    }
 }
 
 pub fn list_monitors() -> Vec<MonitorInfo> {
     imp::list_monitors()
+}
+
+pub fn query_registry_native_size(device_name: &[u16; 32]) -> Option<(u32, u32)> {
+    imp::query_registry_native_size(device_name)
 }
 
 pub fn foreground_monitor_output_idx(monitors: &[MonitorInfo]) -> Option<u32> {
@@ -603,6 +648,8 @@ mod tests {
                 display_name: "Monitor A".to_string(),
                 width: 2560,
                 height: 1440,
+                native_width: 2560,
+                native_height: 1440,
                 refresh_hz: 180,
                 is_primary: true,
                 left: 0,
@@ -616,6 +663,8 @@ mod tests {
                 display_name: "Monitor B".to_string(),
                 width: 1920,
                 height: 1080,
+                native_width: 1920,
+                native_height: 1080,
                 refresh_hz: 60,
                 is_primary: false,
                 left: -1920,

@@ -12,6 +12,8 @@ export interface MonitorInfo {
   displayName: string;
   width: number;
   height: number;
+  nativeWidth?: number;
+  nativeHeight?: number;
   refreshHz: number;
   isPrimary: boolean;
   left: number;

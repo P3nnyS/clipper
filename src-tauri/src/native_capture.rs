@@ -49,30 +49,43 @@ pub fn compute_aspect_fit_rect(src_w: u32, src_h: u32, dst_w: u32, dst_h: u32) -
 }
 
 /// Computes `(source_rect, dest_rect)` as `(left, top, right, bottom)` for D3D11
-/// `VideoProcessorBlt`.
+/// `VideoProcessorBlt` using the monitor's registry native resolution (`ENUM_REGISTRY_SETTINGS`).
 ///
-/// - When `fill_canvas` is `true` (same monitor entered an Exclusive Fullscreen mode such as
-///   `1280×1024` 4:3 Stretched on a `2560×1440` or `1920×1080` monitor), crops `source_rect`
-///   to `(0, 0, active_w, active_h)` (dropping stale desktop pixels outside the game) and
-///   scales `dest_rect` to the full `(0, 0, canvas_w, canvas_h)` canvas.
-/// - When `fill_canvas` is `false` (initial desktop or `Auto Focus` switch to a different
-///   monitor), preserves aspect ratio via `compute_aspect_fit_rect`.
+/// - When `(active_w, active_h) != (monitor_native_w, monitor_native_h)` (non-native Exclusive
+///   Fullscreen such as `1280×1024` CS2 on a `2560×1440` or `1920×1080` monitor, including after
+///   a `Display 2 -> Display 1` hot-swap), crops `source_rect` to `(0, 0, active_w, active_h)`
+///   and stretches `dest_rect` to the monitor's native aspect ratio inside `(canvas_w, canvas_h)`
+///   (full `(0, 0, canvas_w, canvas_h)` when aspects match, zero black pillarbox bars).
+/// - When the monitor is at its native resolution (e.g. vertical `1080×1920` or ultrawide
+///   `3440×1440`), preserves aspect ratio via `compute_aspect_fit_rect`.
 pub type RectI32 = (i32, i32, i32, i32);
 
+#[allow(clippy::too_many_arguments)]
 pub fn compute_video_processor_rects(
     tex_w: u32,
     tex_h: u32,
     content_w: u32,
     content_h: u32,
+    monitor_native_w: u32,
+    monitor_native_h: u32,
     canvas_w: u32,
     canvas_h: u32,
-    fill_canvas: bool,
 ) -> (RectI32, RectI32) {
     let aw = content_w.clamp(2, tex_w.max(2)) & !1;
     let ah = content_h.clamp(2, tex_h.max(2)) & !1;
+    let nw = if monitor_native_w >= 64 {
+        monitor_native_w & !1
+    } else {
+        aw
+    };
+    let nh = if monitor_native_h >= 64 {
+        monitor_native_h & !1
+    } else {
+        ah
+    };
     let src_rect = (0, 0, aw as i32, ah as i32);
-    let dst_rect = if fill_canvas || (aw == canvas_w && ah == canvas_h) {
-        (0, 0, canvas_w as i32, canvas_h as i32)
+    let dst_rect = if aw != nw || ah != nh {
+        compute_aspect_fit_rect(nw, nh, canvas_w, canvas_h)
     } else {
         compute_aspect_fit_rect(aw, ah, canvas_w, canvas_h)
     };
@@ -1157,6 +1170,8 @@ mod imp {
             context: &ID3D11DeviceContext,
             src_w: u32,
             src_h: u32,
+            native_w: u32,
+            native_h: u32,
             dst_w: u32,
             dst_h: u32,
             fps: u32,
@@ -1199,9 +1214,10 @@ mod imp {
                     src_h,
                     src_w,
                     src_h,
+                    native_w,
+                    native_h,
                     dst_w,
                     dst_h,
-                    false,
                 );
                 let src_rect = RECT {
                     left: src_t.0,
@@ -1385,18 +1401,20 @@ mod imp {
             tex_h: u32,
             content_w: u32,
             content_h: u32,
+            native_w: u32,
+            native_h: u32,
             canvas_w: u32,
             canvas_h: u32,
-            fill_canvas: bool,
         ) {
             let (src_t, dst_t) = compute_video_processor_rects(
                 tex_w,
                 tex_h,
                 content_w,
                 content_h,
+                native_w,
+                native_h,
                 canvas_w,
                 canvas_h,
-                fill_canvas,
             );
             let src_rect = RECT {
                 left: src_t.0,
@@ -2229,9 +2247,14 @@ float4 ps_main(VSOut i) : SV_Target {
     ) -> Result<NativeVideoBridge, String> {
         ensure_mf_startup()?;
         let (_, _, init_src_w, init_src_h, _, _) = find_adapter_and_monitor(config.output_idx)?;
+        let init_dev_name_outer = find_monitor_device_name(config.output_idx);
+        let (init_native_w, init_native_h) = init_dev_name_outer
+            .as_ref()
+            .and_then(crate::monitor::query_registry_native_size)
+            .unwrap_or((init_src_w, init_src_h));
         let (canvas_w, canvas_h) = match config.canvas_override {
             Some((cw, ch)) if cw >= 2 && ch >= 2 => (cw & !1, ch & !1),
-            _ => (init_src_w, init_src_h),
+            _ => (init_native_w, init_native_h),
         };
         let listener = TcpListener::bind("127.0.0.1:0")
             .map_err(|e| format!("Failed to bind native video TCP socket: {e}"))?;
@@ -2282,8 +2305,8 @@ float4 ps_main(VSOut i) : SV_Target {
                     converter: VideoColorConverter,
                     src_w: u32,
                     src_h: u32,
-                    desktop_w: u32,
-                    desktop_h: u32,
+                    native_w: u32,
+                    native_h: u32,
                     content_w: u32,
                     content_h: u32,
                     device_name: Option<[u16; 32]>,
@@ -2404,6 +2427,8 @@ float4 ps_main(VSOut i) : SV_Target {
                                                                 &guard.context,
                                                                 new_w,
                                                                 new_h,
+                                                                guard.native_w,
+                                                                guard.native_h,
                                                                 guard.canvas_w,
                                                                 guard.canvas_h,
                                                                 guard.fps,
@@ -2478,8 +2503,8 @@ float4 ps_main(VSOut i) : SV_Target {
                                                     active_w = active_w.max(2) & !1;
                                                     active_h = active_h.max(2) & !1;
                                                     if active_w != guard.content_w || active_h != guard.content_h || mode_switched {
-                                                        let fill_canvas =
-                                                            active_w != guard.desktop_w || active_h != guard.desktop_h;
+                                                        let stretched =
+                                                            active_w != guard.native_w || active_h != guard.native_h;
                                                         guard.converter.update_rects(
                                                             &guard.context,
                                                             guard.src_rtv.as_ref(),
@@ -2487,13 +2512,14 @@ float4 ps_main(VSOut i) : SV_Target {
                                                             guard.src_h,
                                                             active_w,
                                                             active_h,
+                                                            guard.native_w,
+                                                            guard.native_h,
                                                             guard.canvas_w,
                                                             guard.canvas_h,
-                                                            fill_canvas,
                                                         );
                                                         crate::logger::info(&format!(
-                                                            "Native WGC updated active region {active_w}x{active_h} inside {}x{} (fill_canvas={fill_canvas} -> {}x{}).",
-                                                            guard.src_w, guard.src_h, guard.canvas_w, guard.canvas_h
+                                                            "Native WGC updated active region {active_w}x{active_h} inside {}x{} (native={}x{}, stretched={stretched} -> canvas={}x{}).",
+                                                            guard.src_w, guard.src_h, guard.native_w, guard.native_h, guard.canvas_w, guard.canvas_h
                                                         ));
                                                         guard.content_w = active_w;
                                                         guard.content_h = active_h;
@@ -2677,11 +2703,18 @@ float4 ps_main(VSOut i) : SV_Target {
                     for _ in 0..NV12_MAILBOX_SLOTS {
                         nv12_ring.push(create_nv12_texture(&device, canvas_w, canvas_h)?);
                     }
+                    let init_dev_name = find_monitor_device_name(config.output_idx);
+                    let (native_w, native_h) = init_dev_name
+                        .as_ref()
+                        .and_then(crate::monitor::query_registry_native_size)
+                        .unwrap_or((src_w, src_h));
                     let converter = VideoColorConverter::new(
                         &device,
                         &context,
                         src_w,
                         src_h,
+                        native_w,
+                        native_h,
                         canvas_w,
                         canvas_h,
                         fps,
@@ -2700,10 +2733,12 @@ float4 ps_main(VSOut i) : SV_Target {
                         config.codec,
                     )?;
                     crate::logger::info(&format!(
-                        "Native WGC initialized: enc='{}' src={}x{} canvas={}x{}@{}fps rc={} bt709_vp={}",
+                        "Native WGC initialized: enc='{}' src={}x{} native={}x{} canvas={}x{}@{}fps rc={} bt709_vp={}",
                         enc.friendly_name,
                         src_w,
                         src_h,
+                        native_w,
+                        native_h,
                         canvas_w,
                         canvas_h,
                         fps,
@@ -2719,7 +2754,6 @@ float4 ps_main(VSOut i) : SV_Target {
                     let _ = unsafe {
                         device.CreateRenderTargetView(&shared_bgra, None, Some(&mut src_rtv))
                     };
-                    let init_dev_name = find_monitor_device_name(config.output_idx);
                     let gpu_state = Arc::new(Mutex::new(ActiveGpuSource {
                         device: device.clone(),
                         context: context.clone(),
@@ -2736,8 +2770,8 @@ float4 ps_main(VSOut i) : SV_Target {
                         converter,
                         src_w,
                         src_h,
-                        desktop_w: src_w,
-                        desktop_h: src_h,
+                        native_w,
+                        native_h,
                         content_w: src_w,
                         content_h: src_h,
                         device_name: init_dev_name,
@@ -2953,6 +2987,11 @@ float4 ps_main(VSOut i) : SV_Target {
                                     // Tear down old WGC pool safely BEFORE rebinding GPU source.
                                     let next_gen = gen_atomic.load(Ordering::SeqCst).wrapping_add(1);
                                     close_wgc_source(&frame_pool, &session, token);
+                                    let new_dev_name = find_monitor_device_name(new_idx);
+                                    let (new_native_w, new_native_h) = new_dev_name
+                                        .as_ref()
+                                        .and_then(crate::monitor::query_registry_native_size)
+                                        .unwrap_or((new_w, new_h));
                                     let rebind_res = (|| -> Result<_, String> {
                                         let new_bgra = create_bgra_texture(&device, new_w, new_h)?;
                                         let new_conv = {
@@ -2966,6 +3005,8 @@ float4 ps_main(VSOut i) : SV_Target {
                                                 &ctx,
                                                 new_w,
                                                 new_h,
+                                                new_native_w,
+                                                new_native_h,
                                                 canvas_w,
                                                 canvas_h,
                                                 fps,
@@ -2988,11 +3029,11 @@ float4 ps_main(VSOut i) : SV_Target {
                                             gs.converter = new_conv;
                                             gs.src_w = new_w;
                                             gs.src_h = new_h;
-                                            gs.desktop_w = new_w;
-                                            gs.desktop_h = new_h;
+                                            gs.native_w = new_native_w;
+                                            gs.native_h = new_native_h;
                                             gs.content_w = new_w;
                                             gs.content_h = new_h;
-                                            gs.device_name = find_monitor_device_name(new_idx);
+                                            gs.device_name = new_dev_name;
                                             gs.cached_mode_dims = Some((new_w, new_h));
                                             gs.last_mode_poll = Instant::now();
                                             gs.output_idx = new_idx;
@@ -3020,7 +3061,7 @@ float4 ps_main(VSOut i) : SV_Target {
                                             switches_for_thread.fetch_add(1, Ordering::SeqCst);
                                             pending_force_idr = true;
                                             crate::logger::info(&format!(
-                                                "Native WGC hot-swapped to Display {} ({new_w}x{new_h} -> canvas {canvas_w}x{canvas_h}) with 0 restarts.",
+                                                "Native WGC hot-swapped to Display {} ({new_w}x{new_h}, native={new_native_w}x{new_native_h} -> canvas {canvas_w}x{canvas_h}) with 0 restarts.",
                                                 new_idx.saturating_add(1)
                                             ));
                                         }
@@ -4089,24 +4130,49 @@ mod tests {
 
     #[test]
     fn same_monitor_fullscreen_res_change_crops_and_fills_canvas() {
+        // Post-hot-swap Display 2 -> Display 1 while CS2 is already in 1280x1024 Exclusive Fullscreen:
+        // tex_w/h == active_w/h == 1280x1024, while registry monitor_native == 2560x1440.
+        let (src_hs, dst_hs) = compute_video_processor_rects(
+            1280, 1024, 1280, 1024, 2560, 1440, 2560, 1440,
+        );
+        assert_eq!(src_hs, (0, 0, 1280, 1024));
+        assert_eq!(dst_hs, (0, 0, 2560, 1440));
+
         // CS2 1280x1024 4:3 Stretched inside a 1920x1080 texture pool on a 2560x1440 canvas.
-        let (src, dst) = compute_video_processor_rects(1920, 1080, 1280, 1024, 2560, 1440, true);
+        let (src, dst) = compute_video_processor_rects(
+            1920, 1080, 1280, 1024, 1920, 1080, 2560, 1440,
+        );
         assert_eq!(src, (0, 0, 1280, 1024));
         assert_eq!(dst, (0, 0, 2560, 1440));
 
         // CS2 1280x1024 inside a 2560x1440 texture pool on a 2560x1440 canvas.
-        let (src2, dst2) = compute_video_processor_rects(2560, 1440, 1280, 1024, 2560, 1440, true);
+        let (src2, dst2) = compute_video_processor_rects(
+            2560, 1440, 1280, 1024, 2560, 1440, 2560, 1440,
+        );
         assert_eq!(src2, (0, 0, 1280, 1024));
         assert_eq!(dst2, (0, 0, 2560, 1440));
 
         // Restored native 2560x1440 desktop.
-        let (src3, dst3) = compute_video_processor_rects(2560, 1440, 2560, 1440, 2560, 1440, false);
+        let (src3, dst3) = compute_video_processor_rects(
+            2560, 1440, 2560, 1440, 2560, 1440, 2560, 1440,
+        );
         assert_eq!(src3, (0, 0, 2560, 1440));
         assert_eq!(dst3, (0, 0, 2560, 1440));
 
-        // Different-aspect monitor hot-swap (3440x1440 ultrawide -> 2560x1440 canvas, fill_canvas=false)
+        // Native vertical monitor (1080x1920, monitor_native == active) on 2560x1440 canvas
+        // must preserve aspect ratio (pillarboxed horizontally).
+        let (src_v, dst_v) = compute_video_processor_rects(
+            1080, 1920, 1080, 1920, 1080, 1920, 2560, 1440,
+        );
+        assert_eq!(src_v, (0, 0, 1080, 1920));
+        assert_eq!((dst_v.1, dst_v.3), (0, 1440));
+        assert!(dst_v.0 > 0 && dst_v.2 < 2560, "native portrait monitor must pillarbox: {dst_v:?}");
+
+        // Different-aspect monitor hot-swap at its native 3440x1440 ultrawide -> 2560x1440 canvas
         // must remain aspect-preserving (letterboxed vertically) instead of stretching.
-        let (src4, dst4) = compute_video_processor_rects(3440, 1440, 3440, 1440, 2560, 1440, false);
+        let (src4, dst4) = compute_video_processor_rects(
+            3440, 1440, 3440, 1440, 3440, 1440, 2560, 1440,
+        );
         assert_eq!(src4, (0, 0, 3440, 1440));
         assert_eq!(dst4.0, 0);
         assert_eq!(dst4.2, 2560);

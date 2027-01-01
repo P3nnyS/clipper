@@ -696,6 +696,8 @@ mod tests {
             display_name: format!("Display {}", idx + 1),
             width: (right - left) as u32,
             height: (bottom - top) as u32,
+            native_width: (right - left) as u32,
+            native_height: (bottom - top) as u32,
             refresh_hz: 60,
             is_primary: idx == 0,
             left,
