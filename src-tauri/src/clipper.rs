@@ -3022,8 +3022,20 @@ fn freeze_segment_snapshot(
 /// capture-excluded Win32 corner badge, emits an `isProcessing: true` placeholder card via
 /// `clip-saved` in milliseconds, then performs numeric duration-exact lossless concat (or
 /// mixed-res GPU normalize) and async thumbnail generation.
-pub fn should_allow_instant_clip_trigger(is_running: bool, paused_tail_saved: bool) -> bool {
+pub fn should_allow_instant_clip_trigger_ex(
+    is_running: bool,
+    is_manual_recording: bool,
+    paused_tail_saved: bool,
+) -> bool {
+    if is_manual_recording {
+        return false;
+    }
     is_running || !paused_tail_saved
+}
+
+#[cfg(test)]
+pub fn should_allow_instant_clip_trigger(is_running: bool, paused_tail_saved: bool) -> bool {
+    should_allow_instant_clip_trigger_ex(is_running, false, paused_tail_saved)
 }
 
 pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, String> {
@@ -3041,6 +3053,20 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
             st.is_saving_clip.store(false, Ordering::SeqCst);
         }
     };
+
+    // Isolate F9 completely while a manual recording is active so it never grabs op_lock,
+    // reads stale paused ring-buffer segments, or spawns concurrent FFmpeg work.
+    let recorder_state = app.state::<RecorderManager>();
+    if recorder_state.is_manual_recording() {
+        clear_saving_flag(app);
+        let notice = recorder::build_recorder_notice(
+            "manual_recording_active",
+            "Manual recording active",
+            "Stop manual recording before saving instant clips.",
+        );
+        let _ = app.emit(recorder::RECORDER_NOTICE_EVENT, notice);
+        return Err("Instant clip is unavailable while manual recording is active.".to_string());
+    }
 
     let Some(ffmpeg_path) = state.ffmpeg_binary_path() else {
         clear_saving_flag(app);
@@ -3071,9 +3097,12 @@ pub async fn save_instant_clip(app: &AppHandle) -> Result<ClipSavePayload, Strin
 
     // Step 0: Guard against repeatedly saving the same frozen buffer while Paused.
     // Allows 1 rescue clip from a paused buffer, then warns clearly on subsequent F9 presses.
-    let recorder_state = app.state::<RecorderManager>();
     let was_running_at_trigger = recorder_state.is_running();
-    if !should_allow_instant_clip_trigger(was_running_at_trigger, recorder_state.is_paused_tail_saved()) {
+    if !should_allow_instant_clip_trigger_ex(
+        was_running_at_trigger,
+        recorder_state.is_manual_recording(),
+        recorder_state.is_paused_tail_saved(),
+    ) {
         clear_saving_flag(app);
         let notice = recorder::build_recorder_notice(
             "buffer_paused",
@@ -4830,6 +4859,12 @@ mod tests {
         assert!(should_allow_instant_clip_trigger(true, true));
         assert!(should_allow_instant_clip_trigger(false, false)); // 1st rescue clip allowed
         assert!(!should_allow_instant_clip_trigger(false, true)); // 2nd+ blocked with notice
+
+        // F9 must NEVER trigger while a manual recording is active (even if buffer is paused).
+        assert!(!should_allow_instant_clip_trigger_ex(false, true, false));
+        assert!(!should_allow_instant_clip_trigger_ex(false, true, true));
+        assert!(!should_allow_instant_clip_trigger_ex(true, true, false));
+        assert!(should_allow_instant_clip_trigger_ex(true, false, false));
     }
 
     #[test]

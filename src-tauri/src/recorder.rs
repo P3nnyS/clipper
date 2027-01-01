@@ -62,7 +62,8 @@ const PRUNE_INTERVAL: Duration = Duration::from_millis(1000);
 const STALE_STARTUP_GRACE: Duration = Duration::from_millis(4500);
 const STALE_BUFFER_TIMEOUT: Duration = Duration::from_secs(5);
 const HEALTHY_RECOVERY_RESET: Duration = Duration::from_secs(10);
-const GRACEFUL_STOP_TIMEOUT: Duration = Duration::from_millis(2500);
+const GRACEFUL_STOP_TIMEOUT: Duration = Duration::from_millis(3500);
+const MANUAL_GRACEFUL_STOP_TIMEOUT: Duration = Duration::from_secs(20);
 const STARTUP_HEALTH_CHECK: Duration = Duration::from_millis(650);
 
 /// Snapshot of ring-buffer directory progress across all active and completed segments.
@@ -295,6 +296,7 @@ struct RunningSession {
     started_instant: Instant,
     _timer_guard: HighResTimerGuard,
     pid: u32,
+    is_manual: bool,
     terminated: bool,
 }
 
@@ -305,13 +307,30 @@ impl RunningSession {
         self.video_stop.store(true, Ordering::SeqCst);
         self.audio_stop.store(true, Ordering::SeqCst);
 
+        // 1. Signal FFmpeg to finish cleanly via stdin `q`.
         if let Some(mut stdin) = self.child.stdin.take() {
             let _ = stdin.write_all(b"q\n");
             let _ = stdin.flush();
             drop(stdin);
         }
 
-        let deadline = Instant::now() + GRACEFUL_STOP_TIMEOUT;
+        // 2. Close all TCP input bridges BEFORE waiting on FFmpeg so every demuxer input
+        //    (video MPEG-TS + per-app/system PCM + mic PCM) receives an immediate clean EOF.
+        if let Some(mut bridge) = self.video_bridge.take() {
+            bridge.stop();
+        }
+        for bridge in &mut self.audio_bridges {
+            bridge.stop();
+        }
+
+        // 3. Give FFmpeg generous time (20s for manual MP4 flush, 3.5s for ring buffer)
+        //    so it never gets killed while flushing the final fragment or container trailers.
+        let timeout = if self.is_manual {
+            MANUAL_GRACEFUL_STOP_TIMEOUT
+        } else {
+            GRACEFUL_STOP_TIMEOUT
+        };
+        let deadline = Instant::now() + timeout;
         let exited = loop {
             match self.child.try_wait() {
                 Ok(Some(_)) => break true,
@@ -323,16 +342,20 @@ impl RunningSession {
         };
 
         if !exited {
+            let tail = self.format_stderr_tail().unwrap_or_default();
+            crate::logger::warn(&format!(
+                "FFmpeg (pid={}, manual={}) did not exit within {}ms; killing.{}",
+                self.pid,
+                self.is_manual,
+                timeout.as_millis(),
+                if tail.is_empty() {
+                    String::new()
+                } else {
+                    format!(" stderr: {tail}")
+                }
+            ));
             let _ = self.child.kill();
             let _ = self.child.wait();
-        }
-
-        if let Some(mut bridge) = self.video_bridge.take() {
-            bridge.stop();
-        }
-
-        for bridge in &mut self.audio_bridges {
-            bridge.stop();
         }
 
         if let Some(handle) = self.stderr_thread.take() {
@@ -1301,11 +1324,17 @@ fn build_ffmpeg_args_impl(
     }
 
     if let Some(manual_path) = manual_mp4_path {
+        // Write crash-safe Fragmented MP4 with immediate packet flushing during live capture so
+        // every completed 1s keyframe fragment is flushed straight to disk (even sudden power
+        // loss or process kill never yields a 0:00 missing-moov file). On clean stop,
+        // `finalize_manual_recording_file` losslessly remuxes to `+faststart`.
         args.extend([
+            "-flush_packets".to_string(),
+            "1".to_string(),
             "-f".to_string(),
             "mp4".to_string(),
             "-movflags".to_string(),
-            "+faststart".to_string(),
+            "+frag_keyframe+empty_moov+default_base_moof".to_string(),
             manual_path.to_string_lossy().into_owned(),
         ]);
     } else {
@@ -1601,6 +1630,7 @@ fn spawn_session_target_with_canvas(
         started_instant: Instant::now(),
         _timer_guard: timer_guard,
         pid,
+        is_manual: manual_mp4_path.is_some(),
         terminated: false,
     })
 }
@@ -2575,6 +2605,90 @@ pub async fn stop_manual_recording(app: &AppHandle) -> Result<Option<crate::clip
     stop_manual_recording_with_notice(app, None).await
 }
 
+/// Finalizes a crash-safe fragmented manual recording (`part_path`) into `final_path`.
+///
+/// 1. Attempts a lossless faststart remux (`-map 0 -map_metadata 0 -c copy -movflags +faststart`)
+///    so WebView2, Discord, and Windows players get exact header duration and instant seeking with
+///    zero re-encoding and no premature shutdown timeout.
+/// 2. If the remux succeeds and produces a non-empty file, atomically renames it into `final_path`
+///    and removes `part_path`.
+/// 3. If the remux fails (e.g. tight free disk space on a multi-GB recording), cleans up the temp
+///    file and atomically renames the already-playable fragmented `part_path` directly to
+///    `final_path` so the user never loses their recording.
+pub(crate) fn finalize_manual_recording_file(
+    ffmpeg_path: Option<&Path>,
+    part_path: &Path,
+    final_path: &Path,
+) -> Result<bool, String> {
+    if !part_path.is_file()
+        || std::fs::metadata(part_path)
+            .map(|m| m.len() == 0)
+            .unwrap_or(true)
+    {
+        let _ = std::fs::remove_file(part_path);
+        return Ok(false);
+    }
+
+    if let Some(ff) = ffmpeg_path {
+        let faststart_tmp = final_path.with_extension("faststart.mp4");
+        let _ = std::fs::remove_file(&faststart_tmp);
+        let mut cmd = Command::new(ff);
+        cmd.args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+            .arg(part_path)
+            .args([
+                "-map",
+                "0",
+                "-map_metadata",
+                "0",
+                "-c",
+                "copy",
+                "-movflags",
+                "+faststart",
+            ])
+            .arg(&faststart_tmp)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped());
+        crate::ffmpeg::configure_background_command(&mut cmd);
+
+        match cmd.output() {
+            Ok(out)
+                if out.status.success()
+                    && faststart_tmp.is_file()
+                    && std::fs::metadata(&faststart_tmp)
+                        .map(|m| m.len() > 0)
+                        .unwrap_or(false) =>
+            {
+                if std::fs::rename(&faststart_tmp, final_path).is_ok() {
+                    let _ = std::fs::remove_file(part_path);
+                    return Ok(true);
+                }
+                let _ = std::fs::remove_file(&faststart_tmp);
+            }
+            Ok(out) => {
+                let err_txt = String::from_utf8_lossy(&out.stderr);
+                crate::logger::warn(&format!(
+                    "Manual recording faststart remux failed (keeping playable fragmented MP4): {}",
+                    err_txt.trim()
+                ));
+                let _ = std::fs::remove_file(&faststart_tmp);
+            }
+            Err(err) => {
+                crate::logger::warn(&format!(
+                    "Manual recording faststart remux spawn error (keeping playable fragmented MP4): {err}"
+                ));
+                let _ = std::fs::remove_file(&faststart_tmp);
+            }
+        }
+    }
+
+    std::fs::rename(part_path, final_path).map_err(|err| {
+        let _ = std::fs::remove_file(part_path);
+        format!("Failed to finalize manual recording: {err}")
+    })?;
+    Ok(true)
+}
+
 async fn stop_manual_recording_with_notice(
     app: &AppHandle,
     crash_reason: Option<String>,
@@ -2598,14 +2712,9 @@ async fn stop_manual_recording_with_notice(
 
     let finalized = tokio::task::spawn_blocking(move || -> Result<Option<crate::library::ClipItem>, String> {
         manual.session.terminate_gracefully();
-        if !part_path.is_file() || std::fs::metadata(&part_path).map(|m| m.len() == 0).unwrap_or(true) {
-            let _ = std::fs::remove_file(&part_path);
+        if !finalize_manual_recording_file(ffmpeg_path.as_deref(), &part_path, &final_path)? {
             return Ok(None);
         }
-        std::fs::rename(&part_path, &final_path).map_err(|err| {
-            let _ = std::fs::remove_file(&part_path);
-            format!("Failed to finalize manual recording: {err}")
-        })?;
         let Some(ff) = ffmpeg_path else {
             return Ok(None);
         };
@@ -3171,9 +3280,79 @@ mod tests {
         assert!(manual_args.windows(2).any(|w| w == ["-c:v", "copy"]));
         assert!(manual_args.windows(2).any(|w| w == ["-fps_mode", "passthrough"]));
         assert!(manual_args.windows(2).any(|w| w == ["-f", "mp4"]));
-        assert!(manual_args.windows(2).any(|w| w == ["-movflags", "+faststart"]));
+        assert!(manual_args
+            .windows(2)
+            .any(|w| w == ["-movflags", "+frag_keyframe+empty_moov+default_base_moof"]));
         assert!(!manual_args.windows(2).any(|w| w == ["-fps_mode", "cfr"]));
         assert!(!manual_args.contains(&"-r".to_string()));
+    }
+
+    #[test]
+    fn finalizes_fragmented_mp4_to_faststart_and_falls_back_safely() {
+        let ffmpeg = crate::ffmpeg::resolve_sidecar_path().expect("sidecar ffmpeg");
+        let dir = std::env::temp_dir().join(format!(
+            "clipper_manual_finalize_unit_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let part1 = dir.join("rec1.part.mp4");
+        let final1 = dir.join("rec1.mp4");
+        let gen = Command::new(&ffmpeg)
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=320x180:rate=30:duration=2",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:sample_rate=48000:duration=2",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-g",
+                "30",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "128k",
+                "-f",
+                "mp4",
+                "-movflags",
+                "+frag_keyframe+empty_moov+default_base_moof",
+            ])
+            .arg(&part1)
+            .status()
+            .expect("generate fragmented mp4");
+        assert!(gen.success() && part1.is_file());
+
+        // 1) With FFmpeg -> losslessly remuxes to +faststart (moov before mdat) and removes part1.
+        assert!(finalize_manual_recording_file(Some(&ffmpeg), &part1, &final1).unwrap());
+        assert!(!part1.exists(), "part file should be cleaned up after faststart remux");
+        assert!(final1.is_file());
+        let bytes = std::fs::read(&final1).unwrap();
+        let moov_pos = bytes.windows(4).position(|w| w == b"moov").expect("moov atom");
+        let mdat_pos = bytes.windows(4).position(|w| w == b"mdat").expect("mdat atom");
+        assert!(moov_pos < mdat_pos, "faststart moov ({moov_pos}) must precede mdat ({mdat_pos})");
+
+        // 2) Fallback without FFmpeg -> renames fragmented MP4 directly and preserves playability.
+        let part2 = dir.join("rec2.part.mp4");
+        let final2 = dir.join("rec2.mp4");
+        std::fs::copy(&final1, &part2).unwrap();
+        assert!(finalize_manual_recording_file(None, &part2, &final2).unwrap());
+        assert!(!part2.exists());
+        assert!(final2.is_file() && std::fs::metadata(&final2).unwrap().len() > 0);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -5300,5 +5479,309 @@ mod tests {
             "expected ~30s clip duration in 29.0..=32.5s, got {tail_dur:.2}s"
         );
         let _ = std::fs::remove_dir_all(&d_tail);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "Live manual recording integrity test: Per-App Audio ON + mid-recording F10 screenshot & F9 guard + clean stop + abrupt kill crash resilience"]
+    fn live_manual_recording_integrity_with_per_app_f9_f10_verify() {
+        let ffmpeg = crate::ffmpeg::resolve_sidecar_path().expect("sidecar ffmpeg");
+        let ffprobe_candidate = ffmpeg.with_file_name(
+            ffmpeg
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .replace("ffmpeg", "ffprobe"),
+        );
+        let ffprobe = if ffprobe_candidate.is_file() {
+            ffprobe_candidate
+        } else {
+            PathBuf::from("ffprobe")
+        };
+
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("clipper_manual_integrity_{nonce}"));
+        let buf_dir = dir.join("buf");
+        let shots_dir = dir.join("screenshots");
+        std::fs::create_dir_all(&buf_dir).unwrap();
+        std::fs::create_dir_all(&shots_dir).unwrap();
+
+        let monitors = monitor::list_monitors();
+        assert!(!monitors.is_empty(), "expected at least one monitor");
+        let d1 = &monitors[0];
+        let d1_phys = crate::native_capture::physical_monitor_size(d1.output_idx)
+            .unwrap_or((d1.width, d1.height));
+
+        let settings = AppSettings {
+            fps: 60,
+            multi_track_audio: true,
+            system_audio_enabled: true,
+            mic_enabled: true,
+            per_app_audio_enabled: true,
+            per_app_auto_include_new_apps: true,
+            ..AppSettings::default()
+        };
+        let per_app_state = Arc::new(crate::per_app_audio::PerAppAudioMixerState::new(
+            Vec::new(),
+            true,
+        ));
+
+        // --- PART 1: Clean 9.5s manual recording with Per-App Audio ON + mid-recording F10 & F9 ---
+        let part_path = dir.join("manual_clean.part.mp4");
+        let final_path = dir.join("manual_clean.mp4");
+        let session = spawn_session_target_with_canvas(
+            &ffmpeg,
+            CaptureBackend::NativeWgc,
+            d1.output_idx,
+            Some(d1_phys),
+            None,
+            EncoderKind::Nvenc,
+            &settings,
+            60,
+            &buf_dir,
+            false,
+            Some(&part_path),
+            None,
+            None,
+            None,
+            Some(Arc::clone(&per_app_state)),
+        )
+        .expect("spawn manual NativeWgc + Per-App Audio session");
+
+        thread::sleep(Duration::from_millis(4500));
+
+        // Simulate mid-recording F10 screenshot (real Win32 GDI BitBlt -> PNG) and F9 guard check.
+        let (shot_w, shot_h, shot_path) =
+            crate::screenshot::capture_active_monitor_png_for_test(&shots_dir)
+                .expect("F10 screenshot during manual recording");
+        assert!(shot_w > 0 && shot_h > 0 && shot_path.is_file());
+        assert_eq!(
+            crate::library::parse_png_dimensions(&shot_path),
+            Some((shot_w, shot_h))
+        );
+        assert!(
+            !crate::clipper::should_allow_instant_clip_trigger_ex(false, true, false),
+            "F9 must be blocked cleanly during active manual recording"
+        );
+
+        thread::sleep(Duration::from_millis(5000));
+
+        let stop_t0 = Instant::now();
+        session.terminate_gracefully();
+        let stop_ms = stop_t0.elapsed().as_millis();
+        let fin_t0 = Instant::now();
+        let finalized = finalize_manual_recording_file(Some(&ffmpeg), &part_path, &final_path)
+            .expect("finalize manual recording");
+        let finalize_ms = fin_t0.elapsed().as_millis();
+        assert!(finalized && final_path.is_file() && !part_path.exists());
+
+        // Check faststart atom ordering (moov before mdat).
+        let raw_head = std::fs::read(&final_path).unwrap();
+        let moov_pos = raw_head.windows(4).position(|w| w == b"moov").expect("moov atom missing!");
+        let mdat_pos = raw_head.windows(4).position(|w| w == b"mdat").expect("mdat atom missing!");
+        assert!(moov_pos < mdat_pos, "moov ({moov_pos}) must precede mdat ({mdat_pos})");
+
+        // Probe streams, durations, audio titles, and A/V drift.
+        let probe = Command::new(&ffprobe)
+            .args([
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=codec_type,codec_name,duration:stream_tags=title",
+                "-of",
+                "default=noprint_wrappers=1",
+            ])
+            .arg(&final_path)
+            .output()
+            .expect("ffprobe final manual mp4");
+        assert!(probe.status.success());
+        let probe_text = String::from_utf8_lossy(&probe.stdout);
+        let mut vid_dur = 0.0f64;
+        let mut aud_durs = Vec::new();
+        let mut cur_type = String::new();
+        for line in probe_text.lines() {
+            if let Some(t) = line.strip_prefix("codec_type=") {
+                cur_type = t.trim().to_string();
+            } else if let Some(d) = line.strip_prefix("duration=") {
+                if let Ok(v) = d.trim().parse::<f64>() {
+                    if cur_type == "video" {
+                        vid_dur = v;
+                    } else if cur_type == "audio" {
+                        aud_durs.push(v);
+                    }
+                }
+            }
+        }
+        let max_drift_ms = aud_durs
+            .iter()
+            .map(|&a| ((vid_dur - a).abs() * 1000.0).round() as u64)
+            .max()
+            .unwrap_or(0);
+
+        // Full decode error check.
+        let dec = Command::new(&ffmpeg)
+            .args(["-hide_banner", "-v", "error", "-i"])
+            .arg(&final_path)
+            .args(["-fps_mode", "passthrough", "-f", "null", "-"])
+            .output()
+            .expect("full decode check");
+        let dec_stderr = String::from_utf8_lossy(&dec.stderr);
+        let dec_err: Vec<&str> = dec_stderr
+            .lines()
+            .filter(|l| !l.trim().is_empty() && !l.contains("non monotonically increasing dts to muxer"))
+            .collect();
+
+        // Mid-file seek test.
+        let seek_dec = Command::new(&ffmpeg)
+            .args(["-hide_banner", "-v", "error", "-ss", "4.0", "-i"])
+            .arg(&final_path)
+            .args(["-t", "2.0", "-fps_mode", "passthrough", "-f", "null", "-"])
+            .output()
+            .expect("seek decode check");
+        let seek_stderr = String::from_utf8_lossy(&seek_dec.stderr);
+        let seek_err: Vec<&str> = seek_stderr
+            .lines()
+            .filter(|l| !l.trim().is_empty() && !l.contains("non monotonically increasing dts to muxer"))
+            .collect();
+
+        println!(
+            "MANUAL_INTEGRITY | stop={stop_ms}ms finalize={finalize_ms}ms vid={vid_dur:.2}s aud={aud_durs:.2?} tracks={} drift={max_drift_ms}ms decode_err={} seek_err={} shot={}x{} faststart=true",
+            aud_durs.len(),
+            dec_err.len(),
+            seek_err.len(),
+            shot_w,
+            shot_h
+        );
+
+        assert!(vid_dur >= 7.5, "manual duration must be >= 7.5s, got {vid_dur:.2}s");
+        assert!(!aud_durs.is_empty(), "expected at least 1 audio track (3 when mic present)");
+        assert!(max_drift_ms < 80, "A/V drift too high: {max_drift_ms}ms");
+        assert!(dec.status.success() && dec_err.is_empty(), "decode_err: {dec_err:?}");
+        assert!(seek_dec.status.success() && seek_err.is_empty(), "seek_err: {seek_err:?}");
+
+        // --- PART 2: Abrupt crash / sudden kill resilience (fragmented MP4 must remain playable > 0s) ---
+        let crash_part = dir.join("manual_crash.part.mp4");
+        let crash_final = dir.join("manual_crash.mp4");
+        let mut crash_session = spawn_session_target_with_canvas(
+            &ffmpeg,
+            CaptureBackend::NativeWgc,
+            d1.output_idx,
+            Some(d1_phys),
+            None,
+            EncoderKind::Nvenc,
+            &settings,
+            60,
+            &buf_dir,
+            false,
+            Some(&crash_part),
+            None,
+            None,
+            None,
+            Some(Arc::clone(&per_app_state)),
+        )
+        .expect("spawn crash-test manual session");
+
+        thread::sleep(Duration::from_millis(4200));
+
+        // Simulate abrupt power loss / process crash by hard-killing FFmpeg WITHOUT sending `q`!
+        let _ = crash_session.child.kill();
+        let _ = crash_session.child.wait();
+        crash_session.terminate_gracefully();
+
+        assert!(
+            crash_part.is_file() && std::fs::metadata(&crash_part).unwrap().len() > 0,
+            "crashed fragmented mp4 must exist on disk"
+        );
+        let crash_probe = Command::new(&ffprobe)
+            .args([
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "stream=duration",
+                "-of",
+                "default=noprint_wrappers=1:nokey=1",
+            ])
+            .arg(&crash_part)
+            .output()
+            .expect("ffprobe crashed fragmented mp4");
+        let crash_raw_dur: f64 = String::from_utf8_lossy(&crash_probe.stdout)
+            .trim()
+            .parse()
+            .unwrap_or(0.0);
+        let safe_check_secs = format!("{:.2}", (crash_raw_dur - 1.5).max(1.0));
+        let crash_dec = Command::new(&ffmpeg)
+            .args(["-hide_banner", "-v", "error", "-i"])
+            .arg(&crash_part)
+            .args(["-t", &safe_check_secs, "-fps_mode", "passthrough", "-f", "null", "-"])
+            .output()
+            .expect("decode completed fragments of crashed fragmented mp4");
+        let crash_dec_stderr = String::from_utf8_lossy(&crash_dec.stderr);
+        let crash_dec_err: Vec<&str> = crash_dec_stderr
+            .lines()
+            .filter(|l| !l.trim().is_empty() && !l.contains("non monotonically increasing dts to muxer"))
+            .collect();
+
+        // Also confirm finalize_manual_recording_file cleanly rescues crashed fragmented MP4 too.
+        let crash_fin_ok =
+            finalize_manual_recording_file(Some(&ffmpeg), &crash_part, &crash_final).unwrap();
+        assert!(crash_fin_ok && crash_final.is_file());
+        let rescued_probe = Command::new(&ffprobe)
+            .args([
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "stream=duration",
+                "-of",
+                "default=noprint_wrappers=1:nokey=1",
+            ])
+            .arg(&crash_final)
+            .output()
+            .expect("ffprobe rescued mp4");
+        let rescued_dur: f64 = String::from_utf8_lossy(&rescued_probe.stdout)
+            .trim()
+            .parse()
+            .unwrap_or(0.0);
+        let rescued_dec = Command::new(&ffmpeg)
+            .args(["-hide_banner", "-v", "error", "-i"])
+            .arg(&crash_final)
+            .args(["-t", &safe_check_secs, "-fps_mode", "passthrough", "-f", "null", "-"])
+            .output()
+            .expect("decode rescued mp4");
+        let rescued_dec_stderr = String::from_utf8_lossy(&rescued_dec.stderr);
+        let rescued_dec_err: Vec<&str> = rescued_dec_stderr
+            .lines()
+            .filter(|l| !l.trim().is_empty() && !l.contains("non monotonically increasing dts to muxer"))
+            .collect();
+
+        println!(
+            "MANUAL_CRASH_RESILIENCE | raw_frag_dur={crash_raw_dur:.2}s rescued_dur={rescued_dur:.2}s verified_head={safe_check_secs}s raw_decode_err={} rescued_decode_err={}",
+            crash_dec_err.len(),
+            rescued_dec_err.len()
+        );
+        assert!(
+            crash_raw_dur >= 1.5,
+            "hard-killed fragmented MP4 must still have playable duration >= 1.5s, got {crash_raw_dur:.2}s"
+        );
+        assert!(
+            crash_dec.status.success() && crash_dec_err.is_empty(),
+            "crashed fragmented MP4 decode error in completed fragments: {crash_dec_err:?}"
+        );
+        assert!(
+            rescued_dur >= 1.5,
+            "rescued MP4 must have duration >= 1.5s, got {rescued_dur:.2}s"
+        );
+        assert!(
+            rescued_dec.status.success() && rescued_dec_err.is_empty(),
+            "rescued MP4 decode error in completed fragments: {rescued_dec_err:?}"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

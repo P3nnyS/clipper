@@ -738,6 +738,26 @@ pub fn copy_png_file_to_clipboard(path: &Path) -> Result<(), String> {
     imp::copy_dib_to_clipboard(&dib)
 }
 
+#[cfg(all(test, windows))]
+pub(crate) fn capture_active_monitor_png_for_test(
+    out_dir: &Path,
+) -> Result<(u32, u32, PathBuf), String> {
+    let monitors = monitor::list_monitors();
+    let cursor_idx = imp::cursor_monitor_output_idx(&monitors);
+    let fg_idx = monitor::foreground_monitor_output_idx(&monitors);
+    let mon = select_active_monitor(&monitors, cursor_idx, fg_idx)
+        .ok_or_else(|| "No active monitor found.".to_string())?;
+    let w = (mon.right - mon.left).max(1);
+    let h = (mon.bottom - mon.top).max(1);
+    let bgra = imp::capture_rect_bgra(mon.left, mon.top, w, h)?;
+    let png_bytes = encode_bgra_to_png(&bgra, w as u32, h as u32)?;
+    std::fs::create_dir_all(out_dir)
+        .map_err(|err| format!("Failed to create test screenshot dir: {err}"))?;
+    let out_path = clipper::generate_unique_media_path(out_dir, "TestShot", "png");
+    write_png_atomic(&out_path, &png_bytes)?;
+    Ok((w as u32, h as u32, out_path))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -2923,6 +2923,8 @@ float4 ps_main(VSOut i) : SV_Target {
                                 break;
                             }
                         }
+                        let _ = stream.shutdown(std::net::Shutdown::Both);
+                        drop(stream);
                     })
                     .ok();
 

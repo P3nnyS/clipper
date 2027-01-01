@@ -731,6 +731,7 @@ mod imp {
 
     fn activate_process_loopback_client(
         pid: u32,
+        stop_flag: &AtomicBool,
     ) -> Result<(IAudioClient, IAudioCaptureClient), String> {
         let mut params = AUDIOCLIENT_ACTIVATION_PARAMS {
             ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
@@ -778,12 +779,16 @@ mod imp {
                 if let Some(res) = guard.take() {
                     break res?.0;
                 }
+                if stop_flag.load(Ordering::Relaxed) {
+                    return Err(format!("ActivateAudioInterfaceAsync(pid={pid}) cancelled on stop."));
+                }
                 let rem = deadline.saturating_duration_since(Instant::now());
                 if rem.is_zero() {
                     return Err(format!("ActivateAudioInterfaceAsync(pid={pid}) timed out."));
                 }
+                let wait_step = rem.min(Duration::from_millis(50));
                 let (g, _) = cvar
-                    .wait_timeout(guard, rem)
+                    .wait_timeout(guard, wait_step)
                     .map_err(|_| "Activation condvar wait failed.".to_string())?;
                 guard = g;
             }
@@ -920,7 +925,7 @@ mod imp {
                 if tracked.contains(&pid) || failed_cooldown.contains_key(&pid) {
                     continue;
                 }
-                match activate_process_loopback_client(pid) {
+                match activate_process_loopback_client(pid, &stop_flag) {
                     Ok((client, capture)) => {
                         tracked.insert(pid);
                         inactive_since.remove(&pid);
@@ -1206,6 +1211,10 @@ mod imp {
                     thread::sleep(MIX_TICK);
                 }
 
+                // Close the TCP stream immediately so FFmpeg receives clean EOF without waiting
+                // for COM teardown or scanner thread join (prevents shutdown stalls).
+                let _ = stream.shutdown(std::net::Shutdown::Both);
+                drop(stream);
                 active.clear();
                 if let Some(h) = scanner_handle {
                     let _ = h.join();

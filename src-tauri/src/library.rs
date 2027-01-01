@@ -1202,6 +1202,9 @@ pub fn ensure_thumbnail(
     let (size_bytes, modified_nanos) = std::fs::metadata(clip_path)
         .map(|m| (m.len(), file_modified_nanos(&m)))
         .unwrap_or((0, 0));
+    if size_bytes == 0 {
+        return None;
+    }
 
     if !force_regenerate {
         if let Ok(mut failed) = failed_thumbnail_cache().lock() {
@@ -1374,13 +1377,18 @@ pub fn build_clip_item(
         .unwrap_or(0);
 
     let media = probe_media_metadata_cached(ffmpeg_path, clip_path, size_bytes, modified_nanos);
-    let thumb = ensure_thumbnail(
-        ffmpeg_path,
-        clips_dir,
-        clip_path,
-        media.duration_secs,
-        force_thumbnail,
-    );
+    // Avoid repeatedly spawning thumbnail FFmpeg on unreadable/corrupted 0:00 files.
+    let thumb = if media.duration_secs <= 0.0 && media.width.is_none() {
+        None
+    } else {
+        ensure_thumbnail(
+            ffmpeg_path,
+            clips_dir,
+            clip_path,
+            media.duration_secs,
+            force_thumbnail,
+        )
+    };
 
     Ok(ClipItem {
         id: media_item_id(clips_dir, clip_path),

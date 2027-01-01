@@ -790,6 +790,8 @@ mod imp {
                         let chunk = gap_frames.min(max_pad_frames);
                         let bytes = chunk * frame_bytes;
                         if !write_pcm_resilient(&mut stream, &silence_buf[..bytes]) {
+                            let _ = stream.shutdown(std::net::Shutdown::Both);
+                            drop(stream);
                             if let Some((client, _, _)) = active.take() {
                                 let _ = unsafe { client.Stop() };
                             }
@@ -912,6 +914,8 @@ mod imp {
                     if send_buf.len() >= batch_bytes {
                         let frames_in_chunk = (send_buf.len() / frame_bytes) as u64;
                         if !write_pcm_resilient(&mut stream, &send_buf) {
+                            let _ = stream.shutdown(std::net::Shutdown::Both);
+                            drop(stream);
                             if let Some((client, _, _)) = active.take() {
                                 let _ = unsafe { client.Stop() };
                             }
@@ -924,10 +928,9 @@ mod imp {
                     thread::sleep(POLL_SLEEP);
                 }
 
-                if !send_buf.is_empty() {
-                    let _ = write_pcm_resilient(&mut stream, &send_buf);
-                    send_buf.clear();
-                }
+                // Close the TCP socket immediately so FFmpeg receives clean EOF before WASAPI teardown.
+                let _ = stream.shutdown(std::net::Shutdown::Both);
+                drop(stream);
 
                 if let Some((client, _, _)) = active.take() {
                     let _ = unsafe { client.Stop() };

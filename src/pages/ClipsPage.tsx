@@ -757,10 +757,12 @@ export function ClipsPage({
                       className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
                     />
                   ) : (
-                    <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 text-ink-subtle">
+                    <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 px-3 text-center text-ink-subtle">
                       <Film className="h-7 w-7 opacity-40" />
                       <span className="text-[10px] font-medium text-ink-subtle/80">
-                        {t("clips.preparingThumb")}
+                        {(clip.durationSecs <= 0 && !clip.width) || brokenThumbs.has(clip.id)
+                          ? t("editor.videoError")
+                          : t("clips.preparingThumb")}
                       </span>
                     </div>
                   )}
