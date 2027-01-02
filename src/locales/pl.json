@@ -459,5 +459,8 @@
   "editor.rangeIn": "Start",
   "editor.rangeOut": "Koniec",
   "viewer.seekBarAria": "Pasek przewijania",
-  "capture.privacyMaskShort": "Maska prywatności"
+  "capture.privacyMaskShort": "Maska prywatności",
+  "common.copyFile": "Kopiuj plik",
+  "clipboard.fileCopied": "Plik skopiowany — naciśnij Ctrl+V w Discordzie lub innej aplikacji.",
+  "clipboard.copyFailed": "Nie udało się skopiować pliku do schowka."
 }

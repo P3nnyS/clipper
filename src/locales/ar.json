@@ -459,5 +459,8 @@
   "editor.rangeIn": "بداية",
   "editor.rangeOut": "نهاية",
   "viewer.seekBarAria": "شريط التقديم",
-  "capture.privacyMaskShort": "قناع الخصوصية"
+  "capture.privacyMaskShort": "قناع الخصوصية",
+  "common.copyFile": "نسخ الملف",
+  "clipboard.fileCopied": "تم نسخ الملف — اضغط Ctrl+V في Discord أو أي تطبيق.",
+  "clipboard.copyFailed": "فشل نسخ الملف إلى الحافظة."
 }

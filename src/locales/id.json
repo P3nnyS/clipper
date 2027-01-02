@@ -459,5 +459,8 @@
   "editor.rangeIn": "Masuk",
   "editor.rangeOut": "Keluar",
   "viewer.seekBarAria": "Bilah pencarian",
-  "capture.privacyMaskShort": "Masker Privasi"
+  "capture.privacyMaskShort": "Masker Privasi",
+  "common.copyFile": "Salin File",
+  "clipboard.fileCopied": "File disalin — tekan Ctrl+V di Discord atau aplikasi apa pun.",
+  "clipboard.copyFailed": "Gagal menyalin file ke papan klip."
 }

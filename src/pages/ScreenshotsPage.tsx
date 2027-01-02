@@ -27,6 +27,7 @@ import {
 import { useI18n } from "../i18n";
 import {
   copyImageToClipboard,
+  copyMediaFileToClipboard,
   deleteClip,
   openClipsFolder,
   revealClipInFolder,
@@ -345,6 +346,18 @@ export function ScreenshotsPage({
       await revealClipInFolder(item.path);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleCopyFile = async (item: ClipItem) => {
+    try {
+      await copyMediaFileToClipboard(item.path);
+      setCopyToast({ ok: true, text: t("clipboard.fileCopied") });
+    } catch (err) {
+      setCopyToast({
+        ok: false,
+        text: err instanceof Error ? err.message : t("clipboard.copyFailed"),
+      });
     }
   };
 
@@ -891,6 +904,16 @@ export function ScreenshotsPage({
                       compact
                       menuPlacement="top"
                     />
+
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyFile(item)}
+                      title={t("common.copyFile")}
+                      aria-label={t("common.copyFile")}
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-canvas text-ink-muted transition-colors hover:bg-interactive hover:text-ink"
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                    </button>
 
                     <button
                       type="button"

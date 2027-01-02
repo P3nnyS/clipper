@@ -459,5 +459,8 @@
   "editor.rangeIn": "In",
   "editor.rangeOut": "Uit",
   "viewer.seekBarAria": "Zoekbalk",
-  "capture.privacyMaskShort": "Privacymasker"
+  "capture.privacyMaskShort": "Privacymasker",
+  "common.copyFile": "Bestand kopiëren",
+  "clipboard.fileCopied": "Bestand gekopieerd — druk op Ctrl+V in Discord of een andere app.",
+  "clipboard.copyFailed": "Kon bestand niet naar het klembord kopiëren."
 }

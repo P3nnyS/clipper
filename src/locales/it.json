@@ -459,5 +459,8 @@
   "editor.rangeIn": "Inizio",
   "editor.rangeOut": "Fine",
   "viewer.seekBarAria": "Barra di scorrimento",
-  "capture.privacyMaskShort": "Maschera privacy"
+  "capture.privacyMaskShort": "Maschera privacy",
+  "common.copyFile": "Copia file",
+  "clipboard.fileCopied": "File copiato — premi Ctrl+V su Discord o in qualsiasi app.",
+  "clipboard.copyFailed": "Impossibile copiare il file negli appunti."
 }

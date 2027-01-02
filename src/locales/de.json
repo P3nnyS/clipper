@@ -459,5 +459,8 @@
   "editor.rangeIn": "Start",
   "editor.rangeOut": "Ende",
   "viewer.seekBarAria": "Zeitleiste",
-  "capture.privacyMaskShort": "Datenschutzmaske"
+  "capture.privacyMaskShort": "Datenschutzmaske",
+  "common.copyFile": "Datei kopieren",
+  "clipboard.fileCopied": "Datei kopiert — in Discord oder einer beliebigen App Strg+V drücken.",
+  "clipboard.copyFailed": "Datei konnte nicht in die Zwischenablage kopiert werden."
 }

@@ -459,5 +459,8 @@
   "editor.rangeIn": "In",
   "editor.rangeOut": "Out",
   "viewer.seekBarAria": "Seek bar",
-  "capture.privacyMaskShort": "Privacy Mask"
+  "capture.privacyMaskShort": "Privacy Mask",
+  "common.copyFile": "Copy File",
+  "clipboard.fileCopied": "File copied — press Ctrl+V in Discord or any app.",
+  "clipboard.copyFailed": "Failed to copy file to clipboard."
 }

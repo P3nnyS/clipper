@@ -459,5 +459,8 @@
   "editor.rangeIn": "Simula",
   "editor.rangeOut": "Dulo",
   "viewer.seekBarAria": "Seek bar",
-  "capture.privacyMaskShort": "Maskara sa Privacy"
+  "capture.privacyMaskShort": "Maskara sa Privacy",
+  "common.copyFile": "Kopyahin ang File",
+  "clipboard.fileCopied": "Nakopya ang file — pindutin ang Ctrl+V sa Discord o anumang app.",
+  "clipboard.copyFailed": "Nabigong kopyahin ang file sa clipboard."
 }

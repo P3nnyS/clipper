@@ -6,6 +6,7 @@ use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_dialog::DialogExt;
 
 use crate::audio;
+use crate::clipboard;
 use crate::clipper::{
     self, AudioMixOptions, ClipSavePayload, CropRegion, TimeRange, TrimMode, CLIP_SAVED_EVENT,
 };
@@ -610,6 +611,16 @@ pub fn reveal_clip_in_folder(app: AppHandle, path: String) -> Result<(), AppErro
     let canonical =
         library::ensure_path_within_dir(&clips_dir, &PathBuf::from(path)).map_err(AppError::Clip)?;
     library::reveal_in_explorer(&canonical).map_err(AppError::Clip)
+}
+
+#[tauri::command]
+pub async fn copy_media_file_to_clipboard(app: AppHandle, path: String) -> Result<(), AppError> {
+    let clips_dir = PathBuf::from(app.state::<AppState>().current_settings().clips_dir);
+    let target = PathBuf::from(path);
+    tokio::task::spawn_blocking(move || clipboard::copy_media_file_to_clipboard(&clips_dir, &target))
+        .await
+        .map_err(|err| AppError::Clip(err.to_string()))?
+        .map_err(AppError::Clip)
 }
 
 #[tauri::command]

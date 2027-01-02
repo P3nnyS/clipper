@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Camera,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Copy,
   FolderOpen,
   Loader2,
   Maximize2,
@@ -30,6 +32,7 @@ import {
 } from "../../hooks/useVideoPlayback";
 import { useI18n } from "../../i18n";
 import {
+  copyMediaFileToClipboard,
   getEditorTimelineAssets,
   revealClipInFolder,
   saveVideoFramePng,
@@ -617,6 +620,28 @@ export function ClipViewerModal({
                 <Star className={cn("h-3.5 w-3.5", isFavorite && "fill-current")} />
               </button>
             )}
+            <button
+              type="button"
+              onClick={async () => {
+                setError(null);
+                setNotice(null);
+                try {
+                  await copyMediaFileToClipboard(clip.path);
+                  setNotice(t("clipboard.fileCopied"));
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : t("clipboard.copyFailed"));
+                }
+              }}
+              title={t("common.copyFile")}
+              aria-label={t("common.copyFile")}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/20 bg-black/65 text-white hover:bg-white/20"
+            >
+              {notice === t("clipboard.fileCopied") ? (
+                <Check className="h-3.5 w-3.5 text-[#6ee7a0]" />
+              ) : (
+                <Copy className="h-3.5 w-3.5" />
+              )}
+            </button>
             <button
               type="button"
               onClick={() => void revealClipInFolder(clip.path)}

@@ -459,5 +459,8 @@
   "editor.rangeIn": "Вход",
   "editor.rangeOut": "Выход",
   "viewer.seekBarAria": "Полоса перемотки",
-  "capture.privacyMaskShort": "Маска приватности"
+  "capture.privacyMaskShort": "Маска приватности",
+  "common.copyFile": "Копировать файл",
+  "clipboard.fileCopied": "Файл скопирован — нажмите Ctrl+V в Discord или другом приложении.",
+  "clipboard.copyFailed": "Не удалось скопировать файл в буфер обмена."
 }

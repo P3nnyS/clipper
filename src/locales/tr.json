@@ -459,5 +459,8 @@
   "editor.rangeIn": "Giriş",
   "editor.rangeOut": "Çıkış",
   "viewer.seekBarAria": "Konum çubuğu",
-  "capture.privacyMaskShort": "Gizlilik Maskesi"
+  "capture.privacyMaskShort": "Gizlilik Maskesi",
+  "common.copyFile": "Dosyayı Kopyala",
+  "clipboard.fileCopied": "Dosya kopyalandı — Discord veya herhangi bir uygulamada Ctrl+V yapın.",
+  "clipboard.copyFailed": "Dosya panoya kopyalanamadı."
 }

@@ -459,5 +459,8 @@
   "editor.rangeIn": "Intrare",
   "editor.rangeOut": "Ieșire",
   "viewer.seekBarAria": "Bară de derulare",
-  "capture.privacyMaskShort": "Mască de confidențialitate"
+  "capture.privacyMaskShort": "Mască de confidențialitate",
+  "common.copyFile": "Copiază fișierul",
+  "clipboard.fileCopied": "Fișier copiat — apasă Ctrl+V în Discord sau orice aplicație.",
+  "clipboard.copyFailed": "Nu s-a putut copia fișierul în clipboard."
 }

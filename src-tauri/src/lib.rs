@@ -1,4 +1,5 @@
 mod audio;
+mod clipboard;
 mod clipper;
 mod commands;
 mod encoder;
@@ -245,6 +246,7 @@ pub fn run() {
             commands::bulk_update_library_meta,
             commands::bulk_delete_clips,
             commands::reveal_clip_in_folder,
+            commands::copy_media_file_to_clipboard,
             commands::copy_image_to_clipboard,
             commands::crop_screenshot,
             commands::copy_cropped_screenshot_to_clipboard,

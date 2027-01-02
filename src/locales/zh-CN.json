@@ -459,5 +459,8 @@
   "editor.rangeIn": "入点",
   "editor.rangeOut": "出点",
   "viewer.seekBarAria": "进度条",
-  "capture.privacyMaskShort": "隐私遮罩"
+  "capture.privacyMaskShort": "隐私遮罩",
+  "common.copyFile": "复制文件",
+  "clipboard.fileCopied": "文件已复制 — 在 Discord 或任意应用中按 Ctrl+V 粘贴。",
+  "clipboard.copyFailed": "无法将文件复制到剪贴板。"
 }

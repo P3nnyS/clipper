@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
+  CheckCircle2,
   CheckSquare,
   CircleDot,
   Clapperboard,
+  Copy,
   Film,
   FolderHeart,
   FolderOpen,
@@ -20,7 +22,13 @@ import {
   X,
 } from "lucide-react";
 import { useI18n } from "../i18n";
-import { deleteClip, openClipsFolder, revealClipInFolder, toAssetUrl } from "../lib/ipc";
+import {
+  copyMediaFileToClipboard,
+  deleteClip,
+  openClipsFolder,
+  revealClipInFolder,
+  toAssetUrl,
+} from "../lib/ipc";
 import { cn, formatBytes, formatClipDate, formatDuration } from "../lib/utils";
 import type { Album, AppSnapshot, ClipItem, LibraryMetaMap, NavPage } from "../types/app";
 import { AlbumFilterBar, AlbumMenuButton, AlbumPills } from "../components/ui/AlbumControls";
@@ -102,6 +110,8 @@ export function ClipsPage({
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [copiedFileId, setCopiedFileId] = useState<string | null>(null);
+  const [copyToast, setCopyToast] = useState<{ ok: boolean; text: string } | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [viewingClip, setViewingClip] = useState<ClipItem | null>(null);
   const [brokenThumbs, setBrokenThumbs] = useState<Set<string>>(() => new Set());
@@ -291,6 +301,32 @@ export function ClipsPage({
       await revealClipInFolder(clip.path);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  useEffect(() => {
+    if (!copyToast) return;
+    const timer = window.setTimeout(() => setCopyToast(null), 2600);
+    return () => window.clearTimeout(timer);
+  }, [copyToast]);
+
+  useEffect(() => {
+    if (!copiedFileId) return;
+    const timer = window.setTimeout(() => setCopiedFileId(null), 1600);
+    return () => window.clearTimeout(timer);
+  }, [copiedFileId]);
+
+  const handleCopyFile = async (clip: ClipItem) => {
+    setActionError(null);
+    try {
+      await copyMediaFileToClipboard(clip.path);
+      setCopiedFileId(clip.id);
+      setCopyToast({ ok: true, text: t("clipboard.fileCopied") });
+    } catch (err) {
+      setCopyToast({
+        ok: false,
+        text: err instanceof Error ? err.message : t("clipboard.copyFailed"),
+      });
     }
   };
 
@@ -905,6 +941,26 @@ export function ClipsPage({
                     <button
                       type="button"
                       disabled={isProcessing}
+                      onClick={() => void handleCopyFile(clip)}
+                      title={t("common.copyFile")}
+                      aria-label={t("common.copyFile")}
+                      className={cn(
+                        "inline-flex h-7 w-7 items-center justify-center rounded-lg border transition-colors disabled:opacity-40",
+                        copiedFileId === clip.id
+                          ? "border-ok/45 bg-ok-soft text-[#6ee7a0]"
+                          : "border-line bg-canvas text-ink-muted hover:bg-interactive hover:text-ink",
+                      )}
+                    >
+                      {copiedFileId === clip.id ? (
+                        <Check className="h-3.5 w-3.5" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isProcessing}
                       onClick={() => void handleReveal(clip)}
                       title={t("common.revealInFolder")}
                       aria-label={t("common.revealInFolder")}
@@ -1262,6 +1318,21 @@ export function ClipsPage({
             onOpenInEditor(target);
           }}
         />
+      )}
+      {copyToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={cn(
+            "fixed bottom-5 end-5 z-50 flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium shadow-2xl",
+            copyToast.ok
+              ? "border-ok/40 bg-[#102418] text-[#6ee7a0]"
+              : "border-[#ff4557]/45 bg-[#2a1216] text-[#ff9aa4]",
+          )}
+        >
+          {copyToast.ok && <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />}
+          <span>{copyToast.text}</span>
+        </div>
       )}
     </div>
   );

@@ -459,5 +459,8 @@
   "editor.rangeIn": "Vào",
   "editor.rangeOut": "Ra",
   "viewer.seekBarAria": "Thanh tua",
-  "capture.privacyMaskShort": "Mặt nạ riêng tư"
+  "capture.privacyMaskShort": "Mặt nạ riêng tư",
+  "common.copyFile": "Sao chép tệp",
+  "clipboard.fileCopied": "Đã sao chép tệp — nhấn Ctrl+V trong Discord hoặc ứng dụng bất kỳ.",
+  "clipboard.copyFailed": "Không thể sao chép tệp vào khay nhớ tạm."
 }

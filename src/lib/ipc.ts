@@ -396,6 +396,13 @@ export async function revealClipInFolder(path: string): Promise<void> {
   await invoke("reveal_clip_in_folder", { path });
 }
 
+export async function copyMediaFileToClipboard(path: string): Promise<void> {
+  if (!isTauriRuntime()) {
+    throw new Error("Copying files only works in the desktop app.");
+  }
+  await invoke("copy_media_file_to_clipboard", { path });
+}
+
 export async function copyImageToClipboard(path: string): Promise<void> {
   if (!isTauriRuntime()) {
     throw new Error("Copying images only works in the desktop app.");

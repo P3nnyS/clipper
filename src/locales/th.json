@@ -459,5 +459,8 @@
   "editor.rangeIn": "เข้า",
   "editor.rangeOut": "ออก",
   "viewer.seekBarAria": "แถบเลื่อนเวลา",
-  "capture.privacyMaskShort": "มาสก์ความเป็นส่วนตัว"
+  "capture.privacyMaskShort": "มาสก์ความเป็นส่วนตัว",
+  "common.copyFile": "คัดลอกไฟล์",
+  "clipboard.fileCopied": "คัดลอกไฟล์แล้ว — กด Ctrl+V ใน Discord หรือแอปใดก็ได้",
+  "clipboard.copyFailed": "ไม่สามารถคัดลอกไฟล์ไปยังคลิปบอร์ดได้"
 }

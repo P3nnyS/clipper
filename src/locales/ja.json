@@ -459,5 +459,8 @@
   "editor.rangeIn": "開始",
   "editor.rangeOut": "終了",
   "viewer.seekBarAria": "シークバー",
-  "capture.privacyMaskShort": "プライバシーマスク"
+  "capture.privacyMaskShort": "プライバシーマスク",
+  "common.copyFile": "ファイルをコピー",
+  "clipboard.fileCopied": "ファイルをコピーしました — Discord などのアプリで Ctrl+V を押してください。",
+  "clipboard.copyFailed": "ファイルをクリップボードにコピーできませんでした。"
 }

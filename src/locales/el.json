@@ -459,5 +459,8 @@
   "editor.rangeIn": "Αρχή",
   "editor.rangeOut": "Τέλος",
   "viewer.seekBarAria": "Γραμμή αναζήτησης",
-  "capture.privacyMaskShort": "Μάσκα απορρήτου"
+  "capture.privacyMaskShort": "Μάσκα απορρήτου",
+  "common.copyFile": "Αντιγραφή αρχείου",
+  "clipboard.fileCopied": "Το αρχείο αντιγράφηκε — πατήστε Ctrl+V στο Discord ή σε οποιαδήποτε εφαρμογή.",
+  "clipboard.copyFailed": "Αποτυχία αντιγραφής αρχείου στο πρόχειρο."
 }
