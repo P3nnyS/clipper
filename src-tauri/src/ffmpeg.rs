@@ -131,7 +131,12 @@ pub fn resolve_sidecar_path() -> Option<PathBuf> {
                 exe_dir.join("binaries").join(target_exe),
             ];
             for candidate in candidates {
-                if candidate.is_file() {
+                if candidate.is_file()
+                    && candidate
+                        .metadata()
+                        .map(|m| m.len() > 0)
+                        .unwrap_or(false)
+                {
                     return Some(candidate);
                 }
             }
@@ -144,7 +149,12 @@ pub fn resolve_sidecar_path() -> Option<PathBuf> {
         let manifest_candidate = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("binaries")
             .join(target_exe);
-        if manifest_candidate.is_file() {
+        if manifest_candidate.is_file()
+            && manifest_candidate
+                .metadata()
+                .map(|m| m.len() > 0)
+                .unwrap_or(false)
+        {
             return Some(manifest_candidate);
         }
     }

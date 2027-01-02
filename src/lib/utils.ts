@@ -23,9 +23,10 @@ export function formatDuration(totalSecs: number): string {
 
 export function formatTimePrecise(totalSecs: number): string {
   const safe = Math.max(0, totalSecs);
-  const mins = Math.floor(safe / 60);
-  const secs = Math.floor(safe % 60);
-  const centis = Math.floor((safe - Math.floor(safe)) * 100);
+  const totalCentis = Math.floor(safe * 100 + 1e-6);
+  const mins = Math.floor(totalCentis / 6000);
+  const secs = Math.floor((totalCentis % 6000) / 100);
+  const centis = totalCentis % 100;
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}.${String(centis).padStart(2, "0")}`;
 }
 

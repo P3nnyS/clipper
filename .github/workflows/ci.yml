@@ -1,0 +1,103 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Frontend checks (install, typecheck, test, build)
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npm run build
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Prepare placeholder FFmpeg sidecar path for tauri-build
+        run: |
+          $placeholder = "src-tauri/binaries/ffmpeg-x86_64-pc-windows-msvc.exe"
+          if (-not (Test-Path $placeholder)) {
+            New-Item -ItemType File -Path $placeholder -Force | Out-Null
+          }
+
+      - name: Rust clippy & unit tests
+        run: |
+          cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+          # Skip tests that require the >100 MB gitignored ffmpeg.exe sidecar binary.
+          cargo test --manifest-path src-tauri/Cargo.toml -- `
+            --skip verifies_embedded_sidecar_binary `
+            --skip detects_real_encoder_using_sidecar_ffmpeg `
+            --skip concats_real_ts_segments_losslessly_into_faststart_mp4 `
+            --skip merges_mixed_resolution_ts_segments_smoothly_with_target_resolution `
+            --skip merges_mixed_resolution_ts_with_missing_audio_layout_without_crashing `
+            --skip validates_audio_stream_layouts_and_handles_missing_3rd_track_in_mixed_res_concat `
+            --skip finalizes_fragmented_mp4_to_faststart_and_falls_back_safely `
+            --skip mic_boost_suppresses_noise_floor_and_lifts_speech_without_clipping
+
+      - name: License & security gate
+        run: |
+          $requiredFiles = @("LICENSE", "LICENSES/GPL-3.0.txt", "THIRD_PARTY_NOTICES.txt")
+          foreach ($file in $requiredFiles) {
+            if (-not (Test-Path $file) -or (Get-Item $file).Length -eq 0) {
+              throw "Missing or empty required license file: $file"
+            }
+          }
+
+          $secretPatterns = @(
+            'AKIA[0-9A-Z]{16}',
+            'ghp_[A-Za-z0-9]{36}',
+            'github_pat_[A-Za-z0-9_]{22,}',
+            'AIza[0-9A-Za-z\-_]{35}',
+            'sk-[A-Za-z0-9]{20,}',
+            '-----BEGIN (RSA |EC |DSA |OPENSSH |)PRIVATE KEY-----'
+          )
+          $localPathPattern = '(?i)[a-z]:\\+users\\+(?!demo\\|user\\|runneradmin\\)[a-z0-9._-]+\\+(?:clipper|desktop|onedrive|appdata|\.cargo)'
+
+          $files = git ls-files | Where-Object {
+            $_ -notmatch '^(package-lock\.json|src-tauri/Cargo\.lock|src-tauri/icons/|\.github/workflows/ci\.yml$)' -and
+            $_ -notmatch '\.(png|ico|icns|jpg|jpeg|gif|mp4|exe)$'
+          }
+
+          $hits = @()
+          foreach ($path in $files) {
+            if (-not (Test-Path $path -PathType Leaf)) { continue }
+            $matches = Select-String -Path $path -Pattern ($secretPatterns + $localPathPattern) -AllMatches -ErrorAction SilentlyContinue
+            if ($matches) {
+              $hits += $matches
+            }
+          }
+
+          if ($hits.Count -gt 0) {
+            $hits | ForEach-Object { Write-Error "$($_.Path):$($_.LineNumber): potential secret or local path" }
+            exit 1
+          }
+          Write-Host "License files verified and secret/path scan passed (0 hits across $($files.Count) files)."

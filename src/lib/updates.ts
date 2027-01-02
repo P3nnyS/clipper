@@ -60,14 +60,14 @@ export function isNewerVersion(current: string, latest: string): boolean {
 }
 
 export function isAllowedReleaseUrl(raw: string): boolean {
+  for (let i = 0; i < raw.length; i += 1) {
+    if (raw.charCodeAt(i) < 0x20 || raw.charCodeAt(i) === 0x7f) {
+      return false;
+    }
+  }
   const trimmed = raw.trim();
   if (!trimmed || /[\s\\]/.test(trimmed)) {
     return false;
-  }
-  for (let i = 0; i < trimmed.length; i += 1) {
-    if (trimmed.charCodeAt(i) < 0x20 || trimmed.charCodeAt(i) === 0x7f) {
-      return false;
-    }
   }
   return trimmed.startsWith(ALLOWED_RELEASE_URL_PREFIX);
 }

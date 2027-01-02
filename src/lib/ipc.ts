@@ -51,7 +51,7 @@ export function toAssetUrl(filePath: string): string {
   return convertFileSrc(filePath);
 }
 
-const BROWSER_PREVIEW_SNAPSHOT: AppSnapshot = {
+export const BROWSER_PREVIEW_SNAPSHOT: AppSnapshot = {
   recordingStatus: "paused",
   settings: {
     language: "en",
