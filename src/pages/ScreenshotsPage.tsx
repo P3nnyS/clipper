@@ -802,6 +802,7 @@ export function ScreenshotsPage({
                       src={imgUrl}
                       alt={item.fileName}
                       loading="lazy"
+                      decoding="async"
                       onError={() =>
                         setBrokenThumbs((prev) => {
                           const next = new Set(prev);
@@ -1523,6 +1524,7 @@ export function ScreenshotsPage({
                   : toAssetUrl(previewScreenshot.path)
               }
               alt={previewScreenshot.fileName}
+              decoding="async"
               draggable={false}
               style={{
                 transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,

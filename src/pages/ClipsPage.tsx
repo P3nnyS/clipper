@@ -814,6 +814,7 @@ export function ClipsPage({
                       src={thumbUrl}
                       alt={clip.fileName}
                       loading="lazy"
+                      decoding="async"
                       onError={() =>
                         setBrokenThumbs((prev) => {
                           const next = new Set(prev);
