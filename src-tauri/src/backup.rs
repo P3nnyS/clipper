@@ -208,7 +208,8 @@ pub fn should_backup_media(
 
     let category_allowed = match media_kind {
         MediaKind::Recording => cfg.include_recordings,
-        MediaKind::Screenshot | MediaKind::Gif => cfg.include_screenshots,
+        MediaKind::Screenshot => cfg.include_screenshots,
+        MediaKind::Gif => cfg.include_gifs,
         MediaKind::Video => cfg.include_clips,
     };
     if !category_allowed {
@@ -738,6 +739,7 @@ mod tests {
             include_clips: true,
             include_recordings: false,
             include_screenshots: true,
+            include_gifs: true,
         };
         let mut favs = HashSet::new();
         favs.insert(library::media_item_id(&root, &shot_file));
@@ -751,6 +753,31 @@ mod tests {
         let report_fav2 = sync_backup_now(&root, &cfg_fav, &favs).unwrap();
         assert_eq!(report_fav2.copied, 0);
         assert_eq!(report_fav2.skipped, 1);
+
+        // GIF export (exports/) preserves subfolder, obeys include_gifs, and skips duplicates.
+        let exports = library::exports_subdir(&root);
+        std::fs::create_dir_all(&exports).unwrap();
+        let gif_file = exports.join("Highlight_2027-01-02_00-00-04.gif");
+        std::fs::write(&gif_file, b"GIF89a-demo").unwrap();
+        let gif_id = library::media_item_id(&root, &gif_file);
+        favs.insert(gif_id);
+
+        let mut cfg_no_gif = cfg_fav.clone();
+        cfg_no_gif.include_gifs = false;
+        let rep_no_gif = sync_backup_now(&root, &cfg_no_gif, &favs).unwrap();
+        assert_eq!(rep_no_gif.copied, 0);
+        assert!(!target.join("exports").join("Highlight_2027-01-02_00-00-04.gif").exists());
+
+        let rep_gif = sync_backup_now(&root, &cfg_fav, &favs).unwrap();
+        assert_eq!(rep_gif.copied, 1);
+        assert_eq!(rep_gif.skipped, 1); // previous favorite screenshot skipped
+        let dst_gif = target.join("exports").join("Highlight_2027-01-02_00-00-04.gif");
+        assert!(dst_gif.is_file());
+        assert_eq!(std::fs::read(&dst_gif).unwrap(), b"GIF89a-demo");
+
+        let rep_gif_dup = sync_backup_now(&root, &cfg_fav, &favs).unwrap();
+        assert_eq!(rep_gif_dup.copied, 0);
+        assert_eq!(rep_gif_dup.skipped, 2);
 
         // Dropbox info.json parsing helper.
         let parsed = parse_dropbox_info_paths(
@@ -772,6 +799,7 @@ mod tests {
             include_clips: true,
             include_recordings: false,
             include_screenshots: true,
+            include_gifs: true,
         };
 
         assert!(should_backup_media(&base, MediaKind::Video, true, false));
@@ -779,11 +807,20 @@ mod tests {
         assert!(!should_backup_media(&base, MediaKind::Recording, true, false));
         assert!(should_backup_media(&base, MediaKind::Screenshot, true, false));
         assert!(should_backup_media(&base, MediaKind::Gif, true, false));
+        assert!(!should_backup_media(&base, MediaKind::Gif, false, false));
+
+        // Disabling include_gifs blocks GIFs independently of include_screenshots.
+        let mut no_gifs = base.clone();
+        no_gifs.include_gifs = false;
+        assert!(should_backup_media(&no_gifs, MediaKind::Screenshot, true, false));
+        assert!(!should_backup_media(&no_gifs, MediaKind::Gif, true, false));
+        assert!(!should_backup_media(&no_gifs, MediaKind::Gif, true, true));
 
         let mut all_new = base.clone();
         all_new.mode = BackupMode::AllNew;
         assert!(should_backup_media(&all_new, MediaKind::Video, false, false));
         assert!(!should_backup_media(&all_new, MediaKind::Recording, false, false));
+        assert!(should_backup_media(&all_new, MediaKind::Gif, false, false));
 
         let mut manual = base.clone();
         manual.mode = BackupMode::ManualOnly;

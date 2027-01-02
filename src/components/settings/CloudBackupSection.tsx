@@ -40,6 +40,7 @@ const DEFAULT_CFG: CloudBackupSettings = {
   includeClips: true,
   includeRecordings: false,
   includeScreenshots: true,
+  includeGifs: true,
 };
 
 export function CloudBackupSection({
@@ -314,6 +315,16 @@ export function CloudBackupSection({
                 className="h-3.5 w-3.5 accent-[#f5a524]"
               />
               <span>{t("nav.screenshots")}</span>
+            </label>
+            <label className="inline-flex cursor-pointer items-center gap-1.5">
+              <input
+                type="checkbox"
+                checked={config.includeGifs ?? true}
+                disabled={disabled}
+                onChange={(e) => void update({ includeGifs: e.target.checked })}
+                className="h-3.5 w-3.5 accent-[#f5a524]"
+              />
+              <span>{t("screenshots.tabGifs")}</span>
             </label>
           </div>
         </div>

@@ -1439,6 +1439,16 @@ export function ScreenshotsPage({
 
               <button
                 type="button"
+                onClick={() => void handleBackupPaths([previewScreenshot.path])}
+                title={hasBackupTarget ? t("backup.backupNow") : t("backup.configureFirst")}
+                aria-label={t("backup.backupNow")}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-black/45 text-white hover:bg-white/15 hover:text-accent-bright"
+              >
+                <CloudUpload className="h-3.5 w-3.5" />
+              </button>
+
+              <button
+                type="button"
                 onClick={() => void handleReveal(previewScreenshot)}
                 title={t("common.revealInFolder")}
                 aria-label={t("common.revealInFolder")}

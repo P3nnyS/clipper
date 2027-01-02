@@ -102,6 +102,7 @@ const BROWSER_PREVIEW_SNAPSHOT: AppSnapshot = {
       includeClips: true,
       includeRecordings: false,
       includeScreenshots: true,
+      includeGifs: true,
     },
   },
   settingsFile: "AppData\\Roaming\\com.clipper.desktop\\settings.json",

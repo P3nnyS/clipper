@@ -128,6 +128,8 @@ pub struct CloudBackupSettings {
     pub include_recordings: bool,
     #[serde(default = "default_true")]
     pub include_screenshots: bool,
+    #[serde(default = "default_true")]
+    pub include_gifs: bool,
 }
 
 impl Default for CloudBackupSettings {
@@ -140,6 +142,7 @@ impl Default for CloudBackupSettings {
             include_clips: true,
             include_recordings: false,
             include_screenshots: true,
+            include_gifs: true,
         }
     }
 }
@@ -740,6 +743,7 @@ mod tests {
                 include_clips: true,
                 include_recordings: true,
                 include_screenshots: false,
+                include_gifs: false,
             },
         };
         let normalized = normalize_settings(prefs, &fallback);
@@ -754,6 +758,14 @@ mod tests {
         assert!(reloaded.cloud_backup.include_clips);
         assert!(reloaded.cloud_backup.include_recordings);
         assert!(!reloaded.cloud_backup.include_screenshots);
+        assert!(!reloaded.cloud_backup.include_gifs);
+
+        // Legacy cloudBackup JSON without includeGifs defaults include_gifs to true.
+        let legacy: CloudBackupSettings =
+            serde_json::from_str(r#"{"enabled":true,"targetDir":"D:\\Bk","includeScreenshots":false}"#)
+                .unwrap();
+        assert!(legacy.include_gifs);
+        assert!(!legacy.include_screenshots);
         assert_eq!(reloaded.language, "tr");
         assert_eq!(reloaded.clip_duration_secs, 61);
         assert_eq!(reloaded.fps, 60);

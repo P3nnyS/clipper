@@ -135,6 +135,7 @@ export interface CloudBackupSettings {
   includeClips: boolean;
   includeRecordings: boolean;
   includeScreenshots: boolean;
+  includeGifs: boolean;
 }
 
 export interface DetectedCloudFolder {

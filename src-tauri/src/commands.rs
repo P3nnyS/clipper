@@ -914,6 +914,7 @@ pub async fn export_gif(
 
     // Notify gallery immediately so Screenshots -> GIFs count and grid refresh without restart.
     let _ = app.emit(CLIPS_CHANGED_EVENT, ());
+    backup::maybe_auto_backup_on_save(&app, Path::new(&result.path), library::MediaKind::Gif);
     Ok(result)
 }
 
