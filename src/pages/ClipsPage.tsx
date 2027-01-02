@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
+  CheckCircle2,
   CheckSquare,
   CircleDot,
   Clapperboard,
+  CloudUpload,
+  Copy,
   Film,
   FolderHeart,
   FolderOpen,
@@ -20,7 +23,14 @@ import {
   X,
 } from "lucide-react";
 import { useI18n } from "../i18n";
-import { deleteClip, openClipsFolder, revealClipInFolder, toAssetUrl } from "../lib/ipc";
+import {
+  backupMediaFiles,
+  copyMediaFileToClipboard,
+  deleteClip,
+  openClipsFolder,
+  revealClipInFolder,
+  toAssetUrl,
+} from "../lib/ipc";
 import { cn, formatBytes, formatClipDate, formatDuration } from "../lib/utils";
 import type { Album, AppSnapshot, ClipItem, LibraryMetaMap, NavPage } from "../types/app";
 import { AlbumFilterBar, AlbumMenuButton, AlbumPills } from "../components/ui/AlbumControls";
@@ -102,6 +112,8 @@ export function ClipsPage({
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [copiedFileId, setCopiedFileId] = useState<string | null>(null);
+  const [copyToast, setCopyToast] = useState<{ ok: boolean; text: string } | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [viewingClip, setViewingClip] = useState<ClipItem | null>(null);
   const [brokenThumbs, setBrokenThumbs] = useState<Set<string>>(() => new Set());
@@ -291,6 +303,61 @@ export function ClipsPage({
       await revealClipInFolder(clip.path);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  useEffect(() => {
+    if (!copyToast) return;
+    const timer = window.setTimeout(() => setCopyToast(null), 2600);
+    return () => window.clearTimeout(timer);
+  }, [copyToast]);
+
+  useEffect(() => {
+    if (!copiedFileId) return;
+    const timer = window.setTimeout(() => setCopiedFileId(null), 1600);
+    return () => window.clearTimeout(timer);
+  }, [copiedFileId]);
+
+  const handleCopyFile = async (clip: ClipItem) => {
+    setActionError(null);
+    try {
+      await copyMediaFileToClipboard(clip.path);
+      setCopiedFileId(clip.id);
+      setCopyToast({ ok: true, text: t("clipboard.fileCopied") });
+    } catch (err) {
+      setCopyToast({
+        ok: false,
+        text: err instanceof Error ? err.message : t("clipboard.copyFailed"),
+      });
+    }
+  };
+
+  const hasBackupTarget = Boolean(snapshot?.settings.cloudBackup?.targetDir?.trim());
+
+  const handleBackupPaths = async (paths: string[]) => {
+    if (paths.length === 0) return;
+    if (!hasBackupTarget) {
+      setCopyToast({ ok: false, text: t("backup.configureFirst") });
+      return;
+    }
+    try {
+      const rep = await backupMediaFiles(paths);
+      setCopyToast({
+        ok: rep.errors === 0,
+        text:
+          rep.errors > 0 && rep.lastError
+            ? rep.lastError
+            : t("backup.lastSummary", {
+                copied: rep.copied,
+                skipped: rep.skipped,
+                errors: rep.errors,
+              }),
+      });
+    } catch (err) {
+      setCopyToast({
+        ok: false,
+        text: err instanceof Error ? err.message : String(err),
+      });
     }
   };
 
@@ -747,6 +814,7 @@ export function ClipsPage({
                       src={thumbUrl}
                       alt={clip.fileName}
                       loading="lazy"
+                      decoding="async"
                       onError={() =>
                         setBrokenThumbs((prev) => {
                           const next = new Set(prev);
@@ -901,6 +969,37 @@ export function ClipsPage({
                       compact
                       menuPlacement="top"
                     />
+
+                    <button
+                      type="button"
+                      disabled={isProcessing}
+                      onClick={() => void handleBackupPaths([clip.path])}
+                      title={hasBackupTarget ? t("backup.backupNow") : t("backup.configureFirst")}
+                      aria-label={t("backup.backupNow")}
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-canvas text-ink-muted transition-colors hover:bg-interactive hover:text-accent-bright disabled:opacity-40"
+                    >
+                      <CloudUpload className="h-3.5 w-3.5" />
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isProcessing}
+                      onClick={() => void handleCopyFile(clip)}
+                      title={t("common.copyFile")}
+                      aria-label={t("common.copyFile")}
+                      className={cn(
+                        "inline-flex h-7 w-7 items-center justify-center rounded-lg border transition-colors disabled:opacity-40",
+                        copiedFileId === clip.id
+                          ? "border-ok/45 bg-ok-soft text-[#6ee7a0]"
+                          : "border-line bg-canvas text-ink-muted hover:bg-interactive hover:text-ink",
+                      )}
+                    >
+                      {copiedFileId === clip.id ? (
+                        <Check className="h-3.5 w-3.5" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                    </button>
 
                     <button
                       type="button"
@@ -1204,6 +1303,16 @@ export function ClipsPage({
               )}
             </div>
             </div>
+            <button
+              type="button"
+              disabled={selectedItems.length === 0}
+              onClick={() => void handleBackupPaths(selectedItems.map((c) => c.path))}
+              title={hasBackupTarget ? t("backup.backupNow") : t("backup.configureFirst")}
+              className="inline-flex h-8 items-center gap-1 rounded-lg border border-line-strong bg-elevated px-2.5 text-[11px] font-medium text-ink hover:border-accent/45 hover:text-accent-bright disabled:opacity-40"
+            >
+              <CloudUpload className="h-3 w-3 text-accent-bright" />
+              {t("backup.backupNow")}
+            </button>
             {confirmBulkDelete ? (
               <div className="flex items-center gap-1">
                 <button
@@ -1247,6 +1356,7 @@ export function ClipsPage({
           clip={viewingClip}
           clips={filteredClips.filter((c) => !c.isProcessing)}
           mediaVersion={mediaVersions?.[viewingClip.path]}
+          hasBackupTarget={hasBackupTarget}
           isFavorite={Boolean(libraryMeta[viewingClip.id]?.favorite)}
           tags={libraryMeta[viewingClip.id]?.tags ?? []}
           albums={albums}
@@ -1262,6 +1372,21 @@ export function ClipsPage({
             onOpenInEditor(target);
           }}
         />
+      )}
+      {copyToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={cn(
+            "fixed bottom-5 end-5 z-50 flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium shadow-2xl",
+            copyToast.ok
+              ? "border-ok/40 bg-[#102418] text-[#6ee7a0]"
+              : "border-[#ff4557]/45 bg-[#2a1216] text-[#ff9aa4]",
+          )}
+        >
+          {copyToast.ok && <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />}
+          <span>{copyToast.text}</span>
+        </div>
       )}
     </div>
   );

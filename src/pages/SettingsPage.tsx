@@ -25,6 +25,8 @@ import {
 } from "lucide-react";
 import { ClipperLogo } from "../components/ui/ClipperLogo";
 import { HotkeyInput } from "../components/ui/HotkeyInput";
+import { CloudBackupSection } from "../components/settings/CloudBackupSection";
+import { UpdatesSection } from "../components/settings/UpdatesSection";
 import { PerAppAudioSection } from "../components/settings/PerAppAudioSection";
 import { StatusBadge } from "../components/ui/StatusBadge";
 import { ToggleSwitch } from "../components/ui/ToggleSwitch";
@@ -1782,12 +1784,12 @@ export function SettingsPage({
                     {t("settings.exportsSubfolder")}
                   </p>
                   <p className="truncate font-mono text-[11px] text-ink-muted">
-                    {settings?.clipsDir ? `${settings.clipsDir}\\exports` : "exports"}
+                    {settings?.clipsDir ? `${settings.clipsDir}\\gifs` : "gifs"}
                   </p>
                 </div>
                 <button
                   type="button"
-                  onClick={() => void openClipsFolder("exports")}
+                  onClick={() => void openClipsFolder("gifs")}
                   className="inline-flex h-6 shrink-0 items-center gap-1 rounded border border-line-strong bg-elevated px-2 text-[10px] font-medium text-ink hover:bg-interactive"
                 >
                   <FolderOpen className="h-3 w-3" />
@@ -1846,6 +1848,14 @@ export function SettingsPage({
               />
             </div>
           </div>
+
+          {settings && (
+            <CloudBackupSection
+              config={settings.cloudBackup}
+              disabled={isBusy || !snapshot}
+              onPatchSettings={onPatchSettings}
+            />
+          )}
 
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             <div className="flex items-start gap-2.5 rounded-lg border border-line bg-canvas/70 px-3 py-2.5">
@@ -1971,6 +1981,14 @@ export function SettingsPage({
         </div>
       </section>
 
+      {/* Updates (Opt-In) */}
+      <UpdatesSection
+        enabled={settings?.checkUpdatesOnStartup ?? false}
+        currentVersion={snapshot?.appVersion ?? "1.0.0"}
+        disabled={isBusy || !snapshot}
+        onPatchSettings={onPatchSettings}
+      />
+
       {/* Engine Info */}
       <section className="rounded-2xl border border-line bg-surface">
         <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3.5">
@@ -2011,7 +2029,7 @@ export function SettingsPage({
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <InfoRow
               label={t("settings.version")}
-              value={`Clipper v${snapshot?.appVersion ?? "0.4.0"}`}
+              value={`Clipper v${snapshot?.appVersion ?? "1.0.0"}`}
             />
             <InfoRow
               label={t("settings.activeEncoder")}

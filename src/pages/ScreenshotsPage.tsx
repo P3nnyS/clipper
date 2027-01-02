@@ -6,6 +6,7 @@ import {
   CheckSquare,
   ChevronLeft,
   ChevronRight,
+  CloudUpload,
   Copy,
   Crop,
   FolderHeart,
@@ -26,7 +27,9 @@ import {
 } from "lucide-react";
 import { useI18n } from "../i18n";
 import {
+  backupMediaFiles,
   copyImageToClipboard,
+  copyMediaFileToClipboard,
   deleteClip,
   openClipsFolder,
   revealClipInFolder,
@@ -348,6 +351,47 @@ export function ScreenshotsPage({
     }
   };
 
+  const handleCopyFile = async (item: ClipItem) => {
+    try {
+      await copyMediaFileToClipboard(item.path);
+      setCopyToast({ ok: true, text: t("clipboard.fileCopied") });
+    } catch (err) {
+      setCopyToast({
+        ok: false,
+        text: err instanceof Error ? err.message : t("clipboard.copyFailed"),
+      });
+    }
+  };
+
+  const hasBackupTarget = Boolean(snapshot?.settings.cloudBackup?.targetDir?.trim());
+
+  const handleBackupPaths = async (paths: string[]) => {
+    if (paths.length === 0) return;
+    if (!hasBackupTarget) {
+      setCopyToast({ ok: false, text: t("backup.configureFirst") });
+      return;
+    }
+    try {
+      const rep = await backupMediaFiles(paths);
+      setCopyToast({
+        ok: rep.errors === 0,
+        text:
+          rep.errors > 0 && rep.lastError
+            ? rep.lastError
+            : t("backup.lastSummary", {
+                copied: rep.copied,
+                skipped: rep.skipped,
+                errors: rep.errors,
+              }),
+      });
+    } catch (err) {
+      setCopyToast({
+        ok: false,
+        text: err instanceof Error ? err.message : String(err),
+      });
+    }
+  };
+
   const handleCopyImage = async (item: ClipItem) => {
     setCopying(true);
     try {
@@ -416,7 +460,7 @@ export function ScreenshotsPage({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => void openClipsFolder(activeTab === "gifs" ? "exports" : "screenshots")}
+            onClick={() => void openClipsFolder(activeTab === "gifs" ? "gifs" : "screenshots")}
             title={t("common.revealInFolder")}
             className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line-strong bg-elevated px-3 text-xs font-medium text-ink transition-colors hover:bg-interactive"
           >
@@ -758,6 +802,7 @@ export function ScreenshotsPage({
                       src={imgUrl}
                       alt={item.fileName}
                       loading="lazy"
+                      decoding="async"
                       onError={() =>
                         setBrokenThumbs((prev) => {
                           const next = new Set(prev);
@@ -891,6 +936,26 @@ export function ScreenshotsPage({
                       compact
                       menuPlacement="top"
                     />
+
+                    <button
+                      type="button"
+                      onClick={() => void handleBackupPaths([item.path])}
+                      title={hasBackupTarget ? t("backup.backupNow") : t("backup.configureFirst")}
+                      aria-label={t("backup.backupNow")}
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-canvas text-ink-muted transition-colors hover:bg-interactive hover:text-accent-bright"
+                    >
+                      <CloudUpload className="h-3.5 w-3.5" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyFile(item)}
+                      title={t("common.copyFile")}
+                      aria-label={t("common.copyFile")}
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-canvas text-ink-muted transition-colors hover:bg-interactive hover:text-ink"
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                    </button>
 
                     <button
                       type="button"
@@ -1191,6 +1256,16 @@ export function ScreenshotsPage({
               )}
             </div>
             </div>
+            <button
+              type="button"
+              disabled={selectedItems.length === 0}
+              onClick={() => void handleBackupPaths(selectedItems.map((s) => s.path))}
+              title={hasBackupTarget ? t("backup.backupNow") : t("backup.configureFirst")}
+              className="inline-flex h-8 items-center gap-1 rounded-lg border border-line-strong bg-elevated px-2.5 text-[11px] font-medium text-ink hover:border-accent/45 hover:text-accent-bright disabled:opacity-40"
+            >
+              <CloudUpload className="h-3 w-3 text-accent-bright" />
+              {t("backup.backupNow")}
+            </button>
             {confirmBulkDelete ? (
               <div className="flex items-center gap-1">
                 <button
@@ -1365,6 +1440,16 @@ export function ScreenshotsPage({
 
               <button
                 type="button"
+                onClick={() => void handleBackupPaths([previewScreenshot.path])}
+                title={hasBackupTarget ? t("backup.backupNow") : t("backup.configureFirst")}
+                aria-label={t("backup.backupNow")}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-black/45 text-white hover:bg-white/15 hover:text-accent-bright"
+              >
+                <CloudUpload className="h-3.5 w-3.5" />
+              </button>
+
+              <button
+                type="button"
                 onClick={() => void handleReveal(previewScreenshot)}
                 title={t("common.revealInFolder")}
                 aria-label={t("common.revealInFolder")}
@@ -1439,6 +1524,7 @@ export function ScreenshotsPage({
                   : toAssetUrl(previewScreenshot.path)
               }
               alt={previewScreenshot.fileName}
+              decoding="async"
               draggable={false}
               style={{
                 transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,

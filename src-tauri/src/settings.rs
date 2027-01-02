@@ -103,6 +103,50 @@ impl QualityProfile {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum BackupMode {
+    #[default]
+    FavoritesOnly,
+    AllNew,
+    ManualOnly,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CloudBackupSettings {
+    pub enabled: bool,
+    pub target_dir: String,
+    pub provider_hint: String,
+    pub mode: BackupMode,
+    #[serde(default = "default_true")]
+    pub include_clips: bool,
+    pub include_recordings: bool,
+    #[serde(default = "default_true")]
+    pub include_screenshots: bool,
+    #[serde(default = "default_true")]
+    pub include_gifs: bool,
+}
+
+impl Default for CloudBackupSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            target_dir: String::new(),
+            provider_hint: String::new(),
+            mode: BackupMode::FavoritesOnly,
+            include_clips: true,
+            include_recordings: false,
+            include_screenshots: true,
+            include_gifs: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppSettings {
@@ -177,6 +221,11 @@ pub struct AppSettings {
     pub input_overlay_opacity: u32,
     pub autostart_enabled: bool,
     pub monitor_mode: MonitorMode,
+    /// Zero-login local folder cloud backup (default off, backward compatible).
+    pub cloud_backup: CloudBackupSettings,
+    /// Opt-in startup update check against the public GitHub Releases API (default off).
+    #[serde(default)]
+    pub check_updates_on_startup: bool,
 }
 
 impl Default for AppSettings {
@@ -223,6 +272,8 @@ impl Default for AppSettings {
             input_overlay_opacity: INPUT_OVERLAY_OPACITY_DEFAULT_PCT,
             autostart_enabled: false,
             monitor_mode: MonitorMode::default(),
+            cloud_backup: CloudBackupSettings::default(),
+            check_updates_on_startup: false,
         }
     }
 }
@@ -271,6 +322,8 @@ pub struct SettingsPatch {
     pub input_overlay_opacity: Option<u32>,
     pub autostart_enabled: Option<bool>,
     pub monitor_mode: Option<MonitorMode>,
+    pub cloud_backup: Option<CloudBackupSettings>,
+    pub check_updates_on_startup: Option<bool>,
 }
 
 impl SettingsPatch {
@@ -475,6 +528,8 @@ pub fn normalize_settings(mut settings: AppSettings, fallback_clips_dir: &Path) 
     settings.bookmark_hotkey = settings.bookmark_hotkey.trim().to_string();
     settings.privacy_blacklist = sanitize_privacy_blacklist(settings.privacy_blacklist);
     settings.per_app_audio_rules = sanitize_app_audio_rules(settings.per_app_audio_rules);
+    settings.cloud_backup.target_dir = settings.cloud_backup.target_dir.trim().to_string();
+    settings.cloud_backup.provider_hint = settings.cloud_backup.provider_hint.trim().to_string();
     if settings.clips_dir.trim().is_empty() {
         settings.clips_dir = fallback_clips_dir.to_string_lossy().into_owned();
     } else {
@@ -685,12 +740,39 @@ mod tests {
             input_overlay_opacity: 10,
             autostart_enabled: true,
             monitor_mode: MonitorMode::Fixed { output_idx: 1 },
+            cloud_backup: CloudBackupSettings {
+                enabled: true,
+                target_dir: " E:\\OneDrive\\Clipper Backup ".to_string(),
+                provider_hint: " onedrive ".to_string(),
+                mode: BackupMode::AllNew,
+                include_clips: true,
+                include_recordings: true,
+                include_screenshots: false,
+                include_gifs: false,
+            },
+            check_updates_on_startup: true,
         };
         let normalized = normalize_settings(prefs, &fallback);
         save_settings(&file, &normalized).unwrap();
         assert!(file.exists());
 
         let reloaded = load_settings(&file, &fallback);
+        assert!(reloaded.check_updates_on_startup);
+        assert!(reloaded.cloud_backup.enabled);
+        assert_eq!(reloaded.cloud_backup.target_dir, "E:\\OneDrive\\Clipper Backup");
+        assert_eq!(reloaded.cloud_backup.provider_hint, "onedrive");
+        assert_eq!(reloaded.cloud_backup.mode, BackupMode::AllNew);
+        assert!(reloaded.cloud_backup.include_clips);
+        assert!(reloaded.cloud_backup.include_recordings);
+        assert!(!reloaded.cloud_backup.include_screenshots);
+        assert!(!reloaded.cloud_backup.include_gifs);
+
+        // Legacy cloudBackup JSON without includeGifs defaults include_gifs to true.
+        let legacy: CloudBackupSettings =
+            serde_json::from_str(r#"{"enabled":true,"targetDir":"D:\\Bk","includeScreenshots":false}"#)
+                .unwrap();
+        assert!(legacy.include_gifs);
+        assert!(!legacy.include_screenshots);
         assert_eq!(reloaded.language, "tr");
         assert_eq!(reloaded.clip_duration_secs, 61);
         assert_eq!(reloaded.fps, 60);
@@ -774,6 +856,7 @@ mod tests {
         assert_eq!(loaded.screenshot_hotkey, DEFAULT_SCREENSHOT_HOTKEY);
         assert!(loaded.copy_screenshot_to_clipboard);
         assert!(loaded.multi_track_audio);
+        assert!(!loaded.check_updates_on_startup);
         assert_eq!(loaded.overlay_scale_pct, OVERLAY_SCALE_DEFAULT_PCT);
         assert_eq!(loaded.overlay_custom_image_path, "");
         assert_eq!(sanitize_overlay_scale_pct(10), OVERLAY_SCALE_MIN_PCT);

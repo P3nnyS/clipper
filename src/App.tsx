@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
-import { AlertCircle, Bookmark, CheckCircle2, CircleDot, FolderOpen, Maximize2, Scissors, X } from "lucide-react";
-import { revealClipInFolder } from "./lib/ipc";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { AlertCircle, Bookmark, CheckCircle2, CircleDot, Download, ExternalLink, FolderOpen, Maximize2, Scissors, X } from "lucide-react";
+import { checkForUpdates, openReleaseUrl, revealClipInFolder } from "./lib/ipc";
 import { Titlebar } from "./components/layout/Titlebar";
 import { Sidebar } from "./components/layout/Sidebar";
 import { useAppState } from "./hooks/useAppState";
@@ -10,7 +10,7 @@ import { ScreenshotsPage } from "./pages/ScreenshotsPage";
 import { CapturePage } from "./pages/CapturePage";
 import { EditorPage } from "./pages/EditorPage";
 import { SettingsPage } from "./pages/SettingsPage";
-import type { ClipItem, NavPage } from "./types/app";
+import type { ClipItem, NavPage, UpdateCheckResult } from "./types/app";
 
 type AppController = ReturnType<typeof useAppState>;
 
@@ -22,6 +22,8 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
   const [editingScreenshot, setEditingScreenshot] = useState<ClipItem | null>(null);
   const [previewScreenshot, setPreviewScreenshot] = useState<ClipItem | null>(null);
   const [mediaVersions, setMediaVersions] = useState<Record<string, number>>({});
+  const [availableUpdate, setAvailableUpdate] = useState<UpdateCheckResult | null>(null);
+  const startupUpdateCheckedRef = useRef(false);
 
   const {
     snapshot,
@@ -88,6 +90,26 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
     }
   }, [clips, editingScreenshot]);
 
+  // Opt-in startup update check: runs at most once per session only when explicitly enabled.
+  useEffect(() => {
+    if (startupUpdateCheckedRef.current) {
+      return;
+    }
+    if (!isDesktop || !snapshot?.settings.checkUpdatesOnStartup) {
+      return;
+    }
+    startupUpdateCheckedRef.current = true;
+    void checkForUpdates()
+      .then((res) => {
+        if (res.updateAvailable && res.releaseUrl) {
+          setAvailableUpdate(res);
+        }
+      })
+      .catch(() => {
+        // Stay silent on offline/network failures during optional startup checks.
+      });
+  }, [isDesktop, snapshot?.settings.checkUpdatesOnStartup]);
+
   const handleOpenInEditor = (clip: ClipItem) => {
     setEditorMode("video");
     setEditingClip(clip);
@@ -126,6 +148,39 @@ function AppShell({ ctrl }: { ctrl: AppController }) {
         />
 
         <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-canvas">
+          {availableUpdate && availableUpdate.releaseUrl && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="mx-6 mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-accent/40 bg-accent-soft px-3.5 py-2 text-xs text-accent-bright"
+            >
+              <div className="flex min-w-0 items-center gap-2">
+                <Download className="h-4 w-4 shrink-0" />
+                <span className="truncate font-medium">
+                  {t("updates.available", { version: `v${availableUpdate.latestVersion}` })}
+                </span>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void openReleaseUrl(availableUpdate.releaseUrl!)}
+                  className="inline-flex h-6 items-center gap-1 rounded-md bg-accent px-2 text-[11px] font-semibold text-[#141008] hover:bg-accent-bright"
+                >
+                  <ExternalLink className="h-3 w-3" />
+                  {t("updates.openRelease")}
+                </button>
+                <button
+                  type="button"
+                  aria-label={t("common.close")}
+                  onClick={() => setAvailableUpdate(null)}
+                  className="text-accent-bright/80 hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+
           {error && (
             <div
               role="alert"

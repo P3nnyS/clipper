@@ -1,11 +1,13 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_dialog::DialogExt;
 
 use crate::audio;
+use crate::backup::{self, BackupManager, BackupSyncReport, DetectedCloudFolder};
+use crate::clipboard;
 use crate::clipper::{
     self, AudioMixOptions, ClipSavePayload, CropRegion, TimeRange, TrimMode, CLIP_SAVED_EVENT,
 };
@@ -99,6 +101,27 @@ pub async fn update_settings(
     let new_clips_dir = patch.clips_dir.clone();
     if let Some(ref dir_str) = new_clips_dir {
         settings::validate_clips_dir_path(dir_str).map_err(AppError::Settings)?;
+    }
+    let effective_clips_dir = PathBuf::from(new_clips_dir.as_deref().unwrap_or(&prev.clips_dir));
+    if let Some(ref backup_cfg) = patch.cloud_backup {
+        let trimmed_target = backup_cfg.target_dir.trim();
+        if backup_cfg.enabled && trimmed_target.is_empty() {
+            return Err(AppError::Settings(
+                "Select a backup folder before enabling backup.".to_string(),
+            ));
+        }
+        if !trimmed_target.is_empty() {
+            backup::validate_backup_target_dir(&effective_clips_dir, trimmed_target)
+                .map_err(AppError::Settings)?;
+        }
+    } else if prev.cloud_backup.enabled && !prev.cloud_backup.target_dir.trim().is_empty() {
+        if let Some(ref dir_str) = new_clips_dir {
+            backup::validate_backup_target_dir(
+                Path::new(dir_str),
+                &prev.cloud_backup.target_dir,
+            )
+            .map_err(AppError::Settings)?;
+        }
     }
     if let Some(ref snd) = patch.custom_sound_path {
         if !snd.trim().is_empty() {
@@ -548,6 +571,9 @@ pub fn set_media_favorite(
 ) -> Result<HashMap<String, MediaMetaEntry>, AppError> {
     let next = meta.set_favorite(&id, favorite).map_err(AppError::Clip)?;
     let _ = app.emit(LIBRARY_META_CHANGED_EVENT, ());
+    if favorite {
+        backup::maybe_auto_backup_on_favorites(&app, vec![id]);
+    }
     Ok(next)
 }
 
@@ -571,10 +597,18 @@ pub fn bulk_update_library_meta(
     favorite: Option<bool>,
     add_tag: Option<String>,
 ) -> Result<HashMap<String, MediaMetaEntry>, AppError> {
+    let fav_ids = if favorite == Some(true) {
+        Some(ids.clone())
+    } else {
+        None
+    };
     let next = meta
         .bulk_update(&ids, favorite, add_tag.as_deref())
         .map_err(AppError::Clip)?;
     let _ = app.emit(LIBRARY_META_CHANGED_EVENT, ());
+    if let Some(list) = fav_ids {
+        backup::maybe_auto_backup_on_favorites(&app, list);
+    }
     Ok(next)
 }
 
@@ -610,6 +644,16 @@ pub fn reveal_clip_in_folder(app: AppHandle, path: String) -> Result<(), AppErro
     let canonical =
         library::ensure_path_within_dir(&clips_dir, &PathBuf::from(path)).map_err(AppError::Clip)?;
     library::reveal_in_explorer(&canonical).map_err(AppError::Clip)
+}
+
+#[tauri::command]
+pub async fn copy_media_file_to_clipboard(app: AppHandle, path: String) -> Result<(), AppError> {
+    let clips_dir = PathBuf::from(app.state::<AppState>().current_settings().clips_dir);
+    let target = PathBuf::from(path);
+    tokio::task::spawn_blocking(move || clipboard::copy_media_file_to_clipboard(&clips_dir, &target))
+        .await
+        .map_err(|err| AppError::Clip(err.to_string()))?
+        .map_err(AppError::Clip)
 }
 
 #[tauri::command]
@@ -666,6 +710,7 @@ pub fn open_clips_folder(app: AppHandle, subfolder: Option<String>) -> Result<()
         Some(library::CLIPS_SUBDIR) => library::clips_subdir(&root_dir),
         Some(library::SCREENSHOTS_SUBDIR) => library::screenshots_subdir(&root_dir),
         Some(library::RECORDINGS_SUBDIR) => library::recordings_subdir(&root_dir),
+        Some(library::GIFS_SUBDIR) => library::gifs_subdir(&root_dir),
         Some(library::EXPORTS_SUBDIR) => library::exports_subdir(&root_dir),
         None | Some("") => root_dir,
         Some(_) => return Err(AppError::Clip("Invalid subfolder.".to_string())),
@@ -870,6 +915,7 @@ pub async fn export_gif(
 
     // Notify gallery immediately so Screenshots -> GIFs count and grid refresh without restart.
     let _ = app.emit(CLIPS_CHANGED_EVENT, ());
+    backup::maybe_auto_backup_on_save(&app, Path::new(&result.path), library::MediaKind::Gif);
     Ok(result)
 }
 
@@ -1141,6 +1187,103 @@ fn enumerate_running_app_exes() -> Vec<String> {
 #[cfg(not(target_os = "windows"))]
 fn enumerate_running_app_exes() -> Vec<String> {
     Vec::new()
+}
+
+#[tauri::command]
+pub async fn detect_cloud_folders() -> Result<Vec<DetectedCloudFolder>, AppError> {
+    tokio::task::spawn_blocking(backup::detect_cloud_folders)
+        .await
+        .map_err(|err| AppError::Settings(err.to_string()))
+}
+
+#[tauri::command]
+pub async fn pick_backup_directory(app: AppHandle) -> Result<Option<String>, AppError> {
+    let settings = app.state::<AppState>().current_settings();
+    let current = PathBuf::from(&settings.cloud_backup.target_dir);
+    let app_for_dialog = app.clone();
+    let picked = tokio::task::spawn_blocking(move || {
+        let mut builder = app_for_dialog
+            .dialog()
+            .file()
+            .set_title("Select Backup Folder");
+        if current.is_dir() {
+            builder = builder.set_directory(current);
+        }
+        builder.blocking_pick_folder()
+    })
+    .await
+    .map_err(|err| AppError::Settings(err.to_string()))?;
+
+    Ok(picked.map(|folder| folder.to_string()))
+}
+
+#[tauri::command]
+pub fn open_backup_directory(app: AppHandle) -> Result<(), AppError> {
+    let settings = app.state::<AppState>().current_settings();
+    let clips_dir = PathBuf::from(&settings.clips_dir);
+    let target = backup::validate_backup_target_dir(&clips_dir, &settings.cloud_backup.target_dir)
+        .map_err(AppError::Settings)?;
+    std::fs::create_dir_all(&target)
+        .map_err(|err| AppError::Settings(format!("Failed to open backup folder: {err}")))?;
+    library::reveal_in_explorer(&target).map_err(AppError::Settings)
+}
+
+#[tauri::command]
+pub fn get_backup_status(backup_mgr: State<'_, BackupManager>) -> Option<BackupSyncReport> {
+    backup_mgr.last_report()
+}
+
+#[tauri::command]
+pub async fn sync_backup_now(app: AppHandle) -> Result<BackupSyncReport, AppError> {
+    let settings = app.state::<AppState>().current_settings();
+    let clips_dir = PathBuf::from(&settings.clips_dir);
+    let cfg = settings.cloud_backup;
+    let favorites = app.state::<LibraryMetaManager>().favorite_ids();
+    let report = tokio::task::spawn_blocking(move || {
+        backup::sync_backup_now(&clips_dir, &cfg, &favorites)
+    })
+    .await
+    .map_err(|err| AppError::Clip(err.to_string()))?
+    .map_err(AppError::Clip)?;
+
+    app.state::<BackupManager>().set_last_report(report.clone());
+    let _ = app.emit(backup::BACKUP_STATUS_EVENT, &report);
+    Ok(report)
+}
+
+#[tauri::command]
+pub async fn backup_media_files(
+    app: AppHandle,
+    paths: Vec<String>,
+) -> Result<BackupSyncReport, AppError> {
+    let settings = app.state::<AppState>().current_settings();
+    let clips_dir = PathBuf::from(&settings.clips_dir);
+    let cfg = settings.cloud_backup;
+    let path_bufs: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+    let report = tokio::task::spawn_blocking(move || {
+        backup::backup_selected_files(&clips_dir, &cfg, &path_bufs)
+    })
+    .await
+    .map_err(|err| AppError::Clip(err.to_string()))?
+    .map_err(AppError::Clip)?;
+
+    app.state::<BackupManager>().set_last_report(report.clone());
+    let _ = app.emit(backup::BACKUP_STATUS_EVENT, &report);
+    Ok(report)
+}
+
+#[tauri::command]
+pub async fn check_for_updates(app: AppHandle) -> Result<crate::updates::UpdateCheckResult, AppError> {
+    let current_version = app.package_info().version.to_string();
+    tokio::task::spawn_blocking(move || crate::updates::check_for_updates(&current_version))
+        .await
+        .map_err(|err| AppError::Settings(err.to_string()))?
+        .map_err(AppError::Settings)
+}
+
+#[tauri::command]
+pub fn open_release_url(url: String) -> Result<(), AppError> {
+    crate::updates::open_release_url(&url).map_err(AppError::Settings)
 }
 
 #[tauri::command]
