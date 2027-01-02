@@ -155,7 +155,7 @@ export const BROWSER_PREVIEW_SNAPSHOT: AppSnapshot = {
       micAudioAvailable: false,
     },
   },
-  appVersion: "0.4.0",
+  appVersion: "1.0.0",
   platform: "browser-preview",
   phase: 3,
   trayActive: false,

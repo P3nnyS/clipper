@@ -265,7 +265,7 @@
   "settings.version": "Versie",
   "settings.activeEncoder": "Actieve encoder",
   "settings.stage": "Uitgave",
-  "settings.releaseLabel": "v0.4.0 · Stabiel",
+  "settings.releaseLabel": "v1.0.0 · Stabiel",
   "hotkey.press": "Druk toetsen…",
   "hotkey.hint": "Esc om te annuleren",
   "hotkey.invalid": "Gebruik Ctrl/Alt/Shift + toets of F1–F12.",

@@ -265,7 +265,7 @@
   "settings.version": "Версия",
   "settings.activeEncoder": "Кодировщик",
   "settings.stage": "Сборка",
-  "settings.releaseLabel": "v0.4.0 · Релиз",
+  "settings.releaseLabel": "v1.0.0 · Релиз",
   "hotkey.press": "Нажмите клавиши…",
   "hotkey.hint": "Esc для отмены",
   "hotkey.invalid": "Ctrl/Alt/Shift + клавиша или F1–F12.",

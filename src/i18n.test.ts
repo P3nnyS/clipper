@@ -65,8 +65,8 @@ describe("i18n locale parity (22 languages)", () => {
 
   it("interpolates variables and formats localized percentages", () => {
     expect(
-      translate("en", "updates.upToDate" as TranslationKey, { version: "v0.4.0" }),
-    ).toBe("Up to date (v0.4.0)");
+      translate("en", "updates.upToDate" as TranslationKey, { version: "v1.0.0" }),
+    ).toBe("Up to date (v1.0.0)");
     expect(
       translate("tr", "updates.available" as TranslationKey, { version: "v1.0.0" }),
     ).toBe("Güncelleme mevcut: v1.0.0");

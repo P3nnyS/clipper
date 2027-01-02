@@ -265,7 +265,7 @@
   "settings.version": "Versione",
   "settings.activeEncoder": "Encoder Attivo",
   "settings.stage": "Versione",
-  "settings.releaseLabel": "v0.4.0 · Stabile",
+  "settings.releaseLabel": "v1.0.0 · Stabile",
   "hotkey.press": "Premi tasti…",
   "hotkey.hint": "Esc per annullare",
   "hotkey.invalid": "Usa Ctrl/Alt/Shift + tasto o F1–F12.",

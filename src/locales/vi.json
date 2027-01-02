@@ -265,7 +265,7 @@
   "settings.version": "Phiên bản",
   "settings.activeEncoder": "Bộ mã hóa",
   "settings.stage": "Bản phát hành",
-  "settings.releaseLabel": "v0.4.0 · Ổn định",
+  "settings.releaseLabel": "v1.0.0 · Ổn định",
   "hotkey.press": "Nhấn phím…",
   "hotkey.hint": "Esc để hủy",
   "hotkey.invalid": "Dùng Ctrl/Alt/Shift + phím hoặc F1–F12.",

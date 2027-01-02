@@ -1984,7 +1984,7 @@ export function SettingsPage({
       {/* Updates (Opt-In) */}
       <UpdatesSection
         enabled={settings?.checkUpdatesOnStartup ?? false}
-        currentVersion={snapshot?.appVersion ?? "0.4.0"}
+        currentVersion={snapshot?.appVersion ?? "1.0.0"}
         disabled={isBusy || !snapshot}
         onPatchSettings={onPatchSettings}
       />
@@ -2029,7 +2029,7 @@ export function SettingsPage({
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <InfoRow
               label={t("settings.version")}
-              value={`Clipper v${snapshot?.appVersion ?? "0.4.0"}`}
+              value={`Clipper v${snapshot?.appVersion ?? "1.0.0"}`}
             />
             <InfoRow
               label={t("settings.activeEncoder")}

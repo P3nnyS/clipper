@@ -265,7 +265,7 @@
   "settings.version": "Έκδοση",
   "settings.activeEncoder": "Κωδικοποιητής",
   "settings.stage": "Κυκλοφορία",
-  "settings.releaseLabel": "v0.4.0 · Σταθερή",
+  "settings.releaseLabel": "v1.0.0 · Σταθερή",
   "hotkey.press": "Πατήστε πλήκτρα…",
   "hotkey.hint": "Esc ακύρωση",
   "hotkey.invalid": "Ctrl/Alt/Shift + πλήκτρο ή F1–F12.",
