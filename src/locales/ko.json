@@ -480,5 +480,14 @@
   "backup.syncing": "동기화 중…",
   "backup.syncNow": "지금 동기화",
   "backup.backupNow": "지금 백업",
-  "backup.configureFirst": "먼저 설정 → 저장소에서 백업 폴더를 선택하세요."
+  "backup.configureFirst": "먼저 설정 → 저장소에서 백업 폴더를 선택하세요.",
+  "updates.sectionTitle": "업데이트 (선택 사항)",
+  "updates.checkOnStartup": "시작 시 업데이트 확인",
+  "updates.privacyNote": "100% 오프라인 유지를 위해 기본적으로 꺼져 있습니다. 추적 없이 공개 GitHub Releases API만 사용합니다.",
+  "updates.checkNow": "지금 확인",
+  "updates.checking": "확인 중...",
+  "updates.upToDate": "최신 버전입니다 ({version})",
+  "updates.available": "업데이트 가능: {version}",
+  "updates.openRelease": "릴리스 열기",
+  "updates.errorPrefix": "업데이트 확인 실패: {error}"
 }

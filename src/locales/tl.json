@@ -480,5 +480,14 @@
   "backup.syncing": "Nagsi-sync…",
   "backup.syncNow": "I-sync Ngayon",
   "backup.backupNow": "I-backup Ngayon",
-  "backup.configureFirst": "Pumili muna ng backup folder sa Settings → Storage."
+  "backup.configureFirst": "Pumili muna ng backup folder sa Settings → Storage.",
+  "updates.sectionTitle": "Mga Update (Opsyonal)",
+  "updates.checkOnStartup": "Suriin ang mga update sa pagsisimula",
+  "updates.privacyNote": "Naka-off bilang default upang manatiling 100% offline. Pampublikong GitHub Releases API lang ang gamit nang walang tracking.",
+  "updates.checkNow": "Suriin Ngayon",
+  "updates.checking": "Sinusuri...",
+  "updates.upToDate": "Pinakabago na ({version})",
+  "updates.available": "May bagong update: {version}",
+  "updates.openRelease": "Buksan ang Release",
+  "updates.errorPrefix": "Nabigo ang pagsuri ng update: {error}"
 }

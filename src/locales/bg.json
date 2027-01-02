@@ -480,5 +480,14 @@
   "backup.syncing": "Синхронизиране…",
   "backup.syncNow": "Синхронизирай сега",
   "backup.backupNow": "Архивирай сега",
-  "backup.configureFirst": "Първо изберете папка за архив в Настройки → Хранилище."
+  "backup.configureFirst": "Първо изберете папка за архив в Настройки → Хранилище.",
+  "updates.sectionTitle": "Актуализации (по избор)",
+  "updates.checkOnStartup": "Проверка за актуализации при стартиране",
+  "updates.privacyNote": "Изключено по подразбиране за 100% офлайн работа. Използва само публичния GitHub Releases API без проследяване.",
+  "updates.checkNow": "Провери сега",
+  "updates.checking": "Проверка...",
+  "updates.upToDate": "Актуална версия ({version})",
+  "updates.available": "Налична е актуализация: {version}",
+  "updates.openRelease": "Отвори изданието",
+  "updates.errorPrefix": "Неуспешна проверка за актуализации: {error}"
 }

@@ -24,6 +24,7 @@ mod settings;
 mod sound;
 mod state;
 mod tray;
+mod updates;
 mod window;
 
 use std::path::PathBuf;
@@ -303,6 +304,8 @@ pub fn run() {
             commands::suspend_hotkey,
             commands::resume_hotkey,
             commands::hide_to_tray,
+            commands::check_for_updates,
+            commands::open_release_url,
             commands::quit_app,
         ])
         .build(tauri::generate_context!())

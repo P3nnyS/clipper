@@ -480,5 +480,14 @@
   "backup.syncing": "Sincronizzazione…",
   "backup.syncNow": "Sincronizza ora",
   "backup.backupNow": "Esegui backup ora",
-  "backup.configureFirst": "Seleziona prima una cartella di backup in Impostazioni → Archiviazione."
+  "backup.configureFirst": "Seleziona prima una cartella di backup in Impostazioni → Archiviazione.",
+  "updates.sectionTitle": "Aggiornamenti (opzionale)",
+  "updates.checkOnStartup": "Controlla aggiornamenti all’avvio",
+  "updates.privacyNote": "Disattivato per impostazione predefinita per restare offline al 100%. Usa solo l’API pubblica di GitHub Releases senza tracciamento.",
+  "updates.checkNow": "Controlla ora",
+  "updates.checking": "Controllo...",
+  "updates.upToDate": "Aggiornato ({version})",
+  "updates.available": "Aggiornamento disponibile: {version}",
+  "updates.openRelease": "Apri rilascio",
+  "updates.errorPrefix": "Controllo aggiornamenti non riuscito: {error}"
 }

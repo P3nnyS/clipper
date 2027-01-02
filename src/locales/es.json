@@ -480,5 +480,14 @@
   "backup.syncing": "Sincronizando…",
   "backup.syncNow": "Sincronizar ahora",
   "backup.backupNow": "Respaldar ahora",
-  "backup.configureFirst": "Selecciona primero una carpeta de respaldo en Ajustes → Almacenamiento."
+  "backup.configureFirst": "Selecciona primero una carpeta de respaldo en Ajustes → Almacenamiento.",
+  "updates.sectionTitle": "Actualizaciones (opcional)",
+  "updates.checkOnStartup": "Buscar actualizaciones al iniciar",
+  "updates.privacyNote": "Desactivado por defecto para funcionar 100% sin conexión. Solo usa la API pública de GitHub Releases sin rastreo.",
+  "updates.checkNow": "Comprobar ahora",
+  "updates.checking": "Comprobando...",
+  "updates.upToDate": "Actualizado ({version})",
+  "updates.available": "Actualización disponible: {version}",
+  "updates.openRelease": "Abrir versión",
+  "updates.errorPrefix": "Error al comprobar actualizaciones: {error}"
 }

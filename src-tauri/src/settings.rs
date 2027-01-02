@@ -223,6 +223,9 @@ pub struct AppSettings {
     pub monitor_mode: MonitorMode,
     /// Zero-login local folder cloud backup (default off, backward compatible).
     pub cloud_backup: CloudBackupSettings,
+    /// Opt-in startup update check against the public GitHub Releases API (default off).
+    #[serde(default)]
+    pub check_updates_on_startup: bool,
 }
 
 impl Default for AppSettings {
@@ -270,6 +273,7 @@ impl Default for AppSettings {
             autostart_enabled: false,
             monitor_mode: MonitorMode::default(),
             cloud_backup: CloudBackupSettings::default(),
+            check_updates_on_startup: false,
         }
     }
 }
@@ -319,6 +323,7 @@ pub struct SettingsPatch {
     pub autostart_enabled: Option<bool>,
     pub monitor_mode: Option<MonitorMode>,
     pub cloud_backup: Option<CloudBackupSettings>,
+    pub check_updates_on_startup: Option<bool>,
 }
 
 impl SettingsPatch {
@@ -745,12 +750,14 @@ mod tests {
                 include_screenshots: false,
                 include_gifs: false,
             },
+            check_updates_on_startup: true,
         };
         let normalized = normalize_settings(prefs, &fallback);
         save_settings(&file, &normalized).unwrap();
         assert!(file.exists());
 
         let reloaded = load_settings(&file, &fallback);
+        assert!(reloaded.check_updates_on_startup);
         assert!(reloaded.cloud_backup.enabled);
         assert_eq!(reloaded.cloud_backup.target_dir, "E:\\OneDrive\\Clipper Backup");
         assert_eq!(reloaded.cloud_backup.provider_hint, "onedrive");
@@ -849,6 +856,7 @@ mod tests {
         assert_eq!(loaded.screenshot_hotkey, DEFAULT_SCREENSHOT_HOTKEY);
         assert!(loaded.copy_screenshot_to_clipboard);
         assert!(loaded.multi_track_audio);
+        assert!(!loaded.check_updates_on_startup);
         assert_eq!(loaded.overlay_scale_pct, OVERLAY_SCALE_DEFAULT_PCT);
         assert_eq!(loaded.overlay_custom_image_path, "");
         assert_eq!(sanitize_overlay_scale_pct(10), OVERLAY_SCALE_MIN_PCT);

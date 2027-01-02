@@ -25,6 +25,7 @@ import type {
   SettingsPatch,
   TimeRange,
   TrimMode,
+  UpdateCheckResult,
 } from "../types/app";
 
 export const APP_STATE_CHANGED_EVENT = "app-state-changed";
@@ -104,6 +105,7 @@ const BROWSER_PREVIEW_SNAPSHOT: AppSnapshot = {
       includeScreenshots: true,
       includeGifs: true,
     },
+    checkUpdatesOnStartup: false,
   },
   settingsFile: "AppData\\Roaming\\com.clipper.desktop\\settings.json",
   hotkeyRegistered: false,
@@ -458,6 +460,20 @@ export async function openLogsFolder(): Promise<void> {
     return;
   }
   await invoke("open_logs_folder");
+}
+
+export async function checkForUpdates(): Promise<UpdateCheckResult> {
+  if (!isTauriRuntime()) {
+    throw new Error("Update checks only run in the desktop app.");
+  }
+  return invoke<UpdateCheckResult>("check_for_updates");
+}
+
+export async function openReleaseUrl(url: string): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await invoke("open_release_url", { url });
 }
 
 export async function detectCloudFolders(): Promise<DetectedCloudFolder[]> {

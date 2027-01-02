@@ -26,6 +26,7 @@ import {
 import { ClipperLogo } from "../components/ui/ClipperLogo";
 import { HotkeyInput } from "../components/ui/HotkeyInput";
 import { CloudBackupSection } from "../components/settings/CloudBackupSection";
+import { UpdatesSection } from "../components/settings/UpdatesSection";
 import { PerAppAudioSection } from "../components/settings/PerAppAudioSection";
 import { StatusBadge } from "../components/ui/StatusBadge";
 import { ToggleSwitch } from "../components/ui/ToggleSwitch";
@@ -1979,6 +1980,14 @@ export function SettingsPage({
           </div>
         </div>
       </section>
+
+      {/* Updates (Opt-In) */}
+      <UpdatesSection
+        enabled={settings?.checkUpdatesOnStartup ?? false}
+        currentVersion={snapshot?.appVersion ?? "0.4.0"}
+        disabled={isBusy || !snapshot}
+        onPatchSettings={onPatchSettings}
+      />
 
       {/* Engine Info */}
       <section className="rounded-2xl border border-line bg-surface">

@@ -480,5 +480,14 @@
   "backup.syncing": "Se sincronizează…",
   "backup.syncNow": "Sincronizează acum",
   "backup.backupNow": "Fă backup acum",
-  "backup.configureFirst": "Selectează mai întâi un folder de backup în Setări → Stocare."
+  "backup.configureFirst": "Selectează mai întâi un folder de backup în Setări → Stocare.",
+  "updates.sectionTitle": "Actualizări (opțional)",
+  "updates.checkOnStartup": "Verifică actualizările la pornire",
+  "updates.privacyNote": "Dezactivat implicit pentru a rămâne 100% offline. Folosește doar API-ul public GitHub Releases fără urmărire.",
+  "updates.checkNow": "Verifică acum",
+  "updates.checking": "Se verifică...",
+  "updates.upToDate": "La zi ({version})",
+  "updates.available": "Actualizare disponibilă: {version}",
+  "updates.openRelease": "Deschide versiunea",
+  "updates.errorPrefix": "Verificarea actualizărilor a eșuat: {error}"
 }

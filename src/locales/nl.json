@@ -480,5 +480,14 @@
   "backup.syncing": "Synchroniseren…",
   "backup.syncNow": "Nu synchroniseren",
   "backup.backupNow": "Nu back-uppen",
-  "backup.configureFirst": "Selecteer eerst een back-upmap bij Instellingen → Opslag."
+  "backup.configureFirst": "Selecteer eerst een back-upmap bij Instellingen → Opslag.",
+  "updates.sectionTitle": "Updates (opt-in)",
+  "updates.checkOnStartup": "Controleren op updates bij opstarten",
+  "updates.privacyNote": "Standaard uitgeschakeld om 100% offline te blijven. Gebruikt alleen de openbare GitHub Releases-API zonder tracking.",
+  "updates.checkNow": "Nu controleren",
+  "updates.checking": "Controleren...",
+  "updates.upToDate": "Up-to-date ({version})",
+  "updates.available": "Update beschikbaar: {version}",
+  "updates.openRelease": "Release openen",
+  "updates.errorPrefix": "Updatecontrole mislukt: {error}"
 }

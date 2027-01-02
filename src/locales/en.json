@@ -480,5 +480,14 @@
   "backup.syncing": "Syncing…",
   "backup.syncNow": "Sync Now",
   "backup.backupNow": "Backup Now",
-  "backup.configureFirst": "Select a backup folder in Settings → Storage first."
+  "backup.configureFirst": "Select a backup folder in Settings → Storage first.",
+  "updates.sectionTitle": "Updates (Opt-In)",
+  "updates.checkOnStartup": "Check for updates on startup",
+  "updates.privacyNote": "Disabled by default to stay 100% offline. Uses only the public GitHub Releases API with zero tracking.",
+  "updates.checkNow": "Check Now",
+  "updates.checking": "Checking...",
+  "updates.upToDate": "Up to date ({version})",
+  "updates.available": "Update available: {version}",
+  "updates.openRelease": "Open Release",
+  "updates.errorPrefix": "Update check failed: {error}"
 }

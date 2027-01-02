@@ -561,6 +561,9 @@ impl AppState {
         if let Some(backup_cfg) = patch.cloud_backup {
             next.cloud_backup = backup_cfg;
         }
+        if let Some(check_updates) = patch.check_updates_on_startup {
+            next.check_updates_on_startup = check_updates;
+        }
 
         let normalized = settings::normalize_settings(next, fallback_clips_dir);
         settings::save_settings(&guard.settings_file, &normalized).map_err(AppError::Settings)?;

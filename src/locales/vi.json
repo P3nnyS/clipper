@@ -480,5 +480,14 @@
   "backup.syncing": "Đang đồng bộ…",
   "backup.syncNow": "Đồng bộ ngay",
   "backup.backupNow": "Sao lưu ngay",
-  "backup.configureFirst": "Hãy chọn thư mục sao lưu trước trong Cài đặt → Lưu trữ."
+  "backup.configureFirst": "Hãy chọn thư mục sao lưu trước trong Cài đặt → Lưu trữ.",
+  "updates.sectionTitle": "Cập nhật (Tùy chọn)",
+  "updates.checkOnStartup": "Kiểm tra cập nhật khi khởi động",
+  "updates.privacyNote": "Tắt mặc định để giữ 100% ngoại tuyến. Chỉ dùng GitHub Releases API công khai và không theo dõi.",
+  "updates.checkNow": "Kiểm tra ngay",
+  "updates.checking": "Đang kiểm tra...",
+  "updates.upToDate": "Đã là bản mới nhất ({version})",
+  "updates.available": "Có bản cập nhật: {version}",
+  "updates.openRelease": "Mở bản phát hành",
+  "updates.errorPrefix": "Không thể kiểm tra cập nhật: {error}"
 }

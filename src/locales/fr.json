@@ -480,5 +480,14 @@
   "backup.syncing": "Synchronisation…",
   "backup.syncNow": "Synchroniser",
   "backup.backupNow": "Sauvegarder",
-  "backup.configureFirst": "Sélectionnez d’abord un dossier de sauvegarde dans Paramètres → Stockage."
+  "backup.configureFirst": "Sélectionnez d’abord un dossier de sauvegarde dans Paramètres → Stockage.",
+  "updates.sectionTitle": "Mises à jour (optionnel)",
+  "updates.checkOnStartup": "Vérifier les mises à jour au démarrage",
+  "updates.privacyNote": "Désactivé par défaut pour rester 100 % hors ligne. Utilise uniquement l’API publique GitHub Releases sans suivi.",
+  "updates.checkNow": "Vérifier maintenant",
+  "updates.checking": "Vérification...",
+  "updates.upToDate": "À jour ({version})",
+  "updates.available": "Mise à jour disponible : {version}",
+  "updates.openRelease": "Ouvrir la version",
+  "updates.errorPrefix": "Échec de la vérification : {error}"
 }

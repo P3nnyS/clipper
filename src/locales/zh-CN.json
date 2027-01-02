@@ -480,5 +480,14 @@
   "backup.syncing": "正在同步…",
   "backup.syncNow": "立即同步",
   "backup.backupNow": "立即备份",
-  "backup.configureFirst": "请先在设置 → 存储中选择备份文件夹。"
+  "backup.configureFirst": "请先在设置 → 存储中选择备份文件夹。",
+  "updates.sectionTitle": "更新（可选）",
+  "updates.checkOnStartup": "启动时检查更新",
+  "updates.privacyNote": "默认关闭以保持 100% 离线。仅使用公开的 GitHub Releases API，无任何追踪。",
+  "updates.checkNow": "立即检查",
+  "updates.checking": "检查中...",
+  "updates.upToDate": "已是最新版本 ({version})",
+  "updates.available": "有可用更新：{version}",
+  "updates.openRelease": "打开版本页",
+  "updates.errorPrefix": "检查更新失败：{error}"
 }

@@ -1273,6 +1273,20 @@ pub async fn backup_media_files(
 }
 
 #[tauri::command]
+pub async fn check_for_updates(app: AppHandle) -> Result<crate::updates::UpdateCheckResult, AppError> {
+    let current_version = app.package_info().version.to_string();
+    tokio::task::spawn_blocking(move || crate::updates::check_for_updates(&current_version))
+        .await
+        .map_err(|err| AppError::Settings(err.to_string()))?
+        .map_err(AppError::Settings)
+}
+
+#[tauri::command]
+pub fn open_release_url(url: String) -> Result<(), AppError> {
+    crate::updates::open_release_url(&url).map_err(AppError::Settings)
+}
+
+#[tauri::command]
 pub fn quit_app(app: AppHandle, state: State<'_, AppState>) -> Result<(), AppError> {
     window::request_quit(&app, &state);
     Ok(())

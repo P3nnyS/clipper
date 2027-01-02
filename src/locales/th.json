@@ -480,5 +480,14 @@
   "backup.syncing": "กำลังซิงก์…",
   "backup.syncNow": "ซิงก์ตอนนี้",
   "backup.backupNow": "สำรองข้อมูลตอนนี้",
-  "backup.configureFirst": "กรุณาเลือกโฟลเดอร์สำรองข้อมูลก่อนที่ การตั้งค่า → พื้นที่จัดเก็บ"
+  "backup.configureFirst": "กรุณาเลือกโฟลเดอร์สำรองข้อมูลก่อนที่ การตั้งค่า → พื้นที่จัดเก็บ",
+  "updates.sectionTitle": "การอัปเดต (เลือกเปิดใช้)",
+  "updates.checkOnStartup": "ตรวจสอบการอัปเดตเมื่อเริ่มโปรแกรม",
+  "updates.privacyNote": "ปิดไว้โดยค่าเริ่มต้นเพื่อใช้งานออฟไลน์ 100% ใช้เฉพาะ GitHub Releases API สาธารณะโดยไม่มีการติดตาม",
+  "updates.checkNow": "ตรวจสอบตอนนี้",
+  "updates.checking": "กำลังตรวจสอบ...",
+  "updates.upToDate": "เป็นเวอร์ชันล่าสุดแล้ว ({version})",
+  "updates.available": "มีอัปเดตใหม่: {version}",
+  "updates.openRelease": "เปิดหน้ารุ่น",
+  "updates.errorPrefix": "ตรวจสอบการอัปเดตไม่สำเร็จ: {error}"
 }

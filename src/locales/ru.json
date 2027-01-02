@@ -480,5 +480,14 @@
   "backup.syncing": "Синхронизация…",
   "backup.syncNow": "Синхронизировать",
   "backup.backupNow": "Скопировать сейчас",
-  "backup.configureFirst": "Сначала выберите папку резервных копий в Настройки → Хранилище."
+  "backup.configureFirst": "Сначала выберите папку резервных копий в Настройки → Хранилище.",
+  "updates.sectionTitle": "Обновления (по желанию)",
+  "updates.checkOnStartup": "Проверять обновления при запуске",
+  "updates.privacyNote": "Отключено по умолчанию для 100% автономной работы. Используется только публичный GitHub Releases API без отслеживания.",
+  "updates.checkNow": "Проверить сейчас",
+  "updates.checking": "Проверка...",
+  "updates.upToDate": "Актуальная версия ({version})",
+  "updates.available": "Доступно обновление: {version}",
+  "updates.openRelease": "Открыть релиз",
+  "updates.errorPrefix": "Ошибка проверки обновлений: {error}"
 }

@@ -480,5 +480,14 @@
   "backup.syncing": "جارٍ المزامنة…",
   "backup.syncNow": "مزامنة الآن",
   "backup.backupNow": "نسخ احتياطي الآن",
-  "backup.configureFirst": "اختر مجلد النسخ الاحتياطي أولًا من الإعدادات ← التخزين."
+  "backup.configureFirst": "اختر مجلد النسخ الاحتياطي أولًا من الإعدادات ← التخزين.",
+  "updates.sectionTitle": "التحديثات (اختياري)",
+  "updates.checkOnStartup": "التحقق من التحديثات عند التشغيل",
+  "updates.privacyNote": "معطل افتراضيًا للبقاء دون اتصال بنسبة 100٪. يستخدم واجهة GitHub Releases العامة فقط دون تتبع.",
+  "updates.checkNow": "التحقق الآن",
+  "updates.checking": "جارٍ التحقق...",
+  "updates.upToDate": "محدّث ({version})",
+  "updates.available": "يتوفر تحديث: {version}",
+  "updates.openRelease": "فتح الإصدار",
+  "updates.errorPrefix": "فشل التحقق من التحديثات: {error}"
 }

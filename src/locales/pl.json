@@ -480,5 +480,14 @@
   "backup.syncing": "Synchronizowanie…",
   "backup.syncNow": "Synchronizuj teraz",
   "backup.backupNow": "Zrób kopię teraz",
-  "backup.configureFirst": "Najpierw wybierz folder kopii zapasowej w Ustawienia → Pamięć."
+  "backup.configureFirst": "Najpierw wybierz folder kopii zapasowej w Ustawienia → Pamięć.",
+  "updates.sectionTitle": "Aktualizacje (opcjonalne)",
+  "updates.checkOnStartup": "Sprawdzaj aktualizacje przy starcie",
+  "updates.privacyNote": "Domyślnie wyłączone, aby działać w 100% offline. Używa tylko publicznego API GitHub Releases bez śledzenia.",
+  "updates.checkNow": "Sprawdź teraz",
+  "updates.checking": "Sprawdzanie...",
+  "updates.upToDate": "Aktualna wersja ({version})",
+  "updates.available": "Dostępna aktualizacja: {version}",
+  "updates.openRelease": "Otwórz wydanie",
+  "updates.errorPrefix": "Błąd sprawdzania aktualizacji: {error}"
 }

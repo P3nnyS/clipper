@@ -480,5 +480,14 @@
   "backup.syncing": "Eşitleniyor…",
   "backup.syncNow": "Şimdi Eşitle",
   "backup.backupNow": "Şimdi Yedekle",
-  "backup.configureFirst": "Önce Ayarlar → Depolama altından bir yedekleme klasörü seçin."
+  "backup.configureFirst": "Önce Ayarlar → Depolama altından bir yedekleme klasörü seçin.",
+  "updates.sectionTitle": "Güncellemeler (İsteğe Bağlı)",
+  "updates.checkOnStartup": "Açılışta güncellemeleri kontrol et",
+  "updates.privacyNote": "%100 çevrimdışı kalmak için varsayılan olarak kapalıdır. Yalnızca herkese açık GitHub Releases API kullanılır, takip yoktur.",
+  "updates.checkNow": "Şimdi Kontrol Et",
+  "updates.checking": "Kontrol ediliyor...",
+  "updates.upToDate": "Güncel ({version})",
+  "updates.available": "Güncelleme mevcut: {version}",
+  "updates.openRelease": "Sürümü Aç",
+  "updates.errorPrefix": "Güncelleme kontrolü başarısız: {error}"
 }

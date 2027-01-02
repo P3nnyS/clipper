@@ -480,5 +480,14 @@
   "backup.syncing": "同期中…",
   "backup.syncNow": "今すぐ同期",
   "backup.backupNow": "今すぐバックアップ",
-  "backup.configureFirst": "先に 設定 → ストレージ でバックアップフォルダーを選択してください。"
+  "backup.configureFirst": "先に 設定 → ストレージ でバックアップフォルダーを選択してください。",
+  "updates.sectionTitle": "アップデート（任意）",
+  "updates.checkOnStartup": "起動時にアップデートを確認",
+  "updates.privacyNote": "完全オフラインを保つため既定では無効です。追跡なしで公開 GitHub Releases API のみを使用します。",
+  "updates.checkNow": "今すぐ確認",
+  "updates.checking": "確認中...",
+  "updates.upToDate": "最新です ({version})",
+  "updates.available": "新しいバージョンがあります: {version}",
+  "updates.openRelease": "リリースを開く",
+  "updates.errorPrefix": "アップデートの確認に失敗しました: {error}"
 }

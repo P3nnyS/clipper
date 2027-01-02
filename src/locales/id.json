@@ -480,5 +480,14 @@
   "backup.syncing": "Menyinkronkan…",
   "backup.syncNow": "Sinkronkan Sekarang",
   "backup.backupNow": "Cadangkan Sekarang",
-  "backup.configureFirst": "Pilih folder cadangan terlebih dahulu di Pengaturan → Penyimpanan."
+  "backup.configureFirst": "Pilih folder cadangan terlebih dahulu di Pengaturan → Penyimpanan.",
+  "updates.sectionTitle": "Pembaruan (Opsional)",
+  "updates.checkOnStartup": "Periksa pembaruan saat mulai",
+  "updates.privacyNote": "Nonaktif secara default agar tetap 100% offline. Hanya menggunakan API publik GitHub Releases tanpa pelacakan.",
+  "updates.checkNow": "Periksa Sekarang",
+  "updates.checking": "Memeriksa...",
+  "updates.upToDate": "Sudah terbaru ({version})",
+  "updates.available": "Pembaruan tersedia: {version}",
+  "updates.openRelease": "Buka Rilis",
+  "updates.errorPrefix": "Gagal memeriksa pembaruan: {error}"
 }

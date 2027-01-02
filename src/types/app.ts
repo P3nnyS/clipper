@@ -196,6 +196,7 @@ export interface AppSettings {
   autostartEnabled: boolean;
   monitorMode: MonitorMode;
   cloudBackup: CloudBackupSettings;
+  checkUpdatesOnStartup: boolean;
 }
 
 export interface SettingsPatch {
@@ -241,6 +242,7 @@ export interface SettingsPatch {
   autostartEnabled?: boolean;
   monitorMode?: MonitorMode;
   cloudBackup?: CloudBackupSettings;
+  checkUpdatesOnStartup?: boolean;
 }
 
 export type FfmpegStatus =
@@ -354,6 +356,15 @@ export interface ClipSavePayload {
   segmentsUsed: number;
   elapsedMs: number;
   prunedCount: number;
+}
+
+export interface UpdateCheckResult {
+  currentVersion: string;
+  latestVersion: string;
+  updateAvailable: boolean;
+  releaseUrl: string | null;
+  publishedAt: string | null;
+  releaseName: string | null;
 }
 
 export interface AppSnapshot {

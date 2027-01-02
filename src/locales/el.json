@@ -480,5 +480,14 @@
   "backup.syncing": "Συγχρονισμός…",
   "backup.syncNow": "Συγχρονισμός τώρα",
   "backup.backupNow": "Δημιουργία αντιγράφου",
-  "backup.configureFirst": "Επιλέξτε πρώτα φάκελο αντιγράφων στις Ρυθμίσεις → Αποθήκευση."
+  "backup.configureFirst": "Επιλέξτε πρώτα φάκελο αντιγράφων στις Ρυθμίσεις → Αποθήκευση.",
+  "updates.sectionTitle": "Ενημερώσεις (προαιρετικό)",
+  "updates.checkOnStartup": "Έλεγχος ενημερώσεων κατά την εκκίνηση",
+  "updates.privacyNote": "Απενεργοποιημένο από προεπιλογή για 100% εκτός σύνδεσης λειτουργία. Χρησιμοποιεί μόνο το δημόσιο GitHub Releases API χωρίς παρακολούθηση.",
+  "updates.checkNow": "Έλεγχος τώρα",
+  "updates.checking": "Έλεγχος...",
+  "updates.upToDate": "Ενημερωμένο ({version})",
+  "updates.available": "Διαθέσιμη ενημέρωση: {version}",
+  "updates.openRelease": "Άνοιγμα έκδοσης",
+  "updates.errorPrefix": "Αποτυχία ελέγχου ενημερώσεων: {error}"
 }
