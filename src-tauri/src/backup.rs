@@ -223,8 +223,32 @@ pub fn should_backup_media(
     }
 }
 
+/// Maps legacy `exports/<file>.gif` relative paths onto the new `gifs/<file>.gif` backup folder.
+fn map_backup_dest_rel_path(rel_path: &Path) -> PathBuf {
+    let mut components = rel_path.components();
+    if let Some(Component::Normal(first)) = components.next() {
+        let is_legacy_exports = first
+            .to_string_lossy()
+            .eq_ignore_ascii_case(library::EXPORTS_SUBDIR);
+        let is_gif = rel_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.eq_ignore_ascii_case("gif"))
+            .unwrap_or(false);
+        if is_legacy_exports && is_gif {
+            let mut mapped = PathBuf::from(library::GIFS_SUBDIR);
+            for rest in components {
+                mapped.push(rest);
+            }
+            return mapped;
+        }
+    }
+    rel_path.to_path_buf()
+}
+
 /// Atomically copies a single media file from `clips_dir` into `target_dir` preserving its
-/// subfolder (`clips/`, `recordings/`, `screenshots/`, `exports/`).
+/// subfolder (`clips/`, `recordings/`, `screenshots/`, `gifs/`). Legacy `exports/*.gif` files
+/// are mapped into `gifs/` on the backup destination.
 ///
 /// - Skips files whose size and mtime (within 2s tolerance) already match (`Skipped`).
 /// - Writes to a sibling `.part` file, calls `sync_all()`, then atomically renames.
@@ -237,10 +261,11 @@ pub fn backup_single_file(
     let target_dir = validate_backup_target_dir(clips_dir, target_dir_raw)?;
     let canonical_src = library::ensure_path_within_dir(clips_dir, source_path)?;
     let rel_path = is_allowed_backup_file(clips_dir, &canonical_src)?;
+    let dest_rel_path = map_backup_dest_rel_path(&rel_path);
     let src_meta = std::fs::metadata(&canonical_src)
         .map_err(|err| format!("Failed to read source file metadata: {err}"))?;
 
-    let dest_path = target_dir.join(&rel_path);
+    let dest_path = target_dir.join(&dest_rel_path);
     if dest_path.is_file() {
         if let Ok(dst_meta) = std::fs::metadata(&dest_path) {
             let same_size = src_meta.len() == dst_meta.len();
@@ -300,10 +325,11 @@ fn collect_backup_candidates(clips_dir: &Path) -> Vec<(PathBuf, String, MediaKin
         (library::clips_subdir(clips_dir), false),
         (library::recordings_subdir(clips_dir), false),
         (library::screenshots_subdir(clips_dir), false),
+        (library::gifs_subdir(clips_dir), true),
         (library::exports_subdir(clips_dir), true),
     ];
 
-    for (dir, is_exports) in scan_dirs {
+    for (dir, is_gif_dir) in scan_dirs {
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };
@@ -331,7 +357,7 @@ fn collect_backup_candidates(clips_dir: &Path) -> Vec<(PathBuf, String, MediaKin
                 library::video_media_kind_for_path(clips_dir, &path)
             } else if lower.ends_with(".png") {
                 MediaKind::Screenshot
-            } else if is_exports && lower.ends_with(".gif") {
+            } else if is_gif_dir && lower.ends_with(".gif") {
                 MediaKind::Gif
             } else {
                 continue;
@@ -754,30 +780,41 @@ mod tests {
         assert_eq!(report_fav2.copied, 0);
         assert_eq!(report_fav2.skipped, 1);
 
-        // GIF export (exports/) preserves subfolder, obeys include_gifs, and skips duplicates.
-        let exports = library::exports_subdir(&root);
-        std::fs::create_dir_all(&exports).unwrap();
-        let gif_file = exports.join("Highlight_2027-01-02_00-00-04.gif");
+        // GIF exports (new gifs/ and legacy exports/) both back up into target\gifs\,
+        // obey include_gifs, and skip duplicates.
+        let gifs = library::gifs_subdir(&root);
+        let legacy_exports = library::exports_subdir(&root);
+        std::fs::create_dir_all(&gifs).unwrap();
+        std::fs::create_dir_all(&legacy_exports).unwrap();
+        let gif_file = gifs.join("Highlight_2027-01-02_00-00-04.gif");
+        let legacy_gif = legacy_exports.join("Legacy_2026-12-30_00-00-01.gif");
         std::fs::write(&gif_file, b"GIF89a-demo").unwrap();
-        let gif_id = library::media_item_id(&root, &gif_file);
-        favs.insert(gif_id);
+        std::fs::write(&legacy_gif, b"GIF89a-legacy").unwrap();
+        favs.insert(library::media_item_id(&root, &gif_file));
+        favs.insert(library::media_item_id(&root, &legacy_gif));
 
         let mut cfg_no_gif = cfg_fav.clone();
         cfg_no_gif.include_gifs = false;
         let rep_no_gif = sync_backup_now(&root, &cfg_no_gif, &favs).unwrap();
         assert_eq!(rep_no_gif.copied, 0);
-        assert!(!target.join("exports").join("Highlight_2027-01-02_00-00-04.gif").exists());
+        assert!(!target.join("gifs").join("Highlight_2027-01-02_00-00-04.gif").exists());
+        assert!(!target.join("gifs").join("Legacy_2026-12-30_00-00-01.gif").exists());
+        assert!(!target.join("exports").join("Legacy_2026-12-30_00-00-01.gif").exists());
 
         let rep_gif = sync_backup_now(&root, &cfg_fav, &favs).unwrap();
-        assert_eq!(rep_gif.copied, 1);
+        assert_eq!(rep_gif.copied, 2);
         assert_eq!(rep_gif.skipped, 1); // previous favorite screenshot skipped
-        let dst_gif = target.join("exports").join("Highlight_2027-01-02_00-00-04.gif");
+        let dst_gif = target.join("gifs").join("Highlight_2027-01-02_00-00-04.gif");
+        let dst_legacy = target.join("gifs").join("Legacy_2026-12-30_00-00-01.gif");
         assert!(dst_gif.is_file());
+        assert!(dst_legacy.is_file());
+        assert!(!target.join("exports").exists());
         assert_eq!(std::fs::read(&dst_gif).unwrap(), b"GIF89a-demo");
+        assert_eq!(std::fs::read(&dst_legacy).unwrap(), b"GIF89a-legacy");
 
         let rep_gif_dup = sync_backup_now(&root, &cfg_fav, &favs).unwrap();
         assert_eq!(rep_gif_dup.copied, 0);
-        assert_eq!(rep_gif_dup.skipped, 2);
+        assert_eq!(rep_gif_dup.skipped, 3);
 
         // Dropbox info.json parsing helper.
         let parsed = parse_dropbox_info_paths(

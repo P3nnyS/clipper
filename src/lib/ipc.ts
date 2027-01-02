@@ -445,7 +445,7 @@ export async function copyCroppedScreenshotToClipboard(params: {
 }
 
 export async function openClipsFolder(
-  subfolder?: "clips" | "screenshots" | "recordings" | "exports",
+  subfolder?: "clips" | "screenshots" | "recordings" | "gifs" | "exports",
 ): Promise<void> {
   if (!isTauriRuntime()) {
     return;

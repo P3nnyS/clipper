@@ -18,6 +18,8 @@ pub const CLIP_THUMBNAIL_READY_EVENT: &str = "clip-thumbnail-ready";
 pub const CLIPS_SUBDIR: &str = "clips";
 pub const SCREENSHOTS_SUBDIR: &str = "screenshots";
 pub const RECORDINGS_SUBDIR: &str = "recordings";
+pub const GIFS_SUBDIR: &str = "gifs";
+/// Legacy read-only GIF folder retained for backward compatibility.
 pub const EXPORTS_SUBDIR: &str = "exports";
 pub const THUMBS_DIR_NAME: &str = ".thumbs";
 pub const WAVEFORM_POINTS: usize = 120;
@@ -35,24 +37,28 @@ pub fn recordings_subdir(root_dir: &Path) -> PathBuf {
     root_dir.join(RECORDINGS_SUBDIR)
 }
 
+pub fn gifs_subdir(root_dir: &Path) -> PathBuf {
+    root_dir.join(GIFS_SUBDIR)
+}
+
 pub fn exports_subdir(root_dir: &Path) -> PathBuf {
     root_dir.join(EXPORTS_SUBDIR)
 }
 
-/// Creates the root storage folder alongside `clips/`, `screenshots/`, `recordings/`, and `exports/`.
+/// Creates the root storage folder alongside `clips/`, `screenshots/`, `recordings/`, and `gifs/`.
 pub fn ensure_media_subdirs(root_dir: &Path) -> Result<(PathBuf, PathBuf), String> {
     let clips = clips_subdir(root_dir);
     let shots = screenshots_subdir(root_dir);
     let recs = recordings_subdir(root_dir);
-    let exports = exports_subdir(root_dir);
+    let gifs = gifs_subdir(root_dir);
     std::fs::create_dir_all(&clips)
         .map_err(|err| format!("Failed to create clips subfolder: {err}"))?;
     std::fs::create_dir_all(&shots)
         .map_err(|err| format!("Failed to create screenshots subfolder: {err}"))?;
     std::fs::create_dir_all(&recs)
         .map_err(|err| format!("Failed to create recordings subfolder: {err}"))?;
-    std::fs::create_dir_all(&exports)
-        .map_err(|err| format!("Failed to create exports subfolder: {err}"))?;
+    std::fs::create_dir_all(&gifs)
+        .map_err(|err| format!("Failed to create gifs subfolder: {err}"))?;
     Ok((clips, shots))
 }
 
@@ -1421,12 +1427,15 @@ pub fn list_clips(ffmpeg_path: Option<&Path>, clips_dir: &Path) -> Vec<ClipItem>
         return Vec::new();
     }
 
+    let gifs_dir = gifs_subdir(clips_dir);
+    let legacy_exports_dir = exports_subdir(clips_dir);
     let scan_dirs = [
         clips_dir.to_path_buf(),
         clips_subdir(clips_dir),
         screenshots_subdir(clips_dir),
         recordings_subdir(clips_dir),
-        exports_subdir(clips_dir),
+        gifs_dir.clone(),
+        legacy_exports_dir.clone(),
     ];
 
     let mut seen_paths = std::collections::HashSet::new();
@@ -1435,7 +1444,7 @@ pub fn list_clips(ffmpeg_path: Option<&Path>, clips_dir: &Path) -> Vec<ClipItem>
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };
-        let is_exports_dir = dir == exports_subdir(clips_dir);
+        let is_gif_dir = dir == gifs_dir || dir == legacy_exports_dir;
         for entry in entries.flatten() {
             let path = entry.path();
             if !path.is_file() {
@@ -1457,7 +1466,7 @@ pub fn list_clips(ffmpeg_path: Option<&Path>, clips_dir: &Path) -> Vec<ClipItem>
                 continue;
             }
 
-            if is_exports_dir && lower.ends_with(".gif") {
+            if is_gif_dir && lower.ends_with(".gif") {
                 let (width, height) = parse_gif_dimensions(&path)
                     .map(|(w, h)| (Some(w), Some(h)))
                     .unwrap_or((None, None));
@@ -1738,6 +1747,7 @@ pub fn enforce_storage_limit_bytes_with_favorites(
     ];
     if include_screenshots {
         scan_dirs.push(screenshots_subdir(clips_dir));
+        scan_dirs.push(gifs_subdir(clips_dir));
         scan_dirs.push(exports_subdir(clips_dir));
     }
     let protected_canon = protected_path.and_then(|p| p.canonicalize().ok());
@@ -1962,10 +1972,10 @@ pub fn export_gif(
             .collect()
     });
     let canonical_source = ensure_path_within_dir(clips_dir, source_path)?;
-    let exports_dir = exports_subdir(clips_dir);
-    std::fs::create_dir_all(&exports_dir)
-        .map_err(|err| format!("Failed to create exports folder: {err}"))?;
-    let dest_path = strip_verbatim_prefix(&generate_gif_export_path(&exports_dir, &canonical_source));
+    let gifs_dir = gifs_subdir(clips_dir);
+    std::fs::create_dir_all(&gifs_dir)
+        .map_err(|err| format!("Failed to create gifs folder: {err}"))?;
+    let dest_path = strip_verbatim_prefix(&generate_gif_export_path(&gifs_dir, &canonical_source));
     let part_path = dest_path.with_extension("part.gif");
 
     let resolution = std::fs::metadata(&canonical_source)
@@ -2841,10 +2851,10 @@ mod tests {
         assert!(sized.size_bytes <= (0.6 * 1024.0 * 1024.0) as u64);
         assert!(sized.file_name.contains("_1mb"));
 
-        // Verify GIF export writes valid GIF inside exports/.
+        // Verify GIF export writes valid GIF inside gifs/.
         let gif = export_gif(&ffmpeg_path, &dir, &audio_mp4, 0.0, 1.5, None, None, 1.0, 480, 15).unwrap();
         assert!(PathBuf::from(&gif.path).is_file());
-        assert!(gif.path.contains("exports"));
+        assert!(gif.path.contains("gifs"));
         assert!(gif.size_bytes > 0);
 
         // Verify Spotlight outer area Y luma matches multiplicative brightness (~0.72, NOT crushed to black!).
@@ -2984,8 +2994,8 @@ mod tests {
         let root = std::env::temp_dir().join(format!("clipper_recordings_test_{nonce}"));
         let (clips_dir, shots_dir) = ensure_media_subdirs(&root).unwrap();
         let recs_dir = recordings_subdir(&root);
-        let exports_dir = exports_subdir(&root);
-        assert!(clips_dir.is_dir() && shots_dir.is_dir() && recs_dir.is_dir() && exports_dir.is_dir());
+        let gifs_dir = gifs_subdir(&root);
+        assert!(clips_dir.is_dir() && shots_dir.is_dir() && recs_dir.is_dir() && gifs_dir.is_dir());
 
         let rec_thumbs = recs_dir.join(THUMBS_DIR_NAME);
         std::fs::create_dir_all(&rec_thumbs).unwrap();
@@ -3032,14 +3042,16 @@ mod tests {
     }
 
     #[test]
-    fn scans_exports_gif_with_dimensions_and_skips_part_files() {
+    fn scans_gifs_and_legacy_exports_with_dimensions_and_skips_part_files() {
         let nonce = std::time::SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
         let root = std::env::temp_dir().join(format!("clipper_gifs_scan_{nonce}"));
-        let exports_dir = exports_subdir(&root);
-        std::fs::create_dir_all(&exports_dir).unwrap();
+        let gifs_dir = gifs_subdir(&root);
+        let legacy_exports_dir = exports_subdir(&root);
+        std::fs::create_dir_all(&gifs_dir).unwrap();
+        std::fs::create_dir_all(&legacy_exports_dir).unwrap();
 
         // Valid GIF89a 480x270 header
         let mut gif_bytes = b"GIF89a".to_vec();
@@ -3047,18 +3059,31 @@ mod tests {
         gif_bytes.extend_from_slice(&270u16.to_le_bytes());
         gif_bytes.extend_from_slice(&[0u8; 4]);
 
-        let good = exports_dir.join("Valorant_2026-12-30.gif");
-        let part = exports_dir.join("Valorant_2026-12-30.part.gif");
-        std::fs::write(&good, &gif_bytes).unwrap();
+        let current_good = gifs_dir.join("Valorant_2027-01-02.gif");
+        let legacy_good = legacy_exports_dir.join("Valorant_2026-12-30.gif");
+        let part = gifs_dir.join("Valorant_2027-01-02.part.gif");
+        std::fs::write(&current_good, &gif_bytes).unwrap();
+        std::fs::write(&legacy_good, &gif_bytes).unwrap();
         std::fs::write(&part, &gif_bytes).unwrap();
 
         let listed = list_clips(None, &root);
-        assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].media_kind, MediaKind::Gif);
-        assert_eq!(listed[0].id, "exports/Valorant_2026-12-30.gif");
-        assert_eq!(listed[0].width, Some(480));
-        assert_eq!(listed[0].height, Some(270));
-        assert!(listed[0].thumbnail_path.is_some());
+        assert_eq!(listed.len(), 2);
+        let new_item = listed
+            .iter()
+            .find(|i| i.id == "gifs/Valorant_2027-01-02.gif")
+            .expect("gifs/ item missing");
+        assert_eq!(new_item.media_kind, MediaKind::Gif);
+        assert_eq!(new_item.width, Some(480));
+        assert_eq!(new_item.height, Some(270));
+        assert!(new_item.thumbnail_path.is_some());
+
+        let legacy_item = listed
+            .iter()
+            .find(|i| i.id == "exports/Valorant_2026-12-30.gif")
+            .expect("legacy exports/ item missing");
+        assert_eq!(legacy_item.media_kind, MediaKind::Gif);
+        assert_eq!(legacy_item.width, Some(480));
+        assert_eq!(legacy_item.height, Some(270));
 
         let _ = std::fs::remove_dir_all(&root);
     }

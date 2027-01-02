@@ -2801,14 +2801,14 @@ export function EditorPage({
                     <span className="shrink-0 font-medium text-ink">{t("editor.gifTitle")}</span>
                     <div className="flex min-w-0 items-center gap-1.5">
                       <span
-                        title={clipsDir ? `${clipsDir}\\exports\\` : "exports/"}
+                        title={clipsDir ? `${clipsDir}\\gifs\\` : "gifs/"}
                         className="truncate font-mono text-[10px] text-ink-subtle"
                       >
-                        {clipsDir ? `${clipsDir}\\exports\\` : "exports/"}
+                        {clipsDir ? `${clipsDir}\\gifs\\` : "gifs/"}
                       </span>
                       <button
                         type="button"
-                        onClick={() => void openClipsFolder("exports")}
+                        onClick={() => void openClipsFolder("gifs")}
                         title={t("editor.openExportsFolder")}
                         aria-label={t("editor.openExportsFolder")}
                         className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-line-strong bg-elevated text-ink-muted hover:bg-interactive hover:text-ink"
@@ -2882,7 +2882,7 @@ export function EditorPage({
                     type="button"
                     onClick={() =>
                       lastExportInfo.isGif
-                        ? void openClipsFolder("exports")
+                        ? void openClipsFolder("gifs")
                         : void revealClipInFolder(lastExportInfo.path)
                     }
                     className="inline-flex items-center gap-1 rounded border border-ok/40 bg-black/25 px-2 py-0.5 text-[11px] font-medium hover:bg-black/40"

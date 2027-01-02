@@ -1783,12 +1783,12 @@ export function SettingsPage({
                     {t("settings.exportsSubfolder")}
                   </p>
                   <p className="truncate font-mono text-[11px] text-ink-muted">
-                    {settings?.clipsDir ? `${settings.clipsDir}\\exports` : "exports"}
+                    {settings?.clipsDir ? `${settings.clipsDir}\\gifs` : "gifs"}
                   </p>
                 </div>
                 <button
                   type="button"
-                  onClick={() => void openClipsFolder("exports")}
+                  onClick={() => void openClipsFolder("gifs")}
                   className="inline-flex h-6 shrink-0 items-center gap-1 rounded border border-line-strong bg-elevated px-2 text-[10px] font-medium text-ink hover:bg-interactive"
                 >
                   <FolderOpen className="h-3 w-3" />
