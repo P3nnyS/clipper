@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { ClipperLogo } from "../components/ui/ClipperLogo";
 import { HotkeyInput } from "../components/ui/HotkeyInput";
+import { CloudBackupSection } from "../components/settings/CloudBackupSection";
 import { PerAppAudioSection } from "../components/settings/PerAppAudioSection";
 import { StatusBadge } from "../components/ui/StatusBadge";
 import { ToggleSwitch } from "../components/ui/ToggleSwitch";
@@ -1846,6 +1847,14 @@ export function SettingsPage({
               />
             </div>
           </div>
+
+          {settings && (
+            <CloudBackupSection
+              config={settings.cloudBackup}
+              disabled={isBusy || !snapshot}
+              onPatchSettings={onPatchSettings}
+            />
+          )}
 
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             <div className="flex items-start gap-2.5 rounded-lg border border-line bg-canvas/70 px-3 py-2.5">

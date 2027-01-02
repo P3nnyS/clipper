@@ -5,6 +5,7 @@ import {
   CheckSquare,
   CircleDot,
   Clapperboard,
+  CloudUpload,
   Copy,
   Film,
   FolderHeart,
@@ -23,6 +24,7 @@ import {
 } from "lucide-react";
 import { useI18n } from "../i18n";
 import {
+  backupMediaFiles,
   copyMediaFileToClipboard,
   deleteClip,
   openClipsFolder,
@@ -326,6 +328,35 @@ export function ClipsPage({
       setCopyToast({
         ok: false,
         text: err instanceof Error ? err.message : t("clipboard.copyFailed"),
+      });
+    }
+  };
+
+  const hasBackupTarget = Boolean(snapshot?.settings.cloudBackup?.targetDir?.trim());
+
+  const handleBackupPaths = async (paths: string[]) => {
+    if (paths.length === 0) return;
+    if (!hasBackupTarget) {
+      setCopyToast({ ok: false, text: t("backup.configureFirst") });
+      return;
+    }
+    try {
+      const rep = await backupMediaFiles(paths);
+      setCopyToast({
+        ok: rep.errors === 0,
+        text:
+          rep.errors > 0 && rep.lastError
+            ? rep.lastError
+            : t("backup.lastSummary", {
+                copied: rep.copied,
+                skipped: rep.skipped,
+                errors: rep.errors,
+              }),
+      });
+    } catch (err) {
+      setCopyToast({
+        ok: false,
+        text: err instanceof Error ? err.message : String(err),
       });
     }
   };
@@ -941,6 +972,17 @@ export function ClipsPage({
                     <button
                       type="button"
                       disabled={isProcessing}
+                      onClick={() => void handleBackupPaths([clip.path])}
+                      title={hasBackupTarget ? t("backup.backupNow") : t("backup.configureFirst")}
+                      aria-label={t("backup.backupNow")}
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-canvas text-ink-muted transition-colors hover:bg-interactive hover:text-accent-bright disabled:opacity-40"
+                    >
+                      <CloudUpload className="h-3.5 w-3.5" />
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isProcessing}
                       onClick={() => void handleCopyFile(clip)}
                       title={t("common.copyFile")}
                       aria-label={t("common.copyFile")}
@@ -1260,6 +1302,16 @@ export function ClipsPage({
               )}
             </div>
             </div>
+            <button
+              type="button"
+              disabled={selectedItems.length === 0}
+              onClick={() => void handleBackupPaths(selectedItems.map((c) => c.path))}
+              title={hasBackupTarget ? t("backup.backupNow") : t("backup.configureFirst")}
+              className="inline-flex h-8 items-center gap-1 rounded-lg border border-line-strong bg-elevated px-2.5 text-[11px] font-medium text-ink hover:border-accent/45 hover:text-accent-bright disabled:opacity-40"
+            >
+              <CloudUpload className="h-3 w-3 text-accent-bright" />
+              {t("backup.backupNow")}
+            </button>
             {confirmBulkDelete ? (
               <div className="flex items-center gap-1">
                 <button
@@ -1303,6 +1355,7 @@ export function ClipsPage({
           clip={viewingClip}
           clips={filteredClips.filter((c) => !c.isProcessing)}
           mediaVersion={mediaVersions?.[viewingClip.path]}
+          hasBackupTarget={hasBackupTarget}
           isFavorite={Boolean(libraryMeta[viewingClip.id]?.favorite)}
           tags={libraryMeta[viewingClip.id]?.tags ?? []}
           albums={albums}

@@ -7,11 +7,13 @@ import type {
   AppSnapshot,
   AudioDeviceInfo,
   AudioMixOptions,
+  BackupSyncReport,
   ClipFailedEvent,
   ClipItem,
   ClipSavePayload,
   ClipThumbnailReadyEvent,
   CropRegion,
+  DetectedCloudFolder,
   EditorTimelineAssets,
   GifExportResult,
   LibraryMetaMap,
@@ -34,6 +36,7 @@ export const CLIP_SAVED_EVENT = "clip-saved";
 export const CLIP_READY_EVENT = "clip-ready";
 export const CLIP_FAILED_EVENT = "clip-failed";
 export const CLIP_THUMBNAIL_READY_EVENT = "clip-thumbnail-ready";
+export const BACKUP_STATUS_EVENT = "backup-status-changed";
 export const MIC_LEVEL_EVENT = "mic-level";
 
 export function isTauriRuntime(): boolean {
@@ -91,6 +94,15 @@ const BROWSER_PREVIEW_SNAPSHOT: AppSnapshot = {
     inputOverlayOpacity: 85,
     autostartEnabled: false,
     monitorMode: { kind: "fixed", outputIdx: 0 },
+    cloudBackup: {
+      enabled: false,
+      targetDir: "",
+      providerHint: "",
+      mode: "favorites_only",
+      includeClips: true,
+      includeRecordings: false,
+      includeScreenshots: true,
+    },
   },
   settingsFile: "AppData\\Roaming\\com.clipper.desktop\\settings.json",
   hotkeyRegistered: false,
@@ -445,6 +457,59 @@ export async function openLogsFolder(): Promise<void> {
     return;
   }
   await invoke("open_logs_folder");
+}
+
+export async function detectCloudFolders(): Promise<DetectedCloudFolder[]> {
+  if (!isTauriRuntime()) {
+    return [];
+  }
+  return invoke<DetectedCloudFolder[]>("detect_cloud_folders");
+}
+
+export async function pickBackupDirectory(): Promise<string | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  return invoke<string | null>("pick_backup_directory");
+}
+
+export async function openBackupDirectory(): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await invoke("open_backup_directory");
+}
+
+export async function getBackupStatus(): Promise<BackupSyncReport | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  return invoke<BackupSyncReport | null>("get_backup_status");
+}
+
+export async function syncBackupNow(): Promise<BackupSyncReport> {
+  if (!isTauriRuntime()) {
+    throw new Error("Backup requires desktop runtime.");
+  }
+  return invoke<BackupSyncReport>("sync_backup_now");
+}
+
+export async function backupMediaFiles(paths: string[]): Promise<BackupSyncReport> {
+  if (!isTauriRuntime()) {
+    throw new Error("Backup requires desktop runtime.");
+  }
+  return invoke<BackupSyncReport>("backup_media_files", { paths });
+}
+
+export async function subscribeBackupStatusChanged(
+  handler: (report: BackupSyncReport) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<BackupSyncReport>(BACKUP_STATUS_EVENT, (event) => {
+    handler(event.payload);
+  });
 }
 
 export async function pickClipsDirectory(): Promise<string | null> {

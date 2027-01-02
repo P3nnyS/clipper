@@ -1,4 +1,5 @@
 mod audio;
+mod backup;
 mod clipboard;
 mod clipper;
 mod commands;
@@ -27,7 +28,7 @@ mod window;
 
 use std::path::PathBuf;
 
-use tauri::{Emitter, Manager, RunEvent, WindowEvent};
+use tauri::{Emitter, Listener, Manager, RunEvent, WindowEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_global_shortcut::ShortcutState;
 
@@ -169,6 +170,35 @@ pub fn run() {
             app.manage(rec_mgr);
             app.manage(audio::MicLevelMonitor::new());
             app.manage(input_overlay::InputOverlayManager::default());
+            app.manage(backup::BackupManager::default());
+
+            // Auto-backup newly finalized clips (F9), manual recordings (F7), and screenshots (F10)
+            // when `cloudBackup.mode === "all_new"`, without modifying the capture engine modules.
+            for evt_name in [clipper::CLIP_SAVED_EVENT, clipper::CLIP_READY_EVENT] {
+                let app_for_evt = app.handle().clone();
+                app.listen(evt_name, move |event| {
+                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(event.payload()) {
+                        let clip = &val["clip"];
+                        let is_processing =
+                            clip["isProcessing"].as_bool().unwrap_or(false);
+                        if !is_processing {
+                            if let Some(path_str) = clip["path"].as_str() {
+                                let kind = match clip["mediaKind"].as_str() {
+                                    Some("recording") => library::MediaKind::Recording,
+                                    Some("screenshot") => library::MediaKind::Screenshot,
+                                    Some("gif") => library::MediaKind::Gif,
+                                    _ => library::MediaKind::Video,
+                                };
+                                backup::maybe_auto_backup_on_save(
+                                    &app_for_evt,
+                                    std::path::Path::new(path_str),
+                                    kind,
+                                );
+                            }
+                        }
+                    }
+                });
+            }
 
             tray::setup_tray(app.handle())?;
 
@@ -253,6 +283,12 @@ pub fn run() {
             commands::open_clips_folder,
             commands::open_logs_folder,
             commands::pick_clips_directory,
+            commands::detect_cloud_folders,
+            commands::pick_backup_directory,
+            commands::open_backup_directory,
+            commands::get_backup_status,
+            commands::sync_backup_now,
+            commands::backup_media_files,
             commands::pick_sound_file,
             commands::pick_overlay_image,
             commands::pick_blacklist_exe,

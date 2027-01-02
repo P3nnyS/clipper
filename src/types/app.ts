@@ -125,6 +125,33 @@ export interface AppAudioSessionInfo {
   hasRule: boolean;
 }
 
+export type BackupMode = "favorites_only" | "all_new" | "manual_only";
+
+export interface CloudBackupSettings {
+  enabled: boolean;
+  targetDir: string;
+  providerHint: string;
+  mode: BackupMode;
+  includeClips: boolean;
+  includeRecordings: boolean;
+  includeScreenshots: boolean;
+}
+
+export interface DetectedCloudFolder {
+  providerId: string;
+  displayName: string;
+  rootPath: string;
+  suggestedTargetDir: string;
+}
+
+export interface BackupSyncReport {
+  copied: number;
+  skipped: number;
+  errors: number;
+  lastError: string | null;
+  lastSyncUnixSecs: number;
+}
+
 export interface AppSettings {
   language: string;
   clipDurationSecs: number;
@@ -167,6 +194,7 @@ export interface AppSettings {
   inputOverlayOpacity: number;
   autostartEnabled: boolean;
   monitorMode: MonitorMode;
+  cloudBackup: CloudBackupSettings;
 }
 
 export interface SettingsPatch {
@@ -211,6 +239,7 @@ export interface SettingsPatch {
   inputOverlayOpacity?: number;
   autostartEnabled?: boolean;
   monitorMode?: MonitorMode;
+  cloudBackup?: CloudBackupSettings;
 }
 
 export type FfmpegStatus =

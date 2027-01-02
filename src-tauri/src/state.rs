@@ -558,6 +558,9 @@ impl AppState {
             next.monitor_mode = mode;
             guard.recorder.monitor_notice = None;
         }
+        if let Some(backup_cfg) = patch.cloud_backup {
+            next.cloud_backup = backup_cfg;
+        }
 
         let normalized = settings::normalize_settings(next, fallback_clips_dir);
         settings::save_settings(&guard.settings_file, &normalized).map_err(AppError::Settings)?;

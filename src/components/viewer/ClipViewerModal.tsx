@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  CloudUpload,
   Copy,
   FolderOpen,
   Loader2,
@@ -32,6 +33,7 @@ import {
 } from "../../hooks/useVideoPlayback";
 import { useI18n } from "../../i18n";
 import {
+  backupMediaFiles,
   copyMediaFileToClipboard,
   getEditorTimelineAssets,
   revealClipInFolder,
@@ -45,6 +47,7 @@ interface ClipViewerModalProps {
   clip: ClipItem;
   clips: ClipItem[];
   mediaVersion?: number;
+  hasBackupTarget?: boolean;
   isFavorite?: boolean;
   tags?: string[];
   albums?: Album[];
@@ -65,6 +68,7 @@ export function ClipViewerModal({
   clip,
   clips,
   mediaVersion,
+  hasBackupTarget = false,
   isFavorite = false,
   tags = [],
   albums = [],
@@ -620,6 +624,38 @@ export function ClipViewerModal({
                 <Star className={cn("h-3.5 w-3.5", isFavorite && "fill-current")} />
               </button>
             )}
+            <button
+              type="button"
+              onClick={async () => {
+                setError(null);
+                setNotice(null);
+                if (!hasBackupTarget) {
+                  setError(t("backup.configureFirst"));
+                  return;
+                }
+                try {
+                  const rep = await backupMediaFiles([clip.path]);
+                  if (rep.errors > 0 && rep.lastError) {
+                    setError(rep.lastError);
+                  } else {
+                    setNotice(
+                      t("backup.lastSummary", {
+                        copied: rep.copied,
+                        skipped: rep.skipped,
+                        errors: rep.errors,
+                      }),
+                    );
+                  }
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : String(err));
+                }
+              }}
+              title={hasBackupTarget ? t("backup.backupNow") : t("backup.configureFirst")}
+              aria-label={t("backup.backupNow")}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/20 bg-black/65 text-white hover:bg-white/20"
+            >
+              <CloudUpload className="h-3.5 w-3.5" />
+            </button>
             <button
               type="button"
               onClick={async () => {
